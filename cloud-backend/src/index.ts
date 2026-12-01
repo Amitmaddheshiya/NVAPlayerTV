@@ -27,6 +27,21 @@ void (async () => {
   await connectDB();
   await ensureTestAdmin();
 
+  // One-time migration: devices created before the mode field existed get the
+  // new default 'usb'. Devices that already carry an explicit mode (including
+  // intentional 'cloud' assignments) are left untouched.
+  try {
+    const migrated = await Device.updateMany(
+      { mode: { $exists: false } },
+      { $set: { mode: 'usb' } }
+    );
+    if (migrated.modifiedCount) {
+      console.log(`[Mode Migration] Set mode='usb' on ${migrated.modifiedCount} legacy device(s)`);
+    }
+  } catch (error) {
+    console.error('[Mode Migration] Failed:', error);
+  }
+
   // Reconcile devices that already carry a schedule payload. This also clears
   // stale payloads when their templates were deleted while the server was
   // offline, without holding startup open for every device in the database.

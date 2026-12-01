@@ -64,7 +64,10 @@ export class PlaybackController {
     return {
       ...baseConfig,
       orientation: baseConfig?.orientation || "horizontal",
-      layout: sections.length === 1 ? "fullscreen" : sections.length === 2 ? "grid2" : "grid3",
+      // PlayerScreen/CloudPlayerScreen only handle "fullscreen" | "split" |
+      // "grid" — "grid2"/"grid3" render no sections at all (black screen with
+      // only the ticker visible).
+      layout: sections.length === 1 ? "fullscreen" : sections.length === 2 ? "split" : "grid",
       bgColor: baseConfig?.bgColor || "#000000",
       // USB playback uses the same ticker configuration as CMS playback.
       ticker: { ...(baseConfig?.ticker || {}) },

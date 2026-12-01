@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { deviceAPI, dealerAPI } from '../../services/api';
 import { Card, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -15,6 +15,7 @@ import { useToast } from '../../components/ui/Toast';
 import { SkeletonTable } from '../../components/ui/Skeleton';
 import { useUrlParam, useUrlNumberParam, useSortParam } from '../../hooks/useUrlParam';
 import { SortableTh } from '../../components/admin/SortableTh';
+import { DEVICE_MODE_OPTIONS, DEVICE_MODE_FILTER_OPTIONS, DeviceModeBadge } from '../../components/DeviceModeBadge';
 
 export const DealerDevices = () => {
   const navigate = useNavigate();
@@ -23,6 +24,7 @@ export const DealerDevices = () => {
   const [searchTerm, setSearchTerm] = useUrlParam('q');
   const [searchInput, setSearchInput] = useState(searchTerm);
   const [statusFilter, setStatusFilter] = useUrlParam('status', 'all');
+  const [modeFilter, setModeFilter] = useUrlParam('mode', 'all');
   const [userFilter, setUserFilter] = useUrlParam('user', 'all');
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -35,16 +37,18 @@ export const DealerDevices = () => {
   const devicesPerPage = 15;
 
   const devicesQuery = useQuery({
-    queryKey: ['dealer-devices', currentPage, searchTerm, statusFilter, userFilter, sortBy, sortOrder],
+    queryKey: ['dealer-devices', currentPage, searchTerm, statusFilter, modeFilter, userFilter, sortBy, sortOrder],
     queryFn: async () => {
       const params: any = { page: currentPage, limit: devicesPerPage };
       if (statusFilter && statusFilter !== 'all') params.status = statusFilter;
+      if (modeFilter && modeFilter !== 'all') params.mode = modeFilter;
       if (userFilter && userFilter !== 'all') params.assignedUserId = userFilter;
       if (searchTerm) params.search = searchTerm;
       if (sortBy) { params.sortBy = sortBy; params.sortOrder = sortOrder; }
       const response = await deviceAPI.getDevices(params);
       return response.data;
     },
+    placeholderData: keepPreviousData,
   });
 
   // Dealer's customer accounts — the only assignable users.
@@ -84,6 +88,7 @@ export const DealerDevices = () => {
     location: '',
     assignedUserId: '',
     activated: false,
+    mode: 'usb' as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
   });
 
   // Debounce search input -> URL param (400ms)
@@ -101,7 +106,7 @@ export const DealerDevices = () => {
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, statusFilter, userFilter, sortBy, sortOrder]);
+  }, [searchTerm, statusFilter, modeFilter, userFilter, sortBy, sortOrder]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -141,7 +146,7 @@ export const DealerDevices = () => {
     try {
       await deviceAPI.createDevice({ ...formData, deviceId: trimmedId, name: trimmedName });
       setShowForm(false);
-      setFormData({ deviceId: '', name: '', location: '', assignedUserId: '', activated: false });
+      setFormData({ deviceId: '', name: '', location: '', assignedUserId: '', activated: false, mode: 'cloud' });
       loadDevices();
       success('Device created successfully');
     } catch (error: any) {
@@ -347,6 +352,12 @@ export const DealerDevices = () => {
               onChange={(e) => setStatusFilter(e.target.value)}
             />
             <Select
+              label="Filter by Mode"
+              options={DEVICE_MODE_FILTER_OPTIONS}
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value)}
+            />
+            <Select
               label="Filter by Customer"
               options={[
                 { value: 'all', label: 'All Customers' },
@@ -392,6 +403,12 @@ export const DealerDevices = () => {
                   ]}
                   value={formData.assignedUserId}
                   onChange={(e) => setFormData({ ...formData, assignedUserId: e.target.value })}
+                />
+                <Select
+                  label="Player Mode"
+                  options={DEVICE_MODE_OPTIONS.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
+                  value={formData.mode}
+                  onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly' })}
                 />
               </div>
               <div className="flex gap-2">
@@ -477,7 +494,10 @@ export const DealerDevices = () => {
                     />
                     <div className="min-w-0">
                       <div className="text-sm font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
-                      <div className="text-[11px] text-gray-500 truncate" title={device.deviceId}>{device.deviceId}</div>
+                      <div className="text-[11px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
+                        {device.deviceId}
+                        <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
+                      </div>
                     </div>
                   </div>
                   {renderStatusBadge(device)}
@@ -543,7 +563,10 @@ export const DealerDevices = () => {
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap">
                       <div className="text-xs font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
-                      <div className="text-[10px] text-gray-500 truncate" title={device.deviceId}>{device.deviceId}</div>
+                      <div className="text-[10px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
+                        {device.deviceId}
+                        <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
+                      </div>
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap">{renderStatusBadge(device)}</td>
                     <td className="px-2 py-2 whitespace-nowrap">{renderActivationButton(device)}</td>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { deviceAPI, userAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -12,6 +12,7 @@ import { Pagination } from '../../components/admin/Pagination';
 import { useToast } from '../../components/ui/Toast';
 import { SkeletonTable } from '../../components/ui/Skeleton';
 import { useUrlParam, useUrlNumberParam } from '../../hooks/useUrlParam';
+import { DEVICE_MODE_FILTER_OPTIONS } from '../../components/DeviceModeBadge';
 
 export const AdminUserDevices = () => {
   const { userId } = useParams<{ userId: string }>();
@@ -21,6 +22,7 @@ export const AdminUserDevices = () => {
   const [searchTerm, setSearchTerm] = useUrlParam('q');
   const [searchInput, setSearchInput] = useState(searchTerm);
   const [statusFilter, setStatusFilter] = useUrlParam('status', 'all');
+  const [modeFilter, setModeFilter] = useUrlParam('mode', 'all');
 
   // Pagination for assigned devices
   const [assignedPage, setAssignedPage] = useUrlNumberParam('apage', 1);
@@ -51,7 +53,7 @@ export const AdminUserDevices = () => {
   });
 
   const availableQuery = useQuery({
-    queryKey: ['admin-user-devices-available', userId, allDevicesPage, searchTerm, statusFilter],
+    queryKey: ['admin-user-devices-available', userId, allDevicesPage, searchTerm, statusFilter, modeFilter],
     queryFn: async () => {
       const response = await deviceAPI.getDevices({
         page: allDevicesPage,
@@ -59,10 +61,12 @@ export const AdminUserDevices = () => {
         excludeAssignedUserId: userId,
         search: searchTerm || undefined,
         status: statusFilter !== 'all' ? statusFilter : undefined,
+        mode: modeFilter !== 'all' ? modeFilter : undefined,
       });
       return response.data;
     },
     enabled: !!userId,
+    placeholderData: keepPreviousData,
   });
 
   // All users — used to label devices that are already assigned to another account
@@ -116,7 +120,7 @@ export const AdminUserDevices = () => {
   // Reset available-devices page when filters change
   useEffect(() => {
     setAllDevicesPage(1);
-  }, [searchTerm, statusFilter]);
+  }, [searchTerm, statusFilter, modeFilter]);
 
   const handleAssign = async (deviceId: string) => {
     if (!canAssignDevices) {
@@ -269,6 +273,12 @@ export const AdminUserDevices = () => {
                 ]}
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
+              />
+              <Select
+                label="Filter by Mode"
+                options={DEVICE_MODE_FILTER_OPTIONS}
+                value={modeFilter}
+                onChange={(e) => setModeFilter(e.target.value)}
               />
             </div>
 

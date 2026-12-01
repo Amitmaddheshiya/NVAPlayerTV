@@ -80,6 +80,11 @@ class SocketService {
       this.disconnect();
     });
 
+    this.socket.on('device:mode_changed', (payload: any) => {
+      console.log('Device mode changed:', payload);
+      eventEmitter.emit('device:mode_changed', payload);
+    });
+
     this.socket.on('disconnect', () => {
       console.log('Socket disconnected');
     });

@@ -69,7 +69,10 @@ class MainActivity : ReactActivity() {
 
   override fun onResume() {
     super.onResume()
-    restoreAutoReopenOnLaunchIfNeeded()
+    // Do NOT restore auto-reopen here: onResume fires after every pause
+    // (Wi-Fi settings, permission dialogs, etc.) and would silently
+    // re-enable auto-reopen after the user disabled it via long-press BACK.
+    // Restore happens once per fresh launch in onCreate.
     cancelScheduledReopen()
     hideSystemUI()
   }
@@ -174,12 +177,16 @@ override fun onWindowFocusChanged(hasFocus: Boolean) {
       return true
     }
 
-    // Long-press BACK only disables auto-reopen; it never clears data or closes the player.
+    // Long-press BACK disables auto-reopen and closes the app. The keep-alive
+    // service and reopen alarms all check isAutoReopenEnabled(), so nothing
+    // relaunches the app until the user opens it manually again (onCreate
+    // re-enables auto-reopen on that fresh launch).
     if (keyCode == KeyEvent.KEYCODE_BACK) {
       suppressNextBackKeyUp = true
       setAutoReopenEnabled(false)
       cancelScheduledReopen()
       Toast.makeText(this, "Auto reopen disabled", Toast.LENGTH_SHORT).show()
+      reopenHandler.postDelayed({ finishAndRemoveTask() }, 800L)
       return true
     }
 

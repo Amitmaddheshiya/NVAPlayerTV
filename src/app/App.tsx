@@ -1,11 +1,9 @@
 import React, { useCallback, useEffect, useState, useRef } from 'react';
 import {
-  Animated,
   AppState,
   BackHandler,
   Dimensions,
   NativeEventEmitter,
-  Easing,
   NativeModules,
   Pressable,
   StyleSheet,
@@ -24,7 +22,6 @@ import AdminCmsPanel from "../admin/AdminCmsPanel";
 import UsbSettingsPanel from "../admin/UsbSettingsPanel";
 import PlayerScreen from "../player/PlayerScreen";
 import CloudPlayerScreen from "../player/CloudPlayerScreen";
-import SetupScreen from "../setup/SetupScreen";
 import ModeSelectionScreen from "../setup/ModeSelectionScreen";
 import DeviceActivationScreen, { isDeviceActivated, setDeviceActivated } from "../setup/DeviceActivationScreen";
 import { UpdatePopup } from "../components/UpdatePopup";
@@ -34,6 +31,7 @@ import { writeConfig } from "../utils/fileSystem";
 import { resolveScheduledConfig } from "../services/scheduleService";
 import {
   clearEmbeddedCmsState,
+  mergeEmbeddedRuntimeInfo,
   setLicenseActivated,
   setEmbeddedRuntimeInfo,
   startEmbeddedCmsServer,
@@ -85,6 +83,13 @@ import {
   openNextMissingSpecialPermission,
 } from "../services/storagePermissionService";
 import { getAppMode, resetAppMode, saveAppMode, type AppMode } from "../services/setupService";
+import {
+  applyDeviceModePayload,
+  deviceModeInfoToAppMode,
+  fetchDeviceModeInfo,
+  getCachedDeviceModeInfo,
+  type DeviceModeInfo,
+} from "../services/deviceModeService";
 import cloudService from "../services/cloudService";
 import socketService from "../services/socketService";
 import offlineService from "../services/offlineService";
@@ -396,14 +401,15 @@ export default function App() {
   }>({ visible: false, latestVersion: '', apkUrl: '' });
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
-  const spinValue = useRef(new Animated.Value(0)).current;
-  const pulseValue = useRef(new Animated.Value(0)).current;
   const deviceIdRef = useRef("unknown");
   const resettingModeRef = useRef(false);
   const lastAppliedCloudConfigRef = useRef<{ version: number; signature: string } | null>(null);
   const cloudConfigApplyQueueRef = useRef<Promise<void>>(Promise.resolve());
   const cloudConfigQueuedVersionRef = useRef(0);
   const [deviceActivated, setDeviceActivatedState] = useState<boolean | null>(null);
+  const [deviceModeInfo, setDeviceModeInfo] = useState<DeviceModeInfo | null>(null);
+  const deviceModeInfoRef = useRef<DeviceModeInfo | null>(null);
+  const [deviceModeResolved, setDeviceModeResolved] = useState(false);
   const [licenseReady, setLicenseReady] = useState(false);
   const [licensed, setLicensed] = useState(false);
   const [licenseDeviceId, setLicenseDeviceId] = useState("");
@@ -627,9 +633,16 @@ export default function App() {
 
   useEffect(() => {
     // Set up event listeners for socket events
+    const cleanups: Array<() => void> = [];
+    const on = (event: string, listener: (...args: any[]) => void) => {
+      eventEmitter.on(event, listener);
+      cleanups.push(() => {
+        try { eventEmitter.off(event, listener); } catch { /* ignore */ }
+      });
+    };
     const setupEventListeners = () => {
       console.log('=== APP: Setting up config:update event listener ===');
-      eventEmitter.on('config:update', (incomingConfig: any) => {
+      on('config:update', (incomingConfig: any) => {
         const queuedVersion = Number(incomingConfig?.configVersion || 0);
         if (queuedVersion > 0 && queuedVersion <= cloudConfigQueuedVersionRef.current) return;
         if (queuedVersion > 0) cloudConfigQueuedVersionRef.current = queuedVersion;
@@ -824,17 +837,35 @@ export default function App() {
       });
 
       // Handle device not registered event from cloud service
-      eventEmitter.on('device:not_registered', () => {
+      on('device:not_registered', () => {
         console.log('=== APP: Device not registered, showing activation screen ===');
         setDeviceActivatedState(false);
+        // Mark the mode record unregistered too so every managed mode
+        // (usb/lan/cloud/adminOnly) falls back to the lock page, not just
+        // cloudMode's own activation gate.
+        setDeviceModeInfo((prev) => (prev ? { ...prev, exists: false, activated: false } : prev));
       });
 
-      eventEmitter.on('device:deactivated', async () => {
+      on('device:deactivated', async () => {
         await setDeviceActivated(false);
         setDeviceActivatedState(false);
+        setDeviceModeInfo((prev) => (prev ? { ...prev, activated: false } : prev));
       });
 
-      eventEmitter.on('command:received', (command: string) => {
+      // Admin/CMS mode changes (socket push). Heartbeat carries the same
+      // fields as a fallback for missed pushes.
+      on('device:mode_changed', async (payload: any) => {
+        const info = await applyDeviceModePayload(payload);
+        if (!info) return;
+        setDeviceModeInfo(info);
+        // Follow the CMS-assigned screen: single modes enforce their screen,
+        // multi follows currentMode, adminOnly opens the admin surface.
+        const target = deviceModeInfoToAppMode(info);
+        const current = await getAppMode();
+        if (current !== target) await selectAppMode(target, false);
+      });
+
+      on('command:received', (command: string) => {
         console.log('Command received in App:', command);
         switch (command) {
           case 'restart':
@@ -854,22 +885,33 @@ export default function App() {
         }
       });
 
-      eventEmitter.on('emergency:alert', (alert: any) => {
+      on('emergency:alert', (alert: any) => {
         console.log('Emergency alert received in App:', alert);
         void applyEmergencyAlert(alert);
       });
 
-      eventEmitter.on('emergency:alert:clear', () => {
+      on('emergency:alert:clear', () => {
         console.log('Emergency alert cleared remotely in App');
         clearEmergencyAlertState(false);
       });
     };
 
     setupEventListeners();
+    return () => {
+      cleanups.forEach((cleanup) => cleanup());
+    };
   }, []);
 
   useEffect(() => {
-    if (appMode !== 'cloudMode' || deviceActivated !== true) return;
+    // Every CMS-activated managed device keeps cloud connectivity (heartbeat +
+    // socket) so the CMS shows it online and mode/emergency pushes arrive live —
+    // regardless of which player screen is active.
+    const managedActive = !!deviceModeInfo && deviceModeInfo.exists && deviceModeInfo.activated;
+    const cloudServicesWanted = appMode === 'cloudMode' || managedActive;
+    if (!cloudServicesWanted) return;
+    // Cloud screen still waits for device activation; managed devices on other
+    // screens are already gated by the device mode record itself.
+    if (appMode === 'cloudMode' && deviceActivated !== true && !managedActive) return;
     let active = true;
 
     const connectCloud = async () => {
@@ -894,7 +936,11 @@ export default function App() {
       socketService.disconnect();
       offlineService.cleanup();
     };
-  }, [appMode, deviceActivated]);
+    // Depend on mode PRIMITIVES, not the deviceModeInfo object: every
+    // heartbeat applies the mode payload and setDeviceModeInfo() creates a
+    // new object, which used to re-run this effect → disconnect/reconnect
+    // loop every ~100ms (socket + heartbeat storm).
+  }, [appMode, deviceActivated, deviceModeInfo?.mode, deviceModeInfo?.activated, deviceModeInfo?.exists]);
 
   useEffect(() => {
     if (appMode !== 'cloudMode' || deviceActivated !== true) return;
@@ -947,10 +993,104 @@ export default function App() {
     return () => { mounted = false; };
   }, []);
 
+  // Resolve the admin-assigned device mode. Cached record wins for instant
+  // boot; a network refresh then corrects drift (admin changed mode while the
+  // TV was offline). Devices unknown to the cloud keep legacy local behavior.
+  useEffect(() => {
+    if (!setupReady) return;
+    let mounted = true;
+    (async () => {
+      const cached = await getCachedDeviceModeInfo();
+      if (!mounted) return;
+      if (cached) {
+        setDeviceModeInfo(cached);
+        // Enforce the assigned screen even when the persisted appMode drifted
+        // (e.g. admin switched lan -> cloud while the TV was off).
+        const target = deviceModeInfoToAppMode(cached);
+        const current = await getAppMode();
+        if (current !== target) {
+          await selectAppMode(target, false);
+        }
+      }
+      const fresh = await fetchDeviceModeInfo();
+      if (!mounted) return;
+      setDeviceModeResolved(true);
+      if (!fresh) {
+        // Offline / unreachable with no cache: fall back to the cloud player.
+        // Previously-activated devices keep playing (empty sections offline);
+        // unknown devices land on the activation lock page via cloudMode.
+        if (!cached) {
+          const current = await getAppMode();
+          if (!current) await selectAppMode('cloudMode', false);
+        }
+        return;
+      }
+      setDeviceModeInfo(fresh);
+      if (!fresh.exists) return; // legacy device — keep local mode selection
+      if (!fresh.activated) return; // lock page handles this below
+      const target = deviceModeInfoToAppMode(fresh);
+      const current = await getAppMode();
+      if (current !== target) await selectAppMode(target, false);
+    })().catch(() => {
+      if (mounted) setDeviceModeResolved(true);
+    });
+    return () => { mounted = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [setupReady]);
+
+  // While the lock page is showing (unregistered or not-yet-activated), poll
+  // the activation endpoint so an admin activating the device in the CMS
+  // brings the TV online without a reboot.
+  useEffect(() => {
+    if (!deviceModeInfo || (deviceModeInfo.exists && deviceModeInfo.activated)) return;
+    let mounted = true;
+    const timer = setInterval(() => {
+      void fetchDeviceModeInfo().then(async (info) => {
+        if (!mounted || !info) return;
+        setDeviceModeInfo(info);
+        if (info.exists && info.activated) {
+          const target = deviceModeInfoToAppMode(info);
+          const current = await getAppMode();
+          if (current !== target) await selectAppMode(target, false);
+        }
+      });
+    }, 10000);
+    return () => { mounted = false; clearInterval(timer); };
+  }, [deviceModeInfo?.exists, deviceModeInfo?.activated]);
+
+  // Once the device mode record resolves, cloud-managed activated devices are
+  // licensed — covers first boot when the mode cache was still empty during
+  // the license init pass.
+  useEffect(() => {
+    if (deviceModeInfo?.exists && deviceModeInfo.activated) {
+      setLicensed(true);
+      setLicenseActivated(true);
+    }
+  }, [deviceModeInfo]);
+
+  // Keep the native embedded-CMS lock flag in sync with the device mode.
+  // USB-mode devices must not expose the LAN CMS; the flag flips the HTTP
+  // gate and LAN discovery instantly on mode changes (no reboot).
+  useEffect(() => {
+    deviceModeInfoRef.current = deviceModeInfo;
+    // Until the mode record resolves, keep the persisted native flag —
+    // overwriting it with a default could briefly unlock a USB device.
+    if (!deviceModeInfo) return;
+    const mode = deviceModeInfo.mode || "";
+    mergeEmbeddedRuntimeInfo({ mode, cmsLocked: mode === "usb" });
+  }, [deviceModeInfo]);
+
   // Check device activation for cloud mode
   useEffect(() => {
     if (appMode !== 'cloudMode') {
       setDeviceActivatedState(null);
+      return;
+    }
+
+    // Cloud-managed devices activated in the CMS skip the activation poll —
+    // the device record already proves activation.
+    if (deviceModeInfo?.exists && deviceModeInfo.activated) {
+      setDeviceActivatedState(true);
       return;
     }
 
@@ -972,7 +1112,7 @@ export default function App() {
           return;
         }
 
-        const apiUrl = String(await AsyncStorage.getItem('@signage_cloud_api_url') || DEFAULT_TEST_CLOUD_API_URL).replace(/\/+$/, '');
+        const apiUrl = DEFAULT_TEST_CLOUD_API_URL.replace(/\/+$/, '');
         const [cachedToken, cachedExpiryText] = await Promise.all([
           AsyncStorage.getItem('@signage_device_token'),
           AsyncStorage.getItem('@signage_device_token_expiry'),
@@ -1001,6 +1141,20 @@ export default function App() {
           exists: !!data.exists,
           tokenIssued: !!data.deviceToken,
         });
+
+        // The activation endpoint also returns the CMS-assigned mode. Apply
+        // it here so a device that booted offline (cloudMode fallback, empty
+        // cache) still opens the correct assigned screen once the backend is
+        // reachable — without waiting for a reboot.
+        const modeInfo = await applyDeviceModePayload(data);
+        if (modeInfo && effectActive) {
+          setDeviceModeInfo(modeInfo);
+          if (modeInfo.exists && modeInfo.activated) {
+            const target = deviceModeInfoToAppMode(modeInfo);
+            const current = await getAppMode();
+            if (current !== target) await selectAppMode(target, false);
+          }
+        }
 
         if (data.activated) {
           if (data.deviceToken) {
@@ -1052,11 +1206,13 @@ export default function App() {
       activationRequestController?.abort();
       clearInterval(interval);
     };
-  }, [appMode, deviceActivated]);
+  }, [appMode, deviceActivated, deviceModeInfo?.exists, deviceModeInfo?.activated]);
 
-  // APK Update Check
+  // APK Update Check — runs for every cloud-connected device (cloudMode or any
+  // CMS-activated managed mode) so LAN/USB/Admin devices also get updates.
   useEffect(() => {
-    if (appMode !== 'cloudMode') return;
+    const managedActive = !!deviceModeInfo && deviceModeInfo.exists && deviceModeInfo.activated;
+    if (appMode !== 'cloudMode' && !managedActive) return;
 
     const checkForUpdates = async () => {
       try {
@@ -1083,7 +1239,7 @@ export default function App() {
     const interval = setInterval(checkForUpdates, 5 * 60 * 1000);
 
     return () => clearInterval(interval);
-  }, [appMode]);
+  }, [appMode, deviceModeInfo]);
 
   const handleUpdate = async () => {
     if (!updatePopup.apkUrl) return;
@@ -1145,10 +1301,8 @@ export default function App() {
     setMediaVersion((version) => version + 1);
     // Player initialization follows appMode and performs cache/config setup;
     // changing modes itself should not wait for network or storage work.
-    // Track manual mode changes to prevent cloud from overriding.
-    if (isManualChange) {
-      void AsyncStorage.setItem('@manual_mode_change', 'true').catch(() => undefined);
-    }
+    // Heartbeat keeps running in every managed mode so the CMS always knows
+    // which screen the user picked (multi-mode currentMode sync).
   };
 
   const returnToModeSelection = useCallback(async () => {
@@ -1220,11 +1374,14 @@ export default function App() {
     return () => subscription.remove();
   }, [handleTvBackAction]);
 
+  // The mode-selection overlay (opened with the TV remote BACK button) must
+  // not stay on screen forever — auto-hide it after 8 seconds in every mode
+  // (usb / lan / cloud) so playback is not blocked accidentally.
   useEffect(() => {
-    if (!showModeSelection || appMode !== "cloudMode") return;
-    const timer = setTimeout(() => setShowModeSelection(false), 15_000);
+    if (!showModeSelection) return;
+    const timer = setTimeout(() => setShowModeSelection(false), 8_000);
     return () => clearTimeout(timer);
-  }, [appMode, showModeSelection]);
+  }, [showModeSelection]);
 
   useEffect(() => {
     if (!showAdmin || adminInitialView !== "access" || !adminOpenedByBackRef.current) return;
@@ -1325,6 +1482,24 @@ export default function App() {
     });
     const applyUsbState = async (incomingState?: any) => {
       try {
+        // nvsign/section1-3 playback is reserved for devices the admin
+        // assigned to USB mode. On lan/cloud/multi/adminOnly devices a
+        // plugged drive must not hijack playback or fight the CMS source.
+        // A null mode record means a legacy (non-CMS) device — keep the
+        // historical USB behaviour for those.
+        const assignedMode = deviceModeInfoRef.current?.mode;
+        if (assignedMode && assignedMode !== "usb") {
+          if (!mounted) return;
+          sourceManagerRef.current.onUsbState({
+            mounted: false,
+            usbMounted: false,
+            hasPlayableMedia: false,
+            mountPath: "",
+            mountPaths: [],
+            playlist: [],
+          });
+          return;
+        }
         const permissionGranted = await ensureUsbMediaReadPermissions();
         console.log("[USB_PERM]", permissionGranted ? "granted" : "denied-scan-anyway");
         const state = incomingState || (await refreshUsbState());
@@ -1915,8 +2090,23 @@ export default function App() {
           const returnedFrom = specialPermissionActivePromptRef.current;
           specialPermissionActivePromptRef.current = "";
           specialPermissionPromptInFlightRef.current = false;
-          markHandledFromStatus(returnedFrom);
+          const hadAllFilesAccess = specialPermissionHandledRef.current.manageAllFiles;
+          const status = markHandledFromStatus(returnedFrom);
           promptMissingSpecialPermission();
+          // All-files access just got granted: USB OTG files were SELinux-
+          // blocked before, so rescan and force the player to reload its
+          // playlist instead of staying on the black screen until reboot.
+          if (!hadAllFilesAccess && status.manageAllFiles) {
+            void (async () => {
+              try {
+                const raw = await refreshUsbState();
+                const playbackState = await getUsbStateForPlayback(raw);
+                sourceManagerRef.current.onUsbState(playbackState);
+                setMediaVersion((version) => version + 1);
+              } catch {
+              }
+            })();
+          }
         }, 1200);
       }
     });
@@ -2063,43 +2253,6 @@ export default function App() {
 
   useEffect(() => {
     if (!bootReady) return;
-    const spinLoop = Animated.loop(
-      Animated.timing(spinValue, {
-        toValue: 1,
-        duration: 2200,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      })
-    );
-
-    const pulseLoop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseValue, {
-          toValue: 1,
-          duration: 900,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseValue, {
-          toValue: 0,
-          duration: 900,
-          easing: Easing.inOut(Easing.quad),
-          useNativeDriver: true,
-        }),
-      ])
-    );
-
-    spinLoop.start();
-    pulseLoop.start();
-
-    return () => {
-      spinLoop.stop();
-      pulseLoop.stop();
-    };
-  }, [bootReady, pulseValue, spinValue]);
-
-  useEffect(() => {
-    if (!bootReady) return;
     let mounted = true;
     const initLicense = async () => {
       try {
@@ -2132,6 +2285,13 @@ export default function App() {
           if (attempt < LICENSE_INIT_RETRY_COUNT - 1) {
             await wait(LICENSE_INIT_RETRY_DELAY_MS);
           }
+        }
+
+        // Cloud-managed devices (mode assigned + activated in the CMS) do not
+        // need the legacy LAN license key — the device record is the license.
+        const managedModeInfo = await getCachedDeviceModeInfo();
+        if (managedModeInfo?.exists && managedModeInfo.activated) {
+          active = true;
         }
 
         if (!mounted) return;
@@ -2479,7 +2639,11 @@ export default function App() {
     const startCacheGuardLoop = () => {
       if (cacheGuardTimer) return;
       cacheGuardTimer = setInterval(async () => {
-        await pruneCacheIfLow(CACHE_MIN_FREE_BYTES);
+        try {
+          await pruneCacheIfLow(CACHE_MIN_FREE_BYTES);
+        } catch {
+          // Cache guard failures must not crash the player loop.
+        }
       }, CACHE_GUARD_INTERVAL_MS);
     };
 
@@ -2675,9 +2839,13 @@ export default function App() {
         ...extra,
       }, options);
       lastMetaRef.current = meta;
+      const modeInfo = deviceModeInfoRef.current;
       setEmbeddedRuntimeInfo({
         deviceId: deviceIdRef.current,
         appState,
+        // Omit until the mode record resolves — the native side preserves
+        // the previous cmsLocked value for missing keys.
+        ...(modeInfo ? { mode: modeInfo.mode || "", cmsLocked: modeInfo.mode === "usb" } : {}),
         meta,
       });
       emitDeviceHealth(appState, meta);
@@ -2879,6 +3047,17 @@ export default function App() {
           if (loadedConfig) {
             lastConfigSyncAtRef.current = new Date().toISOString();
           }
+          // Player goes live as soon as the local config is loaded. Media
+          // sync keeps running in the background — no connecting spinner.
+          if (isMounted) {
+            setReady(true);
+            setConnectTexts(
+              localServer
+                ? `Local CMS ready at ${localServer}`
+                : "Starting local TV CMS",
+              "Local CMS"
+            );
+          }
           initStage = "sync-local-media";
           await syncMedia({
             force: true,
@@ -2890,10 +3069,13 @@ export default function App() {
           await emitDeviceHealthSnapshot("ready", { ready: true }, { forceStorageScan: true });
           if (healthTimer) clearInterval(healthTimer);
           healthTimer = setInterval(async () => {
-            await emitDeviceHealthSnapshot("ready", { ready: true });
+            try {
+              await emitDeviceHealthSnapshot("ready", { ready: true });
+            } catch {
+              // Health reporting must never crash the player loop.
+            }
           }, 15000);
           if (isMounted) {
-            setReady(true);
             setConnectTexts("TV-hosted CMS is active. Player is ready.", "Ready");
           }
           return;
@@ -2901,6 +3083,12 @@ export default function App() {
         await restoreServerFromStorage();
         const restoredServer = getServer();
         const cachedConfig = await loadConfig(setConfig);
+        // Cached config means the player can go live immediately; media sync
+        // and CMS reconnect continue silently in the background.
+        if (isMounted && cachedConfig) {
+          setReady(true);
+          setConnectTexts("Opening cached content", "Ready");
+        }
         await syncMedia({ blockUntilCachedSmallBytes: SMALL_CACHE_BLOCK_BYTES });
         const cachedMedia = await hasCachedMedia();
         if (isMounted && (cachedConfig || cachedMedia)) {
@@ -2977,7 +3165,8 @@ export default function App() {
             emitDeviceError("config", "Config unavailable from server and local cache");
             setConnectTexts("Config unavailable. Retrying automatically", "Config retry");
             resetSocketConnection();
-            if (isMounted) setReady(false);
+            // Keep the current (cached) playback alive — never drop back to
+            // the connecting screen just because a config refresh failed.
             scheduleInitRetry();
             return;
           }
@@ -3006,7 +3195,11 @@ export default function App() {
 
           if (healthTimer) clearInterval(healthTimer);
           healthTimer = setInterval(async () => {
-            await emitDeviceHealthSnapshot("ready", { ready: true });
+            try {
+              await emitDeviceHealthSnapshot("ready", { ready: true });
+            } catch {
+              // Health reporting must never crash the player loop.
+            }
           }, 15000);
 
           if (pendingApkUpdateSuccessRef.current) {
@@ -3380,14 +3573,22 @@ export default function App() {
   }
 
   if (!appMode) {
-    return <SetupScreen onSelectMode={selectAppMode} />;
+    // No local mode picker anymore — the CMS owns the mode decision. An
+    // unresolved device lands on the Device ID + support lock page.
+    return <DeviceActivationScreen />;
+  }
+
+  // Cloud-managed device that is unregistered or not yet activated → lock
+  // page with Device ID and support info.
+  if (deviceModeInfo && (!deviceModeInfo.exists || deviceModeInfo.activated === false)) {
+    return <DeviceActivationScreen />;
   }
 
   // Cloud mode - use CloudPlayerScreen (no embedded CMS, cloud only)
   if (appMode === "cloudMode") {
     // Show activation screen if device is not activated
     if (deviceActivated === false) {
-      return <DeviceActivationScreen onBack={returnToModeSelection} />;
+      return <DeviceActivationScreen />;
     }
 
     // Show loading while checking activation
@@ -3455,9 +3656,14 @@ export default function App() {
           <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9999 }}>
             <ModeSelectionScreen
               currentMode={appMode}
+              deviceMode={deviceModeInfo?.mode}
               showAdminMode={false}
+              switchable={deviceModeInfo ? deviceModeInfo.mode === 'multi' : true}
               onSwitchMode={async (mode) => {
                 await selectAppMode(mode, true);
+                // Report the new screen to the CMS immediately (and make sure
+                // the heartbeat loop is alive) instead of waiting 60s.
+                cloudService.startHeartbeat();
                 setShowModeSelection(false);
               }}
               onClose={() => setShowModeSelection(false)}
@@ -3481,82 +3687,30 @@ export default function App() {
     );
   }
 
-  // Only LAN playback requires a LAN license. Cloud has its own device
-  // activation, while Admin Only is a CMS-management surface.
+  // License keys are retired — activation is owned by the cloud CMS device
+  // record. Any unmanaged/unlicensed device sees the Device ID + support
+  // lock page instead of a license form.
   if (appMode === "tvMode" && !licensed) {
-    return (
-      <View style={styles.connectRoot}>
-        <View style={styles.bgGlowTop} />
-        <View style={styles.bgGlowBottom} />
-        <View style={styles.licenseCard}>
-          <Text style={styles.connectTitle}>Activate Device</Text>
-          <Text style={styles.licenseHint}>Share Device ID and enter license key provided by admin.</Text>
-
-          <View style={styles.licenseRow}>
-            <Text style={styles.licenseLabel}>Device ID</Text>
-            <Text selectable style={styles.licenseValue}>{licenseDeviceId || "unknown"}</Text>
-          </View>
-
-          <View style={styles.licenseRow}>
-            <Text style={styles.licenseLabel}>License Key</Text>
-            <TextInput
-              ref={licenseInputRef}
-              value={licenseInput}
-              onChangeText={setLicenseInput}
-              onFocus={() => setLicenseInputFocused(true)}
-              onBlur={() => setLicenseInputFocused(false)}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              autoFocus
-              placeholder="Enter key"
-              placeholderTextColor="rgba(210,220,232,0.45)"
-              style={[
-                styles.licenseInput,
-                licenseInputFocused ? styles.licenseInputFocused : null,
-              ]}
-              focusable
-              hasTVPreferredFocus
-            />
-          </View>
-
-          <Pressable
-            onPress={onActivateLicense}
-            onFocus={() => setLicenseButtonFocused(true)}
-            onBlur={() => setLicenseButtonFocused(false)}
-            disabled={licenseBusy}
-            style={({ pressed }) => [
-              styles.licenseBtn,
-              licenseButtonFocused ? styles.licenseBtnFocused : null,
-              pressed && !licenseBusy ? { opacity: 0.85 } : null,
-              licenseBusy ? { opacity: 0.55 } : null,
-            ]}
-            focusable
-          >
-            <Text style={styles.licenseBtnText}>
-              {licenseBusy ? "Verifying..." : "Save And Activate"}
-            </Text>
-          </Pressable>
-
-          <Text style={styles.licenseStatus}>{licenseStatus}</Text>
-          <Pressable
-            onPress={() => returnToModeSelection().catch(() => undefined)}
-            onFocus={() => setModeBackFocused(true)}
-            onBlur={() => setModeBackFocused(false)}
-            style={[styles.modeBackButton, modeBackFocused ? styles.modeBackButtonFocused : null]}
-            focusable
-          >
-            <Text style={styles.modeBackButtonText}>Back to Mode Selection</Text>
-          </Pressable>
-          <Text style={styles.licenseSupport}>
-            Support: +919227896944{"\n"}nextviewsignage@gmail.com
-          </Text>
-        </View>
-      </View>
-    );
+    return <DeviceActivationScreen />;
   }
 
   if (appMode === "adminOnlyMode") {
-    return <AdminOnlyScreen onBack={returnToModeSelection} />;
+    return (
+      <AdminOnlyScreen
+        onBack={() => {
+          // Re-resolve the CMS-assigned mode — an adminOnly device stays on
+          // its assigned screen instead of falling back to the lock page.
+          void fetchDeviceModeInfo().then(async (info) => {
+            if (info) setDeviceModeInfo(info);
+            if (info?.exists && info.activated) {
+              const target = deviceModeInfoToAppMode(info);
+              const current = await getAppMode();
+              if (current !== target) await selectAppMode(target, false);
+            }
+          });
+        }}
+      />
+    );
   }
 
   // Keep the CMS/admin controls available through their existing non-visual flows,
@@ -3564,64 +3718,10 @@ export default function App() {
   const hideAdminButtons = true;
 
   if (!ready) {
-    const ringSpin = spinValue.interpolate({
-      inputRange: [0, 1],
-      outputRange: ["0deg", "360deg"],
-    });
-    const pulseScale = pulseValue.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0.9, 1.12],
-    });
-    const pulseOpacity = pulseValue.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0.35, 1],
-    });
-
-    return (
-      <View style={styles.connectRoot}>
-        <View style={styles.bgGlowTop} />
-        <View style={styles.bgGlowBottom} />
-        {!hideAdminButtons ? (
-          <AdminButton
-            side="right"
-            icon={"\u25A6"}
-            hasTVPreferredFocus={!showAdmin}
-            onOpen={() => openAdminPanel("cms")}
-          />
-        ) : null}
-        {!hideAdminButtons ? (
-          <AdminButton
-            side="left"
-            icon={"\u2699"}
-            focusable={false}
-            onOpen={() => openAdminPanel("access")}
-          />
-        ) : null}
-
-        <View style={styles.connectCard}>
-          <Animated.View style={[styles.loaderRing, { transform: [{ rotate: ringSpin }] }]}>
-            <View style={styles.loaderInner} />
-          </Animated.View>
-
-          <Animated.View
-            style={[
-              styles.pulseDot,
-              { opacity: pulseOpacity, transform: [{ scale: pulseScale }] },
-            ]}
-          />
-
-          <Text style={styles.connectTitle}>Connecting To CMS</Text>
-          <Text style={styles.connectSubtitle}>
-            {connectSubtitleText}
-          </Text>
-
-          <View style={styles.statusPill}>
-            <View style={styles.statusDot} />
-            <Text style={styles.statusText}>{connectStatusText}</Text>
-          </View>
-        </View>
-      </View>
-    );
+    // Silent boot: plain dark screen while the player initializes. All CMS /
+    // media work happens in the background — no spinner, no status text, so
+    // content changes apply without any visible interruption.
+    return <View style={styles.connectRoot} />;
   }
 
   const safeConfig = config || {
@@ -3643,6 +3743,9 @@ export default function App() {
     activeEntryId: String(scheduledConfig.activeEntry?.id || ""),
   };
   effectiveConfig.__playerPaused = playerPaused;
+  // USB-mode devices must not advertise the LAN CMS on screen — the empty
+  // section renderer shows a plain badge instead of QR/IP in that case.
+  effectiveConfig.__cmsAccessLocked = deviceModeInfo?.mode === "usb";
   const playbackSourceVersion =
     sourceSnapshot.activeSource === "USB"
       ? [
@@ -3766,6 +3869,12 @@ export default function App() {
   };
 
   const refreshOfflineStorage = async () => {
+    // nvsign playback is USB-mode only — a lan/cloud device must not scan or
+    // play USB/Storage content even from the settings panel.
+    const assignedMode = deviceModeInfoRef.current?.mode;
+    if (assignedMode && assignedMode !== "usb") {
+      return { count: 0, sourceName: "USB" };
+    }
     // The settings page can be opened before the normal USB watcher gets a chance to request
     // Android media permission. Ask here too, then force a native nvsign rescan.
     await ensureUsbMediaReadPermissions();
@@ -3931,9 +4040,12 @@ export default function App() {
         <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9999 }}>
           <ModeSelectionScreen
             currentMode={appMode}
+            deviceMode={deviceModeInfo?.mode}
             showAdminMode={false}
+            switchable={deviceModeInfo ? deviceModeInfo.mode === 'multi' : true}
             onSwitchMode={async (mode) => {
               await selectAppMode(mode, true);
+              cloudService.startHeartbeat();
               setShowModeSelection(false);
             }}
             onClose={() => setShowModeSelection(false)}

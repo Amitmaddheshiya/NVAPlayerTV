@@ -9,6 +9,7 @@ import {
   deleteDevice,
   createDevice,
   updateDevice,
+  updateDeviceMode,
   getDeviceMedia,
   checkDeviceActivation,
   getDeviceStats,
@@ -40,6 +41,7 @@ router.post('/:id/emergency', auth, requirePermission('devices'), triggerEmergen
 router.post('/:id/emergency/clear', auth, requirePermission('devices'), clearEmergency);
 router.post('/:id/retry-cloud-sync', auth, requirePermission('devices'), retryCloudSync);
 router.post('/:id/command', auth, requirePermission('devices'), sendCommand);
+router.patch('/:id/mode', auth, updateDeviceMode);
 router.put('/:id', auth, adminOrDealer, updateDevice);
 router.delete('/:id', auth, adminOrDealer, deleteDevice);
 

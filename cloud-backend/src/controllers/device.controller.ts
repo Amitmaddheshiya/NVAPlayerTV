@@ -6,7 +6,7 @@ import Media from '../models/Media';
 import Group from '../models/Group';
 import User from '../models/User';
 import AuditLog from '../models/AuditLog';
-import { getSocketInstance, pushDeviceHeartbeat, pushEmergencyClearToDevice, pushEmergencyToDevice, pushEmergencyToUser, revokeDeviceSockets } from '../socket/socket';
+import { getSocketInstance, pushDeviceHeartbeat, pushEmergencyClearToDevice, pushEmergencyToDevice, pushEmergencyToUser, pushModeToDevice, revokeDeviceSockets } from '../socket/socket';
 import { AuthRequest } from '../middleware/auth.middleware';
 import env from '../config/env';
 import { getMediaPathFromUrl } from '../utils/mediaUrl';
@@ -18,6 +18,7 @@ import { countConfiguredMedia, getConfiguredMediaBytes, getConfiguredMediaUrls }
 import { invalidateDevicePaths, invalidateDeviceActive } from '../utils/fileAccessCache';
 import { checkDeviceLimit, checkAssignQuota, recordAssign } from '../utils/quota';
 import { canAccessOwnedResource, ownerScopeFilter } from '../middleware/auth.middleware';
+import { getDeviceCapabilities, isDeviceCurrentMode, isDeviceMode, resolveEffectiveMode } from '../utils/deviceMode';
 
 const hasDeviceScope = (req: AuthRequest, deviceId: string): boolean =>
   !req.isSubUser || (req.resourceAccess?.devices || []).includes(String(deviceId));
@@ -62,8 +63,13 @@ export const getDeviceStats = async (req: AuthRequest, res: Response): Promise<v
 
 export const getDevices = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { status, group, includeUnassigned, assignedUserId, excludeAssignedUserId, search, page = '1', limit = '10', sortBy, sortOrder } = req.query;
+    const { status, group, includeUnassigned, assignedUserId, excludeAssignedUserId, search, page = '1', limit = '10', sortBy, sortOrder, mode } = req.query;
     const filter: any = {};
+
+    // Mode filter (usb | lan | cloud | multi | adminOnly)
+    if (mode && isDeviceMode(mode)) {
+      filter.mode = mode;
+    }
 
     // Handle 30D+ filter - convert to date-based query
     if (status === '30D+') {
@@ -331,7 +337,7 @@ export const retryCloudSync = async (req: AuthRequest, res: Response): Promise<v
 export const heartbeat = async (req: Request, res: Response): Promise<void> => {
   try {
     const deviceId = req.params.id;
-    const { status, storage, appVersion, location, configVersion: clientConfigVersion } = req.body;
+    const { status, storage, appVersion, location, configVersion: clientConfigVersion, currentMode: reportedCurrentMode } = req.body;
 
     const now = new Date();
     const update: Record<string, unknown> = {
@@ -346,7 +352,7 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       { deviceId },
       { $set: update },
       { new: true, runValidators: true }
-    ).select('deviceId name assignedUserId status lastSeen appVersion storage cacheInfo.configVersion config emergencyAlert');
+    ).select('deviceId name assignedUserId status lastSeen appVersion storage cacheInfo.configVersion config emergencyAlert mode currentMode');
 
     if (!device) {
       // Device not found - reject connection for security
@@ -364,6 +370,13 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
     // mutations (config, assignment, delete, group ops) invalidate explicitly.
     pushDeviceHeartbeat(device);
 
+    // Multi-mode devices report the screen the user switched to on the TV so
+    // the CMS toggle stays in sync. Only 'multi' devices may self-report.
+    if (device.mode === 'multi' && isDeviceCurrentMode(reportedCurrentMode) && reportedCurrentMode !== device.currentMode) {
+      device.currentMode = reportedCurrentMode;
+      await device.save();
+    }
+
     // Send the full configuration only when the player's persisted version is stale.
     const configVersion = Number(device.cacheInfo?.configVersion || 0);
     const hasNewConfig = Number(clientConfigVersion) !== configVersion;
@@ -371,6 +384,10 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       success: true,
       configVersion,
       emergencyAlert: device.emergencyAlert || null,
+      mode: device.mode,
+      currentMode: device.currentMode,
+      effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
+      capabilities: getDeviceCapabilities(device.mode),
       ...(hasNewConfig && device.config ? { config: device.config } : {}),
     });
   } catch (error) {
@@ -801,11 +818,16 @@ export const deleteDevice = async (req: AuthRequest, res: Response): Promise<voi
 
 export const createDevice = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { deviceId, name, group, location, activated, assignedUserId } = req.body;
+    const { deviceId, name, group, location, activated, assignedUserId, mode } = req.body;
 
     // Admins and dealers can create devices; everyone else is rejected.
     if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
       res.status(403).json({ error: 'Access denied: Only admins and dealers can create devices' });
+      return;
+    }
+
+    if (mode !== undefined && !isDeviceMode(mode)) {
+      res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, multi, usb, adminOnly' });
       return;
     }
 
@@ -869,6 +891,8 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
       group: group || '',
       location: location || '',
       activated: activated || false,
+      mode: isDeviceMode(mode) ? mode : 'usb',
+      currentMode: 'cloud',
       assignedUserId: assignedUserId || undefined,
       createdBy: req.userId ? new mongoose.Types.ObjectId(req.userId) : undefined,
       status: 'offline',
@@ -1049,6 +1073,47 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
     if (updates.appVersion) device.appVersion = updates.appVersion;
     if (updates.activated !== undefined) device.activated = updates.activated;
 
+    // Mode assignment is admin/dealer only. currentMode toggling is allowed for
+    // the assigned user but only while the device is in 'multi' mode.
+    let modeChanged = false;
+    if (updates.mode !== undefined) {
+      if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
+        res.status(403).json({ error: 'Only admins and dealers can change the device mode' });
+        return;
+      }
+      if (!isDeviceMode(updates.mode)) {
+        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, multi, usb, adminOnly' });
+        return;
+      }
+      if (device.mode !== updates.mode) {
+        device.mode = updates.mode;
+        // Switching into multi defaults the screen to cloud; switching out of
+        // multi keeps the last selection for a possible future re-enable.
+        if (updates.mode === 'multi' && !isDeviceCurrentMode(device.currentMode)) {
+          device.currentMode = 'cloud';
+        }
+        modeChanged = true;
+      }
+    }
+    if (updates.currentMode !== undefined) {
+      if (!isDeviceCurrentMode(updates.currentMode)) {
+        res.status(400).json({ error: 'Invalid currentMode. Allowed values: lan, cloud' });
+        return;
+      }
+      const effectiveMode = device.mode === 'multi' ? 'multi' : device.mode;
+      const canToggle = effectiveMode === 'multi'
+        ? (req.userRole === 'admin' || req.userRole === 'dealer' || canAccessDevice(req, device))
+        : (req.userRole === 'admin' || req.userRole === 'dealer');
+      if (!canToggle) {
+        res.status(403).json({ error: 'Mode switching is only available for multi-mode devices' });
+        return;
+      }
+      if (device.currentMode !== updates.currentMode) {
+        device.currentMode = updates.currentMode;
+        modeChanged = true;
+      }
+    }
+
     if (assignmentChanged) {
       const priorConfig = device.config ? JSON.parse(JSON.stringify(device.config)) : null;
       if (priorConfig) {
@@ -1087,6 +1152,9 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
 
     if (updates.activated === false) revokeDeviceSockets(deviceId);
     if (assignmentChanged) getSocketInstance().to(`device:${deviceId}`).emit('config:update', { config: device.config, configVersion: device.cacheInfo?.configVersion || 0 });
+    if (modeChanged) {
+      pushModeToDevice(deviceId, { mode: device.mode, currentMode: device.currentMode, source: 'cms' });
+    }
 
     // Invalidate device cache on update
     await cacheDelPattern('devices:*');
@@ -1117,6 +1185,93 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
   }
 };
 
+/**
+ * PATCH /devices/:id/mode — dedicated endpoint for mode changes.
+ * Unlike PUT /:id (admin/dealer only), the assigned user may toggle
+ * currentMode on multi-mode devices from their CMS devices page.
+ */
+export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const deviceId = req.params.id;
+    const { mode, currentMode } = req.body || {};
+
+    const device = await Device.findOne({ deviceId });
+    if (!device) {
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+
+    const isPrivileged = req.userRole === 'admin' || req.userRole === 'dealer';
+    if (!isPrivileged && !canAccessDevice(req, device)) {
+      res.status(403).json({ error: 'You do not have access to this device' });
+      return;
+    }
+
+    let changed = false;
+
+    if (mode !== undefined) {
+      if (!isPrivileged) {
+        res.status(403).json({ error: 'Only admins and dealers can change the device mode' });
+        return;
+      }
+      if (!isDeviceMode(mode)) {
+        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, multi, usb, adminOnly' });
+        return;
+      }
+      if (device.mode !== mode) {
+        device.mode = mode;
+        if (mode === 'multi' && !isDeviceCurrentMode(device.currentMode)) {
+          device.currentMode = 'cloud';
+        }
+        changed = true;
+      }
+    }
+
+    if (currentMode !== undefined) {
+      if (!isDeviceCurrentMode(currentMode)) {
+        res.status(400).json({ error: 'Invalid currentMode. Allowed values: lan, cloud' });
+        return;
+      }
+      if (device.mode !== 'multi') {
+        res.status(403).json({ error: 'Mode switching is only available for multi-mode devices' });
+        return;
+      }
+      if (device.currentMode !== currentMode) {
+        device.currentMode = currentMode;
+        changed = true;
+      }
+    }
+
+    if (!changed) {
+      res.json({
+        success: true,
+        mode: device.mode,
+        currentMode: device.currentMode,
+        effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
+        capabilities: getDeviceCapabilities(device.mode),
+      });
+      return;
+    }
+
+    await device.save();
+    await invalidateDevicePaths(deviceId);
+    await invalidateDeviceActive(deviceId);
+    await cacheDelPattern('devices:*');
+    pushModeToDevice(deviceId, { mode: device.mode, currentMode: device.currentMode, source: 'cms' });
+
+    res.json({
+      success: true,
+      mode: device.mode,
+      currentMode: device.currentMode,
+      effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
+      capabilities: getDeviceCapabilities(device.mode),
+    });
+  } catch (error) {
+    console.error('Update device mode error:', error);
+    res.status(500).json({ error: 'Failed to update device mode' });
+  }
+};
+
 export const checkDeviceActivation = async (req: Request, res: Response): Promise<void> => {
   try {
     const deviceId = req.params.id;
@@ -1131,7 +1286,16 @@ export const checkDeviceActivation = async (req: Request, res: Response): Promis
     const deviceToken = device.activated && shouldIssueToken
       ? jwt.sign({ role: 'device', deviceId }, env.JWT_SECRET, { expiresIn: '1h' })
       : undefined;
-    res.json({ activated: device.activated, exists: true, deviceToken, deviceTokenExpiresIn: deviceToken ? 3600 : undefined });
+    res.json({
+      activated: device.activated,
+      exists: true,
+      deviceToken,
+      deviceTokenExpiresIn: deviceToken ? 3600 : undefined,
+      mode: device.mode,
+      currentMode: device.currentMode,
+      effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
+      capabilities: getDeviceCapabilities(device.mode),
+    });
   } catch (error) {
     console.error('Check device activation error:', error);
     res.status(500).json({ error: 'Failed to check device activation' });

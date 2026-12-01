@@ -2446,42 +2446,35 @@ export default function SlideRenderer({
     const qrCode = (NativeModules as any)?.DeviceIdModule?.getQrCodeForCms?.() || "";
     const ipAddress = (NativeModules as any)?.DeviceIdModule?.getTvIpAddress?.() || "";
 
-    // In cloud mode, show simple centered badge without empty text
-    if (cloudMode) {
+    // In cloud mode (or USB mode, where the LAN CMS is locked), show simple
+    // centered badge without empty text or CMS access info.
+    if (cloudMode || config?.__cmsAccessLocked) {
       return (
         <View style={styles.emptyWrap}>
           <View style={styles.emptyBadgeCentered}>
-            <Text style={styles.emptyBadgeText}>EMPTY SECTION {sectionIndex + 1}</Text>
+            <Text style={styles.emptyBadgeText}>
+              {config?.__cmsAccessLocked ? "USB MODE" : `EMPTY SECTION ${sectionIndex + 1}`}
+            </Text>
           </View>
         </View>
       );
     }
 
-    // In LAN mode, show full empty message with QR/IP/CMS instructions
+    // LAN mode: centered QR + IP + section badge only — no empty text or
+    // instructions. Content applies silently in the background.
     return (
       <View style={styles.emptyWrap}>
         <View style={styles.emptyCard}>
           <View style={styles.emptyContentRow}>
-            <View style={styles.emptyLeft}>
-              {qrCode ? (
-                <Image source={{ uri: qrCode }} style={styles.qrCode} />
-              ) : null}
-              {ipAddress ? (
-                <Text style={styles.ipText}>{ipAddress}:8080</Text>
-              ) : null}
+            <View style={styles.emptyBadge}>
+              <Text style={styles.emptyBadgeText}>SECTION {sectionIndex + 1}</Text>
             </View>
-            <View style={styles.emptyRight}>
-              <View style={styles.emptyBadge}>
-                <Text style={styles.emptyBadgeText}>SECTION {sectionIndex + 1}</Text>
-              </View>
-              <Text style={styles.emptyTitle}>Section {sectionIndex + 1} is Empty</Text>
-              <View style={styles.emptyHintBox}>
-                <Text style={styles.emptyHintText}>
-                  1. To play from a USB drive, add media to nvsign/section{sectionIndex + 1} and connect the drive to this TV.{"\n\n"}
-                  2. To upload from a phone or computer, connect it to the same network as this TV and scan the QR code to open CMS.
-                </Text>
-              </View>
-            </View>
+            {qrCode ? (
+              <Image source={{ uri: qrCode }} style={styles.qrCode} />
+            ) : null}
+            {ipAddress ? (
+              <Text style={styles.ipText}>{ipAddress}:8080</Text>
+            ) : null}
           </View>
         </View>
       </View>
@@ -3142,18 +3135,11 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
   },
   emptyContentRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    width: "100%",
-    gap: 20,
-  },
-  emptyLeft: {
-    flex: 0,
+    flexDirection: "column",
     alignItems: "center",
-  },
-  emptyRight: {
-    flex: 1,
-    alignItems: "flex-start",
+    justifyContent: "center",
+    width: "100%",
+    gap: 12,
   },
   qrCode: {
     width: 100,
@@ -3174,7 +3160,6 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(62, 188, 255, 0.18)",
     borderWidth: 1,
     borderColor: "rgba(120, 220, 255, 0.5)",
-    marginBottom: 9,
   },
   emptyBadgeCentered: {
     paddingHorizontal: 16,
@@ -3191,28 +3176,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.9,
     fontWeight: "700",
   },
-  emptyTitle: {
-    color: "#12202d",
-    fontSize: 16,
-    fontWeight: "700",
-    textAlign: "left",
-    marginBottom: 8,
-  },
   whiteText: {
     color: "#fff",
-  },
-  emptyHintBox: {
-    marginTop: 0,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    backgroundColor: "#f4f8fb",
-    borderWidth: 1,
-    borderColor: "#dbe7ef",
-  },
-  emptyHintText: {
-    color: "#425466",
-    fontSize: 9,
-    lineHeight: 14,
   },
 });

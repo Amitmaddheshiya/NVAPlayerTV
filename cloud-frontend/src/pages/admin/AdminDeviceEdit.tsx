@@ -9,6 +9,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
 import { ArrowLeft, Save, Wifi, WifiOff, Monitor } from 'lucide-react';
+import { DEVICE_MODE_OPTIONS } from '../../components/DeviceModeBadge';
 
 export const AdminDeviceEdit = () => {
   const { deviceId } = useParams<{ deviceId: string }>();
@@ -24,6 +25,7 @@ export const AdminDeviceEdit = () => {
     mobileNo: '',
     assignedUserId: '',
     location: '',
+    mode: 'usb' as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
   });
 
   const deviceQuery = useQuery({
@@ -69,6 +71,7 @@ export const AdminDeviceEdit = () => {
         mobileNo: device.mobileNo || '',
         assignedUserId: device.assignedUserId || '',
         location: device.location || '',
+        mode: (device.mode === 'lan' || device.mode === 'cloud' || device.mode === 'multi' || device.mode === 'usb' || device.mode === 'adminOnly' ? device.mode : 'usb') as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
       });
     }
   }, [device]);
@@ -217,6 +220,23 @@ export const AdminDeviceEdit = () => {
                 onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                 className="text-xs sm:text-sm"
               />
+            </div>
+            <div>
+              <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Player Mode</label>
+              <Select
+                options={DEVICE_MODE_OPTIONS.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
+                value={formData.mode}
+                onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly' })}
+              />
+              <p className="mt-1 text-[11px] text-gray-500">
+                {formData.mode === 'multi'
+                  ? 'User can switch between LAN and Cloud from their CMS devices page.'
+                  : formData.mode === 'cloud'
+                    ? 'TV plays cloud CMS content only.'
+                    : formData.mode === 'adminOnly'
+                      ? 'TV opens the admin CMS surface only — no player screen.'
+                      : 'TV plays the LAN player (USB/storage + local CMS) only.'}
+              </p>
             </div>
             <div>
               <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Assign to User</label>

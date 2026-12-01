@@ -134,6 +134,11 @@ export const pushConfigToDevice = (deviceId: string, config: any, configVersion 
   io.to(`device:${deviceId}`).emit('config:update', { config, configVersion });
 };
 
+export const pushModeToDevice = (deviceId: string, payload: { mode: string; currentMode: string; source?: string }): void => {
+  if (!io) return;
+  io.to(`device:${deviceId}`).emit('device:mode_changed', payload);
+};
+
 export const pushEmergencyToDevice = (deviceId: string, alert: any): void => {
   if (!io) return;
   io.to(`device:${deviceId}`).emit('emergency:alert', alert);

@@ -37,6 +37,7 @@ public final class TvDiscoveryManager {
     private NsdManager.RegistrationListener registrationListener;
     private NsdManager.DiscoveryListener discoveryListener;
     private boolean started = false;
+    private volatile boolean cmsLocked = false;
     private volatile long lastSubnetProbeAt = 0L;
     private volatile boolean subnetProbeRunning = false;
 
@@ -48,7 +49,8 @@ public final class TvDiscoveryManager {
         if (started) return;
         nsdManager = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
         started = true;
-        if (nsdManager != null) {
+        cmsLocked = EmbeddedCmsRuntime.isCmsLocked(context);
+        if (nsdManager != null && !cmsLocked) {
             registerService();
             discoverServices();
         }
@@ -56,7 +58,7 @@ public final class TvDiscoveryManager {
     }
 
     public synchronized void restartAdvertising() {
-        if (!started) return;
+        if (!started || cmsLocked) return;
         if (nsdManager != null) {
             try {
                 if (registrationListener != null) {
@@ -69,13 +71,34 @@ public final class TvDiscoveryManager {
         probeLocalSubnet(true);
     }
 
+    /**
+     * USB-mode devices stay invisible on the LAN: no NSD advertisement and
+     * no subnet probing. Called when the JS layer flips the cmsLocked flag.
+     */
+    public synchronized void setCmsLocked(boolean locked) {
+        cmsLocked = locked;
+        if (nsdManager == null) return;
+        try {
+            if (locked && registrationListener != null) {
+                nsdManager.unregisterService(registrationListener);
+                registrationListener = null;
+            } else if (!locked && registrationListener == null) {
+                registerService();
+                if (discoveryListener == null) {
+                    discoverServices();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     /** Starts a fresh LAN check without making the caller wait for every host. */
     public void refreshNow() {
         probeLocalSubnet(true);
     }
 
     private void probeLocalSubnet(boolean force) {
-        if (subnetProbeRunning) return;
+        if (cmsLocked || subnetProbeRunning) return;
         long now = System.currentTimeMillis();
         if (!force && now - lastSubnetProbeAt < SUBNET_PROBE_INTERVAL_MS) return;
         subnetProbeRunning = true;

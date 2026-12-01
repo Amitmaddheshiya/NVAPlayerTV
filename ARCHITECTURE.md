@@ -23,9 +23,12 @@ Three deployables + two data stores:
 ## TV APK (`src/`, `android/`)
 
 - **React Native 0.83 / React 19 / TypeScript** player app for Android TV.
-- Two modes: **LAN mode** (TV-hosted embedded CMS via `EmbeddedCmsServer.java`,
-  QR access, USB playback) and **Cloud mode** (activated device talking to
-  cloud-backend).
+- CMS-assigned device modes (`docs/MODE_SYSTEM_PLAN.md`): **usb** (default;
+  LAN player + USB/storage + embedded CMS), **lan**, **cloud**, **multi**
+  (user-switchable LAN⇄Cloud), **adminOnly**. The APK boots straight into the
+  assigned screen; unmanaged/unactivated devices see a Device ID + support
+  lock page. Every activated managed device keeps heartbeat + socket
+  connectivity regardless of mode.
 - Cloud pipeline (`src/services/cloudService.ts`): device registration,
   device-token auth (1h JWT, auto-refresh), heartbeat every interval with
   `configVersion`, config fetch, emergency alerts, playback-error reports,

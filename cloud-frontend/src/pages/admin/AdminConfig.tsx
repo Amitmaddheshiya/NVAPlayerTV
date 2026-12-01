@@ -127,7 +127,7 @@ export const AdminConfig = () => {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 sm:gap-3 md:gap-4">
           {/* APK Management */}
-          <Card>
+          <Card className="h-fit">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
                 <Package className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
@@ -174,7 +174,7 @@ export const AdminConfig = () => {
           </Card>
 
           {/* Branding */}
-          <Card>
+          <Card className="h-fit">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
                 <ImageIcon className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
@@ -209,20 +209,21 @@ export const AdminConfig = () => {
           </Card>
 
           {/* Global Configuration */}
-          <Card>
-            <CardHeader>
+          <Card className="lg:col-span-2">
+            <CardHeader className="pb-1 sm:pb-2">
               <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
                 <Save className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
                 Global Configuration
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-2 sm:space-y-3">
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] sm:text-xs text-amber-800">
-                <span className="font-semibold">Recommended defaults (20 users / 40 devices):</span>{' '}Monthly upload 2 GB · Single file 500 MB · Library storage 1 GB · Uploads 100/month · Assignments 15/month · TVs 4/account · Archive retention 30 days. These balance cost (~₹1,500-2,000/mo on AWS) with usability — adjust only if you have a specific plan.
+            <CardContent className="space-y-2">
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[10px] sm:text-xs text-amber-800">
+                <span className="font-semibold">Recommended (20 users / 40 devices):</span>{' '}2 GB/mo upload · 500 MB/file · 1 GB library · 100 uploads · 15 assigns · 4 TVs · 30d retention — balanced for ~₹1,500-2,000/mo AWS cost.
               </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
               <div>
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
-                  Monthly Upload Limit (GB)
+                <label className="block text-[10px] sm:text-xs font-medium text-gray-700 mb-1">
+                  Monthly Upload (GB)
                 </label>
                 <Input
                   type="number"
@@ -233,14 +234,14 @@ export const AdminConfig = () => {
                   placeholder="2"
                   className="text-xs sm:text-sm"
                 />
-                <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
-                  Maximum total storage each user can upload per month
+                <p className="text-[10px] text-gray-400 mt-0.5">
+                  Total upload per user / month
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
-                  Single Upload Limit (MB)
+                <label className="block text-[10px] sm:text-xs font-medium text-gray-700 mb-1">
+                  Single File (MB)
                 </label>
                 <Input
                   type="number"
@@ -251,14 +252,14 @@ export const AdminConfig = () => {
                   placeholder="500"
                   className="text-xs sm:text-sm"
                 />
-                <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
-                  Maximum size for a single file upload
+                <p className="text-[10px] text-gray-400 mt-0.5">
+                  Max size per file
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
-                  Library Storage Limit (GB)
+                <label className="block text-[10px] sm:text-xs font-medium text-gray-700 mb-1">
+                  Library Storage (GB)
                 </label>
                 <Input
                   type="number"
@@ -270,14 +271,14 @@ export const AdminConfig = () => {
                   placeholder="1"
                   className="text-xs sm:text-sm"
                 />
-                <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
-                  Total storage each user account can keep in the library
+                <p className="text-[10px] text-gray-400 mt-0.5">
+                  Total library per user
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
-                  Uploads per Month
+                <label className="block text-[10px] sm:text-xs font-medium text-gray-700 mb-1">
+                  Uploads / Month
                 </label>
                 <Input
                   type="number"
@@ -288,14 +289,14 @@ export const AdminConfig = () => {
                   placeholder="100"
                   className="text-xs sm:text-sm"
                 />
-                <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
-                  Number of file uploads allowed per user per month
+                <p className="text-[10px] text-gray-400 mt-0.5">
+                  File uploads allowed / month
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
-                  Assignments per Month
+                <label className="block text-[10px] sm:text-xs font-medium text-gray-700 mb-1">
+                  Assigns / Month
                 </label>
                 <Input
                   type="number"
@@ -306,14 +307,14 @@ export const AdminConfig = () => {
                   placeholder="15"
                   className="text-xs sm:text-sm"
                 />
-                <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
-                  Media/group assign or config-save operations per user per month
+                <p className="text-[10px] text-gray-400 mt-0.5">
+                  Assign/config ops / month
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
-                  TVs per Account
+                <label className="block text-[10px] sm:text-xs font-medium text-gray-700 mb-1">
+                  TVs / Account
                 </label>
                 <Input
                   type="number"
@@ -324,14 +325,14 @@ export const AdminConfig = () => {
                   placeholder="4"
                   className="text-xs sm:text-sm"
                 />
-                <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
-                  Maximum devices a single user account can have assigned
+                <p className="text-[10px] text-gray-400 mt-0.5">
+                  Max devices per user
                 </p>
               </div>
 
               <div>
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
-                  Archived Media Retention (days)
+                <label className="block text-[10px] sm:text-xs font-medium text-gray-700 mb-1">
+                  Archive Retention (days)
                 </label>
                 <Input
                   type="number"
@@ -342,67 +343,54 @@ export const AdminConfig = () => {
                   placeholder="30"
                   className="text-xs sm:text-sm"
                 />
-                <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
-                  Deleted-but-in-use files are purged after this many days
+                <p className="text-[10px] text-gray-400 mt-0.5">
+                  Purge deleted-in-use files after N days
                 </p>
               </div>
-
-              <div className="pt-3 sm:pt-4 border-t">
-                <Button onClick={handleSave} disabled={saving} className="w-full text-xs sm:text-sm">
-                  <Save className="w-3 h-3 sm:w-4 sm:h-4 mr-1 sm:mr-2" />
-                  {saving ? 'Saving...' : 'Save Configuration'}
-                </Button>
               </div>
 
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-2 sm:p-3">
-                <div className="flex items-start gap-2">
-                  <AlertCircle className="w-3 h-3 sm:w-4 sm:h-4 text-blue-600 mt-0.5" />
-                  <div className="text-xs sm:text-sm text-blue-800">
-                    <p className="font-medium">Note</p>
-                    <p className="text-blue-700">
-                      These settings apply globally to all users. Changes will take effect immediately.
-                    </p>
-                  </div>
-                </div>
+              <div className="pt-2 border-t flex items-center gap-2">
+                <Button onClick={handleSave} disabled={saving} size="sm" className="text-xs">
+                  <Save className="w-3 h-3 mr-1" />
+                  {saving ? 'Saving...' : 'Save Configuration'}
+                </Button>
+                <span className="text-[10px] text-gray-400">Applies globally to all users, effective immediately.</span>
               </div>
             </CardContent>
           </Card>
         </div>
 
         {/* Current Settings Summary */}
-        <Card className="mt-2 sm:mt-3 md:mt-4">
-          <CardHeader>
-            <CardTitle className="text-[10px] sm:text-xs md:text-sm">Current Settings Summary</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3">
-              <div className="p-3 sm:p-4 bg-gray-50 rounded-lg">
-                <div className="text-xs sm:text-sm text-gray-600">Monthly Upload Data</div>
-                <div className="text-base sm:text-xl font-bold">{config.monthlyUploadLimitGB} GB</div>
+        <Card className="mt-2 sm:mt-3">
+          <CardContent className="pt-3 sm:pt-4">
+            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 sm:gap-2">
+              <div className="px-2 py-1.5 bg-gray-50 rounded-md text-center">
+                <div className="text-[9px] sm:text-[10px] text-gray-500 leading-tight">Upload/mo</div>
+                <div className="text-xs sm:text-sm font-bold">{config.monthlyUploadLimitGB} GB</div>
               </div>
-              <div className="p-3 sm:p-4 bg-gray-50 rounded-lg">
-                <div className="text-xs sm:text-sm text-gray-600">Single Upload Limit</div>
-                <div className="text-base sm:text-xl font-bold">{config.singleUploadLimitMB} MB</div>
+              <div className="px-2 py-1.5 bg-gray-50 rounded-md text-center">
+                <div className="text-[9px] sm:text-[10px] text-gray-500 leading-tight">File max</div>
+                <div className="text-xs sm:text-sm font-bold">{config.singleUploadLimitMB} MB</div>
               </div>
-              <div className="p-3 sm:p-4 bg-gray-50 rounded-lg">
-                <div className="text-xs sm:text-sm text-gray-600">Library Storage</div>
-                <div className="text-base sm:text-xl font-bold">{config.storageLimitGB} GB</div>
+              <div className="px-2 py-1.5 bg-gray-50 rounded-md text-center">
+                <div className="text-[9px] sm:text-[10px] text-gray-500 leading-tight">Library</div>
+                <div className="text-xs sm:text-sm font-bold">{config.storageLimitGB} GB</div>
               </div>
-              <div className="p-3 sm:p-4 bg-gray-50 rounded-lg">
-                <div className="text-xs sm:text-sm text-gray-600">Uploads / Assigns / Month</div>
-                <div className="text-base sm:text-xl font-bold">{config.monthlyUploadOpsLimit} / {config.monthlyAssignOpsLimit}</div>
+              <div className="px-2 py-1.5 bg-gray-50 rounded-md text-center">
+                <div className="text-[9px] sm:text-[10px] text-gray-500 leading-tight">Uploads</div>
+                <div className="text-xs sm:text-sm font-bold">{config.monthlyUploadOpsLimit}</div>
               </div>
-              <div className="p-3 sm:p-4 bg-gray-50 rounded-lg">
-                <div className="text-xs sm:text-sm text-gray-600">TVs per Account</div>
-                <div className="text-base sm:text-xl font-bold">{config.maxDevicesPerUser}</div>
+              <div className="px-2 py-1.5 bg-gray-50 rounded-md text-center">
+                <div className="text-[9px] sm:text-[10px] text-gray-500 leading-tight">Assigns</div>
+                <div className="text-xs sm:text-sm font-bold">{config.monthlyAssignOpsLimit}</div>
               </div>
-              <div className="p-3 sm:p-4 bg-gray-50 rounded-lg">
-                <div className="text-xs sm:text-sm text-gray-600">Archive Retention</div>
-                <div className="text-base sm:text-xl font-bold">{config.archivedMediaRetentionDays} days</div>
+              <div className="px-2 py-1.5 bg-gray-50 rounded-md text-center">
+                <div className="text-[9px] sm:text-[10px] text-gray-500 leading-tight">TVs</div>
+                <div className="text-xs sm:text-sm font-bold">{config.maxDevicesPerUser}</div>
               </div>
-              <div className="p-3 sm:p-4 bg-gray-50 rounded-lg">
-                <div className="text-xs sm:text-sm text-gray-600">Current APK Version</div>
-                <div className="text-base sm:text-xl font-bold">{config.apkVersion}</div>
+              <div className="px-2 py-1.5 bg-gray-50 rounded-md text-center">
+                <div className="text-[9px] sm:text-[10px] text-gray-500 leading-tight">Retention</div>
+                <div className="text-xs sm:text-sm font-bold">{config.archivedMediaRetentionDays}d</div>
               </div>
             </div>
           </CardContent>

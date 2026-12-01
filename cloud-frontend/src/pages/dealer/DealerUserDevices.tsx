@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { deviceAPI, dealerAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -12,6 +12,7 @@ import { Pagination } from '../../components/admin/Pagination';
 import { useToast } from '../../components/ui/Toast';
 import { SkeletonTable } from '../../components/ui/Skeleton';
 import { useUrlParam, useUrlNumberParam } from '../../hooks/useUrlParam';
+import { DEVICE_MODE_FILTER_OPTIONS } from '../../components/DeviceModeBadge';
 
 /**
  * Dealer-scoped clone of AdminUserDevices: assign/unassign devices for one
@@ -25,6 +26,7 @@ export const DealerUserDevices = () => {
   const [searchTerm, setSearchTerm] = useUrlParam('q');
   const [searchInput, setSearchInput] = useState(searchTerm);
   const [statusFilter, setStatusFilter] = useUrlParam('status', 'all');
+  const [modeFilter, setModeFilter] = useUrlParam('mode', 'all');
 
   const [assignedPage, setAssignedPage] = useUrlNumberParam('apage', 1);
   const assignedPerPage = 10;
@@ -49,7 +51,7 @@ export const DealerUserDevices = () => {
   });
 
   const availableQuery = useQuery({
-    queryKey: ['dealer-user-devices-available', userId, allDevicesPage, searchTerm, statusFilter],
+    queryKey: ['dealer-user-devices-available', userId, allDevicesPage, searchTerm, statusFilter, modeFilter],
     queryFn: async () => {
       const response = await deviceAPI.getDevices({
         page: allDevicesPage,
@@ -57,10 +59,12 @@ export const DealerUserDevices = () => {
         excludeAssignedUserId: userId,
         search: searchTerm || undefined,
         status: statusFilter !== 'all' ? statusFilter : undefined,
+        mode: modeFilter !== 'all' ? modeFilter : undefined,
       });
       return response.data;
     },
     enabled: !!userId,
+    placeholderData: keepPreviousData,
   });
 
   // Dealer's customers — used to label devices assigned to another account.
@@ -114,7 +118,7 @@ export const DealerUserDevices = () => {
 
   useEffect(() => {
     setAllDevicesPage(1);
-  }, [searchTerm, statusFilter]);
+  }, [searchTerm, statusFilter, modeFilter]);
 
   const handleAssign = async (deviceId: string) => {
     if (!canAssignDevices) {
@@ -260,6 +264,12 @@ export const DealerUserDevices = () => {
                 ]}
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
+              />
+              <Select
+                label="Filter by Mode"
+                options={DEVICE_MODE_FILTER_OPTIONS}
+                value={modeFilter}
+                onChange={(e) => setModeFilter(e.target.value)}
               />
             </div>
 

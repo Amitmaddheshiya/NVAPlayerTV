@@ -67,6 +67,14 @@ export function setEmbeddedRuntimeInfo(payload: Record<string, any>) {
   }
 }
 
+/** Merge a few keys into the native runtime info without wiping the rest. */
+export function mergeEmbeddedRuntimeInfo(payload: Record<string, any>) {
+  try {
+    DeviceIdModule?.mergeDeviceRuntimeInfo?.(JSON.stringify(payload || {}));
+  } catch {
+  }
+}
+
 export async function clearEmbeddedCmsState() {
   if (!DeviceIdModule?.clearEmbeddedCmsState) {
     throw new Error("Embedded CMS clear is not available.");

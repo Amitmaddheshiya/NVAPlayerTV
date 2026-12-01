@@ -73,7 +73,7 @@ export const BrandLogo = ({ fallback, className = '', publicOnly = false }: Bran
           <img
             src={`${API_URL}/branding/${logoUrl}`}
             alt={fallback}
-            className="max-h-full max-w-full object-contain drop-shadow-[0_0_6px_rgba(255,255,255,0.15)]"
+            className="h-full w-full object-fill drop-shadow-[0_0_6px_rgba(255,255,255,0.15)]"
             onError={() => setLogoUrl(null)}
           />
         </span>

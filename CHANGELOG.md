@@ -2,6 +2,168 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-11-30 — Mode selection auto-hide
+
+- The mode-selection screen (TV remote BACK button) now auto-hides after
+  **8 seconds in every mode** (usb / lan / cloud). Previously it only
+  auto-closed after 15s and only in cloud mode, so USB/LAN devices could
+  stay stuck on the overlay.
+
+## 2026-11-28 (later) — USB playback gated to USB-mode devices
+
+- `nvsign/section1-3` scanning/playback now only runs when the admin has
+  assigned the device to **USB mode**. On lan/cloud/multi/adminOnly devices
+  a plugged drive no longer hijacks playback or fights the CMS source
+  (legacy devices without a CMS mode record keep the old behaviour).
+- The USB/Storage settings panel (TV remote OK) was verified working on
+  USB-mode devices; all options (rotation, CMS Only, slide time, grid
+  layout/ratio, ticker, storage refresh) apply to USB playback via
+  `buildUsbConfig`.
+
+## 2026-11-28 (later) — Socket/heartbeat reconnect storm fix
+
+- Every heartbeat carries `mode`/`currentMode`, and applying it created a
+  new `deviceModeInfo` object each time → the cloud-services effect
+  (deps included the object) tore down and re-created the socket +
+  heartbeat every ~100ms. Now the effect depends on mode primitives
+  (`mode`/`activated`/`exists`) and `applyDeviceModePayload` returns
+  `null` when nothing changed (no state update, no AsyncStorage write).
+
+## 2026-11-28 (later) — USB multi-section black screen fix
+
+- `buildUsbConfig` emitted layout `"grid2"`/`"grid3"`, but `PlayerScreen` /
+  `CloudPlayerScreen` only handle `"fullscreen" | "split" | "grid"` — so any
+  USB drive with 2–3 `nvsign/sectionX` folders rendered **no sections at
+  all** (black player, ticker still visible). USB playback now maps to
+  `split` (2 sections) / `grid` (3 sections).
+- Granting "All files access" (MANAGE_EXTERNAL_STORAGE) after the app was
+  already running now triggers a USB rescan + player reload automatically
+  instead of staying black until reboot (USB OTG reads are SELinux-blocked
+  without it).
+
+## 2026-11-28 (later) — Auto-reopen reliability fix
+
+- `MainActivity.onResume` no longer re-enables auto-reopen: it fired after
+  every pause (Wi-Fi settings, permission dialogs) and silently undid the
+  long-press-BACK disable, which is why the app kept reopening.
+  Auto-reopen is now restored only on a fresh launch (`onCreate`).
+- Long-press BACK now also closes the app (`finishAndRemoveTask`) after
+  disabling auto-reopen, so the TV stays off until manually reopened;
+  reopening re-enables auto-reopen via `onCreate`.
+
+## 2026-11-28 (later) — USB-mode devices locked out of LAN CMS
+
+- Devices with `mode === 'usb'` no longer expose the embedded CMS on the
+  LAN: `tvip:8080` shows an English "USB Mode" message page (LAN CMS
+  requires a LAN subscription) instead of the login/CMS UI, and every
+  non-loopback API request returns `403`. The player itself uses
+  `127.0.0.1`, so config/media/USB playback are completely unaffected.
+- LAN discovery is disabled while locked: `/status` probes fail,
+  NSD `_tv._tcp` advertisement is unregistered, and subnet probing stops —
+  other devices on the same network can neither discover nor manage a
+  USB-mode TV.
+- Empty player sections in USB mode show a plain badge instead of the
+  CMS QR code + IP (`config.__cmsAccessLocked`), and the mode-selection
+  screen (back button) shows a styled "USB MODE" panel — QR/IP/URL hidden —
+  plus a correct "USB Mode is assigned" lock notice.
+- Mode is pushed to native runtime info (`cmsLocked`/`mode`) on every
+  mode resolve/change via the new `mergeDeviceRuntimeInfo` bridge, so
+  switching a device to LAN mode restores CMS + QR instantly — no reboot.
+- Legacy/unknown-mode devices remain unlocked (previous behavior).
+
+## 2026-11-28 (later) — Sidebar logo stretches to fill its box
+
+- `BrandLogo` image now uses `h-full w-full object-fill` instead of
+  `object-contain`, so any uploaded logo (admin global or dealer) stretches
+  to fill the bordered sidebar box regardless of its original size.
+
+## 2026-11-28 (later) — Search boxes keep focus while typing
+
+- Devices pages no longer unmount/remount on every debounced search:
+  `placeholderData: keepPreviousData` added to the device queries in
+  Admin Devices, Dealer Devices, User Devices (all user areas) and the
+  available-devices queries on Admin/Dealer user-devices pages. The list
+  refreshes in the background while the previous results stay visible,
+  so the search input keeps focus and typing continues uninterrupted.
+  No extra API/DB load — same request count as before.
+
+## 2026-11-28 (later) — Mode filter on all devices pages
+
+- **"Filter by Mode"** dropdown added next to "Filter by Status" on every
+  devices page: Admin Devices, Admin user-devices (available list), Dealer
+  Devices, Dealer user-devices (available list), and User Devices (shared
+  by /user, /duser, /sub-user, /dsub-user). Options: All / USB / LAN /
+  Cloud / Multi / Admin Only.
+- Backend `GET /api/devices` accepts a `mode` query param (validated
+  against the device-mode enum) and filters server-side, so pagination
+  and totals stay correct.
+
+## 2026-11-28 (later) — Multi-mode manual choice now persists
+
+- **Root cause**: `selectAppMode` stopped the cloud heartbeat whenever the
+  TV left cloudMode, so the backend never learned the user's LAN/Cloud
+  choice (`currentMode` stayed `cloud`). The next mode-info fetch (boot,
+  heartbeat response, socket push) then flipped the TV back to the cloud
+  player within seconds, and reboots always opened cloud.
+- **Fix**: heartbeat now keeps running in every managed mode (usb/lan/
+  cloud/multi/adminOnly); manual mode switches call
+  `cloudService.startHeartbeat()` so the new screen is reported
+  immediately and the loop stays alive. The user's remote choice is now
+  persisted on the server and restored on next boot (online and from
+  cache offline). Removed the dead `@manual_mode_change` write.
+
+## 2026-11-28 (later) — Silent boot + minimal empty-section UI
+
+- **LAN empty section** now shows only a centered **SECTION N badge + QR
+  code + IP:8080** — the "Section N is Empty" title and USB/CMS instruction
+  box were removed (`SlideRenderer.tsx`). Cloud mode keeps its simple
+  centered badge.
+- **LAN/USB player no longer shows the "Connecting To CMS" spinner** — the
+  `!ready` screen is now a plain dark background; all CMS discovery, config
+  load, media sync and reconnect work happens silently in the background.
+- **Player goes live earlier**: embedded-CMS path sets `ready` right after
+  the local config loads (media sync continues in background); non-embedded
+  path goes live as soon as a cached config exists.
+- **Config refresh failures no longer drop playback** — removed the
+  `setReady(false)` on config retry so cached content keeps playing.
+- Removed the now-unused spinner/pulse animation loops and `Animated`/
+  `Easing` imports.
+
+## 2026-11-28 — Device mode system complete + production hardening
+
+- **5 device modes**: `lan | cloud | multi | usb | adminOnly`; `usb` is the
+  default for new devices. `adminOnly` opens the admin CMS surface with no
+  player. Mode assignment UI in Admin/Dealer device create+edit pages;
+  `DeviceModeBadge` shows all modes.
+- **APK boots straight into the CMS-assigned screen** — no setup/mode-picker,
+  no license-key page. Unregistered/unactivated/unknown devices get the
+  Device ID + support lock page (`DeviceActivationScreen`), which polls the
+  activation endpoint every 10s so admin activation applies without reboot.
+- **Cloud connectivity for every managed mode**: all activated managed
+  devices (usb/lan/cloud/multi/adminOnly) run heartbeat + socket → CMS
+  online status, live mode pushes, emergency alerts, remote commands and
+  APK update checks work regardless of assigned screen.
+- **Device ID unified** on native `ANDROID_ID` (`DeviceIdModule`); stale
+  cached IDs self-heal and old device tokens are dropped.
+- **Server URL is compile-time canonical** (`DEFAULT_TEST_CLOUD_API_URL`);
+  legacy stored `@signage_cloud_api_url` values are ignored everywhere
+  (mode fetch, cloud service, activation check, mode-selection display).
+- **Backend startup migration**: devices missing `mode` get `usb`.
+- **Deactivation/removal handling**: `device:deactivated` and
+  `device:not_registered` now invalidate cached mode info → lock page for
+  every mode, not just cloudMode.
+- **Activation response applies mode fields** so offline-first-boot devices
+  open the assigned screen once the backend is reachable.
+- **Multi-mode sync**: manual TV-side mode switch fires an immediate
+  heartbeat so the CMS toggle updates without waiting 60s.
+- **AdminOnly back button** re-resolves the CMS-assigned mode instead of
+  dropping to the lock page.
+- **Frontend fix**: `UserLayout` now wraps children in `ToastProvider`
+  (user-area pages using `useToast` crashed without it).
+- **Docs**: removed stale `APK_PRODUCT_DETAILS.md` and
+  `docs/LOAD_TEST_REPORT.md`; `docs/MODE_SYSTEM_PLAN.md` marked IMPLEMENTED
+  with as-built deltas.
+
 ## 2026-11-27 (later) — Dealer full admin-parity + dedicated admin Dealers page
 
 - **Admin Dealers page** (`/admin/dealers`, `AdminDealers.tsx` + sidebar

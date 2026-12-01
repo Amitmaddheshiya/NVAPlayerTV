@@ -452,7 +452,42 @@ public final class EmbeddedCmsRuntime {
     }
 
     public static void setRuntimeInfo(Context context, String json) {
-        getPrefs(context).edit().putString(KEY_RUNTIME_INFO, String.valueOf(json == null ? "" : json)).apply();
+        boolean wasLocked = isCmsLocked(context);
+        String raw = String.valueOf(json == null ? "" : json);
+        // Preserve the CMS lock flag (and mode) unless the caller explicitly
+        // provides them — health snapshots emitted before the mode record
+        // resolves must not accidentally unlock a USB-mode device.
+        try {
+            JSONObject incoming = new JSONObject(raw);
+            JSONObject previous = getRuntimeInfo(context);
+            if (!incoming.has("cmsLocked") && previous.has("cmsLocked")) {
+                incoming.put("cmsLocked", previous.optBoolean("cmsLocked", false));
+            }
+            if (!incoming.has("mode") && previous.has("mode")) {
+                incoming.put("mode", previous.optString("mode", ""));
+            }
+            raw = incoming.toString();
+        } catch (Exception ignored) {
+        }
+        getPrefs(context).edit().putString(KEY_RUNTIME_INFO, raw).apply();
+        boolean nowLocked = isCmsLocked(context);
+        if (wasLocked != nowLocked && discoveryManager != null) {
+            discoveryManager.setCmsLocked(nowLocked);
+        }
+    }
+
+    /**
+     * USB-mode devices must not expose the embedded CMS to the LAN. The JS
+     * layer pushes {@code cmsLocked} through the runtime info channel; the
+     * HTTP server and LAN discovery both honor it. Loopback (the player
+     * itself) is never affected.
+     */
+    public static boolean isCmsLocked(Context context) {
+        try {
+            return getRuntimeInfo(context).optBoolean("cmsLocked", false);
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     public static void mergeRuntimeInfo(Context context, JSONObject patch) {
@@ -507,6 +542,8 @@ public final class EmbeddedCmsRuntime {
             out.put("preferredPort", getPreferredPort(context));
             out.put("lastSeen", System.currentTimeMillis());
             out.put("appState", runtime.optString("appState", "running"));
+            out.put("mode", runtime.optString("mode", ""));
+            out.put("cmsLocked", isCmsLocked(context));
             out.put("runtime", runtime);
             out.put("meta", meta);
         } catch (Exception ignored) {

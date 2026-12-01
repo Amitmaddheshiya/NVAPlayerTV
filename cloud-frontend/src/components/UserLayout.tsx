@@ -4,6 +4,7 @@ import { LayoutDashboard, Monitor, Layers, Library, Settings, LogOut, Menu, X, U
 import { authAPI, userAPI } from '../services/api';
 import { areaBasePath, getUserArea } from '../utils/userArea';
 import { BrandLogo } from './BrandLogo';
+import { ToastProvider } from './ui/Toast';
 
 interface UserLayoutProps {
   children: ReactNode;
@@ -54,6 +55,7 @@ export const UserLayout = ({ children }: UserLayoutProps) => {
   };
 
   return (
+    <ToastProvider>
     <div className="min-h-screen bg-gray-100 flex flex-col">
       {/* Mobile Top Navbar */}
       <header className="lg:hidden bg-gray-900 text-white p-4 sticky top-0 z-50">
@@ -158,5 +160,6 @@ export const UserLayout = ({ children }: UserLayoutProps) => {
         </main>
       </div>
     </div>
+    </ToastProvider>
   );
 };

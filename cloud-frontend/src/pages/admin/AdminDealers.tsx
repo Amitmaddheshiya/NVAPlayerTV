@@ -33,7 +33,7 @@ export const AdminDealers = () => {
 
   const { data, isLoading } = useQuery({
     queryKey: ['admin-dealers', search, page],
-    queryFn: async () => (await userAPI.getUsers({ role: 'dealer', search: search || undefined, page, limit: 20 })).data,
+    queryFn: async () => (await userAPI.getUsers({ role: 'dealer', search: search || undefined, page, limit: 15 })).data,
   });
 
   const dealers = data?.data || [];

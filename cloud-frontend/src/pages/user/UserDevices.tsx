@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { deviceAPI, groupAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -9,6 +9,8 @@ import { Wifi, WifiOff, Settings, Layers, Clock, Monitor } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { subscribeToDeviceUpdates } from '../../services/socket';
 import { SkeletonTable } from '../../components/ui/Skeleton';
+import { DeviceModeBadge, DEVICE_MODE_FILTER_OPTIONS } from '../../components/DeviceModeBadge';
+import { useToast } from '../../components/ui/Toast';
 import { areaBasePath, getUserArea, readStoredUser } from '../../utils/userArea';
 
 const formatLastSeen = (lastSeen: string | Date): string => {
@@ -30,19 +32,24 @@ export const UserDevices = () => {
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [modeFilter, setModeFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
   const devicesPerPage = 10;
   const navigate = useNavigate();
+  const { success, error: toastError } = useToast();
+  const [modeBusyId, setModeBusyId] = useState<string | null>(null);
 
   const devicesQuery = useQuery({
-    queryKey: ['user-devices', currentPage, searchTerm, statusFilter],
+    queryKey: ['user-devices', currentPage, searchTerm, statusFilter, modeFilter],
     queryFn: async () => {
       const params: any = { page: currentPage, limit: devicesPerPage };
       if (statusFilter && statusFilter !== 'all') params.status = statusFilter;
+      if (modeFilter && modeFilter !== 'all') params.mode = modeFilter;
       if (searchTerm) params.search = searchTerm;
       const response = await deviceAPI.getDevices(params);
       return response.data;
     },
+    placeholderData: keepPreviousData,
   });
 
   const groupsQuery = useQuery({
@@ -83,6 +90,19 @@ export const UserDevices = () => {
 
   const handleConfigure = (deviceId: string) => {
     navigate(`${areaBasePath(getUserArea(readStoredUser()))}/devices/${deviceId}`);
+  };
+
+  const handleModeToggle = async (deviceId: string, currentMode: 'lan' | 'cloud') => {
+    setModeBusyId(deviceId);
+    try {
+      await deviceAPI.updateDeviceMode(deviceId, { currentMode });
+      success(`Mode switched to ${currentMode === 'lan' ? 'LAN' : 'Cloud'}`);
+      queryClient.invalidateQueries({ queryKey: ['user-devices'] });
+    } catch (error: any) {
+      toastError(error?.response?.data?.error || 'Failed to switch mode');
+    } finally {
+      setModeBusyId(null);
+    }
   };
 
   const paginatedDevices = filteredDevices;
@@ -150,6 +170,12 @@ export const UserDevices = () => {
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
             />
+            <Select
+              label="Filter by Mode"
+              options={DEVICE_MODE_FILTER_OPTIONS}
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value)}
+            />
           </div>
         </CardContent>
       </Card>
@@ -181,6 +207,7 @@ export const UserDevices = () => {
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Status</th>
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Version</th>
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Last Seen</th>
+                      <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Mode</th>
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Group</th>
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Actions</th>
                     </tr>
@@ -223,6 +250,29 @@ export const UserDevices = () => {
                             <div className="flex items-center gap-0.5 sm:gap-1">
                               <Clock className="w-2 h-2 sm:w-2.5 sm:h-2.5 text-gray-600" />
                               {formatLastSeen(device.lastSeen)}
+                            </div>
+                          </td>
+                          <td className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 whitespace-nowrap">
+                            <div className="flex items-center gap-1">
+                              <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
+                              {device.mode === 'multi' && (
+                                <div className="flex rounded overflow-hidden border border-gray-300">
+                                  {(['lan', 'cloud'] as const).map((m) => (
+                                    <button
+                                      key={m}
+                                      disabled={modeBusyId === device.deviceId || device.currentMode === m}
+                                      onClick={() => handleModeToggle(device.deviceId, m)}
+                                      className={`px-1.5 py-0.5 text-[9px] font-medium ${
+                                        device.currentMode === m
+                                          ? 'bg-blue-600 text-white'
+                                          : 'bg-white text-gray-600 hover:bg-gray-100'
+                                      } ${modeBusyId === device.deviceId ? 'opacity-50' : ''}`}
+                                    >
+                                      {m === 'lan' ? 'LAN' : 'Cloud'}
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
                             </div>
                           </td>
                           <td className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 whitespace-nowrap text-[10px] sm:text-xs text-gray-900">

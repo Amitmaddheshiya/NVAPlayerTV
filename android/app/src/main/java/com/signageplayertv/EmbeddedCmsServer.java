@@ -50,7 +50,19 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
     private static final long MEDIA_HASH_MAX_BYTES = 64L * 1024L * 1024L;
     private static final String SESSION_COOKIE = "embedded_cms_session";
     private static final long SESSION_TTL_MS = 12L * 60L * 60L * 1000L;
+    private static final String CMS_LOCKED_HTML = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>USB Mode</title>"
+            + "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1220;color:#e8f1f8;font-family:Segoe UI,Arial,sans-serif}"
+            + ".card{max-width:520px;padding:40px 32px;text-align:center;background:#111c2b;border:1px solid rgba(120,200,255,.25);border-radius:16px}"
+            + "h1{font-size:26px;margin:0 0 14px;color:#7fd4ff}.sub{font-size:15px;line-height:1.6;color:#a9c3d6}.badge{display:inline-block;margin-top:18px;padding:6px 14px;border-radius:999px;background:#123a5c;color:#8fd0ff;font-size:12px;font-weight:700;letter-spacing:.08em}</style></head>"
+            + "<body><div class='card'><h1>USB Mode Active</h1>"
+            + "<p class='sub'>This device is running in <b>USB Mode</b>. The LAN CMS is disabled on USB-mode devices.</p>"
+            + "<p class='sub'>To use LAN CMS features (remote management, multi-device control), please take a <b>LAN subscription</b> and set this device's mode to <b>LAN</b> from your cloud CMS.</p>"
+            + "<span class='badge'>USB MODE</span></div></body></html>";
     private static final Map<String, Long> ACTIVE_SESSIONS = new ConcurrentHashMap<>();
+    // Media hash cache: /media-list is polled by the player (self-heal sync,
+    // startup sync, CMS refresh). Hashing every file on every request is too
+    // expensive on TV storage, so reuse the hash while mtime+size are stable.
+    private static final Map<String, String[]> MEDIA_HASH_CACHE = new ConcurrentHashMap<>();
     private static final Set<String> BULK_ACTIONS = new HashSet<>(Arrays.asList(
             "reboot",
             "restart-app",
@@ -96,6 +108,10 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
         try {
             if (Method.OPTIONS.equals(session.getMethod())) {
                 return withCors(newFixedLengthResponse(Response.Status.OK, "text/plain", ""));
+            }
+
+            if (EmbeddedCmsRuntime.isCmsLocked(context) && !isLoopbackClient(session)) {
+                return serveCmsLockedResponse(session);
             }
 
             String uri = session.getUri();
@@ -1680,7 +1696,7 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
                 item.put("type", "txt".equals(lowerExt(name)) ? "text" : "media");
                 item.put("size", file.length());
                 item.put("mtimeMs", file.lastModified());
-                item.put("hash", shouldHashMedia(file) ? sha1(file) : "");
+                item.put("hash", shouldHashMedia(file) ? cachedSha1(file) : "");
                 array.put(item);
             }
         }
@@ -2176,6 +2192,27 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
         return fallback == null ? "application/octet-stream" : fallback;
     }
 
+    private String cachedSha1(File file) {
+        try {
+            long mtime = file.lastModified();
+            long size = file.length();
+            String key = file.getCanonicalPath();
+            String[] cached = MEDIA_HASH_CACHE.get(key);
+            if (cached != null
+                    && Long.parseLong(cached[0]) == mtime
+                    && Long.parseLong(cached[1]) == size) {
+                return cached[2];
+            }
+            String hash = sha1(file);
+            if (hash != null && !hash.isEmpty()) {
+                MEDIA_HASH_CACHE.put(key, new String[]{String.valueOf(mtime), String.valueOf(size), hash});
+            }
+            return hash;
+        } catch (Exception e) {
+            return sha1(file);
+        }
+    }
+
     private String sha1(File file) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-1");
@@ -2502,6 +2539,43 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
             }
             installApkFile(target);
         } catch (Exception ignored) {
+        }
+    }
+
+    private boolean isLoopbackClient(IHTTPSession session) {
+        try {
+            String ip = String.valueOf(session.getRemoteIpAddress()).trim();
+            return ip.startsWith("127.") || ip.equals("::1") || ip.equals("0:0:0:0:0:0:0:1");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean isCmsUiPath(String uri) {
+        return "/".equals(uri)
+                || "/index.html".equals(uri)
+                || "/login.html".equals(uri)
+                || "/style.css".equals(uri)
+                || "/app.js".equals(uri)
+                || "/enterprise.js".equals(uri)
+                || "/app-v2.js".equals(uri)
+                || "/nvlogo.png".equals(uri)
+                || "/login.js".equals(uri);
+    }
+
+    private Response serveCmsLockedResponse(IHTTPSession session) {
+        String uri = String.valueOf(session.getUri() == null ? "" : session.getUri());
+        if (Method.GET.equals(session.getMethod()) && isCmsUiPath(uri)) {
+            return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", CMS_LOCKED_HTML);
+        }
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("success", false);
+            payload.put("error", "usb-mode");
+            payload.put("message", "This device is in USB Mode. LAN CMS features require a LAN subscription.");
+            return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json; charset=utf-8", payload.toString());
+        } catch (Exception ignored) {
+            return newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain", "usb-mode");
         }
     }
 

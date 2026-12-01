@@ -7,7 +7,6 @@ import {
   Image,
   Dimensions,
 } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { type AppMode } from "../services/setupService";
 import { getCmsAccessInfo } from "../services/embeddedCmsService";
 import { DEFAULT_TEST_CLOUD_API_URL } from "../services/cloudRuntimeConfig";
@@ -17,12 +16,16 @@ const isPortrait = height > width;
 
 export default function ModeSelectionScreen({
   currentMode,
+  deviceMode,
   showAdminMode = true,
+  switchable = true,
   onSwitchMode,
   onClose,
 }: {
   currentMode: AppMode;
+  deviceMode?: string;
   showAdminMode?: boolean;
+  switchable?: boolean;
   onSwitchMode: (mode: AppMode) => void;
   onClose: () => void;
 }) {
@@ -30,12 +33,13 @@ export default function ModeSelectionScreen({
   const [cloudApiUrl, setCloudApiUrl] = useState<string | null>(null);
   const [cloudConnectionStatus, setCloudConnectionStatus] = useState<'checking' | 'connected' | 'offline'>('checking');
   const [focused, setFocused] = useState<"lan" | "cloud" | "admin" | "close" | null>(null);
+  // USB-mode devices must not advertise the LAN CMS — show a USB panel
+  // instead of the QR code / IP / URL block.
+  const isUsbMode = deviceMode === "usb" && currentMode !== "cloudMode";
 
   useEffect(() => {
     // Load cloud API URL when component mounts
-    AsyncStorage.getItem('@signage_cloud_api_url')
-      .then((url) => setCloudApiUrl(url || DEFAULT_TEST_CLOUD_API_URL))
-      .catch(() => setCloudApiUrl(DEFAULT_TEST_CLOUD_API_URL));
+    setCloudApiUrl(DEFAULT_TEST_CLOUD_API_URL);
   }, []);
 
   useEffect(() => {
@@ -81,30 +85,54 @@ export default function ModeSelectionScreen({
             <View style={styles.qrRow}>
               {/* Left Column - Usage Tips */}
               <View style={styles.qrLeftCol}>
-                <Text style={styles.tipsTitle}>Usage Tips</Text>
-                <Text style={styles.tipText}>
-                  <Text style={styles.tipBold}>LAN Mode:</Text> Use for offline playback. Content is stored locally on the TV. Access via IP address shown above.
-                </Text>
-                <Text style={styles.tipText}>
-                  <Text style={styles.tipBold}>Cloud Mode:</Text> Use for remote management. Content is managed via cloud backend. Requires internet connection.
-                </Text>
-                <Text style={styles.tipText}>
-                  <Text style={styles.tipBold}>Admin Only:</Text> Use to manage other TVs via their CMS. No local playback.
-                </Text>
-              </View>
-              {/* Right Column - QR Code */}
-              <View style={styles.qrRightCol}>
-                <Text style={styles.qrAccessTitle}>Access CMS</Text>
-                {cmsInfo.qrDataUri ? (
-                  <Image source={{ uri: cmsInfo.qrDataUri }} style={[styles.qrImage, isPortrait ? styles.portraitQrImage : styles.landscapeQrImage]} />
+                <Text style={styles.tipsTitle}>{isUsbMode ? "USB Mode" : "Usage Tips"}</Text>
+                {isUsbMode ? (
+                  <>
+                    <Text style={styles.tipText}>
+                      <Text style={styles.tipBold}>USB Mode:</Text> Plays content directly from USB / internal Storage drives (nvsign/section1-3). No CMS needed.
+                    </Text>
+                    <Text style={styles.tipText}>
+                      <Text style={styles.tipBold}>LAN CMS:</Text> Disabled on USB-mode devices. Take a LAN subscription and switch this device to LAN mode for remote management.
+                    </Text>
+                  </>
                 ) : (
-                  <View style={[styles.qrPlaceholder, isPortrait ? styles.portraitQrImage : styles.landscapeQrImage]}>
-                    <Text style={styles.qrPlaceholderText}>QR Code</Text>
-                  </View>
+                  <>
+                    <Text style={styles.tipText}>
+                      <Text style={styles.tipBold}>LAN Mode:</Text> Use for offline playback. Content is stored locally on the TV. Access via IP address shown above.
+                    </Text>
+                    <Text style={styles.tipText}>
+                      <Text style={styles.tipBold}>Cloud Mode:</Text> Use for remote management. Content is managed via cloud backend. Requires internet connection.
+                    </Text>
+                    <Text style={styles.tipText}>
+                      <Text style={styles.tipBold}>Admin Only:</Text> Use to manage other TVs via their CMS. No local playback.
+                    </Text>
+                  </>
                 )}
-                <Text style={styles.ipText}>IP: {cmsInfo.ipAddress || "Loading..."}</Text>
-                <Text style={styles.urlText}>URL: {cmsInfo.localUrl}</Text>
               </View>
+              {/* Right Column - QR Code or USB badge */}
+              {isUsbMode ? (
+                <View style={styles.qrRightCol}>
+                  <Text style={styles.qrAccessTitle}>Device Mode</Text>
+                  <View style={[styles.usbBadge, isPortrait ? styles.portraitQrImage : styles.landscapeQrImage]}>
+                    <Text style={styles.usbBadgeIcon}>USB</Text>
+                  </View>
+                  <Text style={styles.usbModeLabel}>USB MODE</Text>
+                  <Text style={styles.usbModeHint}>LAN CMS locked</Text>
+                </View>
+              ) : (
+                <View style={styles.qrRightCol}>
+                  <Text style={styles.qrAccessTitle}>Access CMS</Text>
+                  {cmsInfo.qrDataUri ? (
+                    <Image source={{ uri: cmsInfo.qrDataUri }} style={[styles.qrImage, isPortrait ? styles.portraitQrImage : styles.landscapeQrImage]} />
+                  ) : (
+                    <View style={[styles.qrPlaceholder, isPortrait ? styles.portraitQrImage : styles.landscapeQrImage]}>
+                      <Text style={styles.qrPlaceholderText}>QR Code</Text>
+                    </View>
+                  )}
+                  <Text style={styles.ipText}>IP: {cmsInfo.ipAddress || "Loading..."}</Text>
+                  <Text style={styles.urlText}>URL: {cmsInfo.localUrl}</Text>
+                </View>
+              )}
             </View>
           </View>
         )}
@@ -126,7 +154,20 @@ export default function ModeSelectionScreen({
           </View>
         )}
 
-        {/* Mode Buttons */}
+        {/* Mode Buttons — only multi-mode devices may switch screens locally.
+            Single-mode devices see a lock notice instead. */}
+        {!switchable ? (
+          <View style={[styles.modesContainer, isPortrait ? styles.portraitModes : styles.landscapeModes]}>
+            <View style={styles.modeButton}>
+              <Text style={styles.modeButtonTitle}>Mode Locked</Text>
+              <Text style={styles.modeButtonHint}>
+                {deviceMode === "usb"
+                  ? "USB Mode is assigned by your administrator."
+                  : `${currentMode === "cloudMode" ? "Cloud Mode" : "LAN Mode"} is assigned by your administrator.`}
+              </Text>
+            </View>
+          </View>
+        ) : (
         <View style={[styles.modesContainer, isPortrait ? styles.portraitModes : styles.landscapeModes]}>
           <Pressable
             onPress={handleLanMode}
@@ -177,6 +218,7 @@ export default function ModeSelectionScreen({
             <Text style={styles.modeButtonHint}>Manage a TV CMS</Text>
           </Pressable>}
         </View>
+        )}
 
         {/* Close Button */}
         <Pressable
@@ -284,6 +326,32 @@ const styles = StyleSheet.create({
   qrPlaceholderText: {
     color: "#64748b",
     fontSize: 12,
+  },
+  usbBadge: {
+    backgroundColor: "#0f172a",
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: "#38bdf8",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  usbBadgeIcon: {
+    color: "#38bdf8",
+    fontSize: 22,
+    fontWeight: "900",
+    letterSpacing: 2,
+  },
+  usbModeLabel: {
+    marginTop: 6,
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#38bdf8",
+    letterSpacing: 1.5,
+  },
+  usbModeHint: {
+    fontSize: 10,
+    color: "#64748b",
+    marginTop: 2,
   },
   ipText: {
     fontSize: 11,

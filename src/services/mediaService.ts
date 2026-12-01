@@ -664,6 +664,8 @@ function isExpectedValue(value: number): boolean {
   return Number.isFinite(value) && value > 0;
 }
 
+const HASH_TIMEOUT_MS = 20000;
+
 async function computeFileHash(path: string, expectedHash = ""): Promise<string> {
   try {
     const hashFn = (RNFS as any)?.hash;
@@ -671,7 +673,14 @@ async function computeFileHash(path: string, expectedHash = ""): Promise<string>
       // Older local manifests may carry SHA-1 checksums. Cloud uploads now
       // publish SHA-256, so select the algorithm from the checksum length.
       const algorithm = /^[a-f0-9]{40}$/i.test(expectedHash) ? "sha1" : "sha256";
-      const value = await hashFn(path, algorithm);
+      // RNFS.hash has no native timeout — a stalled read on TV storage must
+      // not block startup/sync forever.
+      const value = await Promise.race([
+        hashFn(path, algorithm),
+        new Promise<string>((_, reject) =>
+          setTimeout(() => reject(new Error("hash-timeout")), HASH_TIMEOUT_MS)
+        ),
+      ]);
       return String(value || "");
     }
   } catch {
@@ -693,25 +702,18 @@ async function isManifestEntryUsable(
   const mtimeExpected = isExpectedValue(expectedMtime);
   const hashExpected = String(expectedHash || "").trim();
 
-  // Hash-first: the content hash is the source of truth. A matching hash means
-  // the cached bytes are identical even when size/mtime metadata drifted —
-  // e.g. the same file re-uploaded gets a new Media.updatedAt (mtimeMs) but
-  // identical content, and must not trigger a full re-download.
-  if (hashExpected) {
-    const actualHash = await computeFileHash(entry.localPath, hashExpected);
-    if (!actualHash || actualHash !== hashExpected) return false;
-    if (sizeExpected && entry.size !== expectedSize) entry.size = expectedSize;
-    if (mtimeExpected && entry.mtimeMs !== expectedMtime) entry.mtimeMs = expectedMtime;
-    entry.hash = hashExpected;
-    entry.lastSeenAt = Date.now();
-    return true;
-  }
-
   if (!sizeExpected && !mtimeExpected) {
+    if (hashExpected) {
+      const actualHash = await computeFileHash(entry.localPath, hashExpected);
+      if (!actualHash || actualHash !== hashExpected) return false;
+      entry.hash = hashExpected;
+    }
     entry.lastSeenAt = Date.now();
     return true;
   }
 
+  // Cheap metadata check first: hashing every cached file on every sync is
+  // too expensive on TV storage and can stall startup for minutes.
   try {
     const stat = await RNFS.stat(entry.localPath);
     const size = Number(stat?.size || 0);
@@ -724,7 +726,19 @@ async function isManifestEntryUsable(
       return true;
     }
   } catch {
-    // fallthrough
+    // fallthrough to hash check
+  }
+
+  // Metadata missing/mismatched — use the content hash when available so an
+  // identical re-upload (new mtime) does not force a full re-download.
+  if (hashExpected) {
+    const actualHash = await computeFileHash(entry.localPath, hashExpected);
+    if (!actualHash || actualHash !== hashExpected) return false;
+    if (sizeExpected && entry.size !== expectedSize) entry.size = expectedSize;
+    if (mtimeExpected && entry.mtimeMs !== expectedMtime) entry.mtimeMs = expectedMtime;
+    entry.hash = hashExpected;
+    entry.lastSeenAt = Date.now();
+    return true;
   }
 
   return false;
@@ -1384,7 +1398,9 @@ async function refreshPlayableList(
   const mode = activeMediaCacheMode;
   const listState = getListCacheState(mode);
   const server = getServer();
-  if (!server) {
+  if (!server || mode === "cloud") {
+    // Cloud mode has no LAN media-list server; its playlist comes from the
+    // saved cloud config (playback override) and prefetchMediaItems.
     return loadCachedPlayableList();
   }
 
@@ -1440,6 +1456,13 @@ export async function syncMedia(
     forceHard?: boolean;
   } = {}
 ) {
+  // Cloud playback is driven by the saved cloud config + prefetchMediaItems,
+  // never by the LAN embedded CMS /media-list. Syncing here would pull LAN
+  // files into the Cloud cache (cross-mode leak) whenever the embedded server
+  // is still running after a mode switch.
+  if (activeMediaCacheMode === "cloud") {
+    return true;
+  }
   try {
     await refreshPlayableList(options);
     return true;

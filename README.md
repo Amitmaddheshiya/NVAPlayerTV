@@ -2,8 +2,11 @@
 
 Android TV signage player + cloud CMS + cloud backend. TVs play scheduled
 image/video/web/YouTube content; admins manage devices, media, groups and
-schedules from a web CMS. Works in **LAN mode** (TV-hosted/PC CMS) and
-**Cloud mode** (cloud backend with verified offline media cache).
+schedules from a web CMS. Each device is assigned one of five CMS-controlled
+modes — **usb** (default; LAN player + USB/storage + embedded CMS), **lan**,
+**cloud**, **multi** (user-switchable LAN⇄Cloud), **adminOnly** — see
+`docs/MODE_SYSTEM_PLAN.md`. Unmanaged/unactivated devices see a Device ID +
+support lock page.
 
 ## Components
 

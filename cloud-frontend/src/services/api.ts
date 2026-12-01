@@ -59,7 +59,7 @@ export const authAPI = {
 
 // Devices
 export const deviceAPI = {
-  getDevices: (params?: { status?: string; group?: string; page?: number; limit?: number; assignedUserId?: string; excludeAssignedUserId?: string; search?: string }) =>
+  getDevices: (params?: { status?: string; group?: string; page?: number; limit?: number; assignedUserId?: string; excludeAssignedUserId?: string; search?: string; mode?: string }) =>
     api.get('/devices', { params }),
   getDevice: (id: string) => api.get(`/devices/${id}`),
   getDeviceMedia: (id: string) => api.get(`/devices/${id}/media`),
@@ -72,6 +72,8 @@ export const deviceAPI = {
   deleteDevice: (id: string) => api.delete(`/devices/${id}`),
   createDevice: (data: any) => api.post('/devices', data),
   updateDevice: (id: string, data: any) => api.put(`/devices/${id}`, data),
+  updateDeviceMode: (id: string, data: { mode?: 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly'; currentMode?: 'lan' | 'cloud' }) =>
+    api.patch(`/devices/${id}/mode`, data),
   checkActivation: (id: string) => api.get(`/devices/${id}/activation`),
   triggerEmergency: (id: string, payload: { kind?: 'message' | 'media'; type?: string; title?: string; message?: string; mediaUrl?: string; mediaType?: string; sound?: boolean }) =>
     api.post(`/devices/${id}/emergency`, payload),

@@ -48,3 +48,93 @@ describe('Devices API — ownership scoping', () => {
     expect(res.body.deviceId || res.body.device?.deviceId).toBe('dev-mine');
   });
 });
+
+describe('Devices API — mode system', () => {
+  it('admin can create a device with lan mode', async () => {
+    const { user: admin, password } = await createUser({ role: 'admin' });
+    const token = await loginAs(admin.email, password);
+    const res = await api().post('/api/devices')
+      .set(authHeader(token))
+      .send({ deviceId: 'dev-lan1', name: 'LAN TV', mode: 'lan' });
+    expect(res.status).toBe(201);
+    expect(res.body.device.mode).toBe('lan');
+    expect(res.body.device.currentMode).toBe('cloud');
+  });
+
+  it('rejects invalid mode on create', async () => {
+    const { user: admin, password } = await createUser({ role: 'admin' });
+    const token = await loginAs(admin.email, password);
+    const res = await api().post('/api/devices')
+      .set(authHeader(token))
+      .send({ deviceId: 'dev-bad1', name: 'Bad', mode: 'invalid' });
+    expect(res.status).toBe(400);
+  });
+
+  it('assigned user can toggle currentMode on multi-mode device', async () => {
+    const { user: owner, password } = await createUser();
+    await Device.create({
+      deviceId: 'dev-multi1', name: 'Multi TV',
+      assignedUserId: owner._id, mode: 'multi', currentMode: 'cloud',
+    });
+    const token = await loginAs(owner.email, password);
+    const res = await api().patch('/api/devices/dev-multi1/mode')
+      .set(authHeader(token))
+      .send({ currentMode: 'lan' });
+    expect(res.status).toBe(200);
+    expect(res.body.currentMode).toBe('lan');
+    expect(res.body.capabilities.lanPlayer).toBe(true);
+    expect(res.body.capabilities.cloudPlayer).toBe(true);
+  });
+
+  it('user cannot toggle currentMode on non-multi device', async () => {
+    const { user: owner, password } = await createUser();
+    await Device.create({
+      deviceId: 'dev-cloud1', name: 'Cloud TV',
+      assignedUserId: owner._id, mode: 'cloud',
+    });
+    const token = await loginAs(owner.email, password);
+    const res = await api().patch('/api/devices/dev-cloud1/mode')
+      .set(authHeader(token))
+      .send({ currentMode: 'lan' });
+    expect(res.status).toBe(403);
+  });
+
+  it('user cannot change device mode (admin/dealer only)', async () => {
+    const { user: owner, password } = await createUser();
+    await Device.create({
+      deviceId: 'dev-nomode', name: 'Locked TV',
+      assignedUserId: owner._id, mode: 'cloud',
+    });
+    const token = await loginAs(owner.email, password);
+    const res = await api().patch('/api/devices/dev-nomode/mode')
+      .set(authHeader(token))
+      .send({ mode: 'multi' });
+    expect(res.status).toBe(403);
+  });
+
+  it('user cannot toggle another user\'s device', async () => {
+    const { user: owner } = await createUser();
+    const { user: attacker, password } = await createUser();
+    await Device.create({
+      deviceId: 'dev-foreign', name: 'Foreign TV',
+      assignedUserId: owner._id, mode: 'multi', currentMode: 'cloud',
+    });
+    const token = await loginAs(attacker.email, password);
+    const res = await api().patch('/api/devices/dev-foreign/mode')
+      .set(authHeader(token))
+      .send({ currentMode: 'lan' });
+    expect(res.status).toBe(403);
+  });
+
+  it('activation returns mode and capabilities', async () => {
+    await Device.create({
+      deviceId: 'dev-act1', name: 'Act TV', activated: true, mode: 'lan',
+    });
+    const res = await api().get('/api/devices/dev-act1/activation');
+    expect(res.status).toBe(200);
+    expect(res.body.mode).toBe('lan');
+    expect(res.body.effectiveMode).toBe('lan');
+    expect(res.body.capabilities.lanPlayer).toBe(true);
+    expect(res.body.capabilities.cloudPlayer).toBe(false);
+  });
+});

@@ -10,6 +10,11 @@ export interface IDevice extends Document {
   lastSeen: Date;
   appVersion: string;
   activated: boolean;
+  // Assigned player mode: 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly'.
+  // 'multi' devices also carry currentMode ('lan' | 'cloud') which is the
+  // default screen and the user-toggleable selection.
+  mode: 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly';
+  currentMode: 'lan' | 'cloud';
   storage: {
     used: number;
     total: number;
@@ -91,6 +96,8 @@ const DeviceSchema = new Schema<IDevice>(
     lastSeen: { type: Date, default: Date.now },
     appVersion: { type: String, default: '1.0.0' },
     activated: { type: Boolean, default: false },
+    mode: { type: String, enum: ['lan', 'cloud', 'multi', 'usb', 'adminOnly'], default: 'usb', index: true },
+    currentMode: { type: String, enum: ['lan', 'cloud'], default: 'cloud' },
     storage: {
       used: { type: Number, default: 0, min: 0 },
       total: { type: Number, default: 0, min: 0 },

@@ -142,6 +142,14 @@ public class DeviceIdModule extends ReactContextBaseJavaModule implements Activi
         EmbeddedCmsRuntime.setRuntimeInfo(reactContext.getApplicationContext(), json);
     }
 
+    @ReactMethod
+    public void mergeDeviceRuntimeInfo(String json) {
+        try {
+            EmbeddedCmsRuntime.mergeRuntimeInfo(reactContext.getApplicationContext(), new org.json.JSONObject(json));
+        } catch (Exception ignored) {
+        }
+    }
+
     @ReactMethod(isBlockingSynchronousMethod = true)
     public String getDeviceId() {
         Context context = reactContext.getApplicationContext();
@@ -355,7 +363,7 @@ public class DeviceIdModule extends ReactContextBaseJavaModule implements Activi
     @ReactMethod
     public void setAppMode(String mode) {
         String safeMode = String.valueOf(mode == null ? "" : mode).trim();
-        if (!"tvMode".equals(safeMode) && !"adminOnlyMode".equals(safeMode)) return;
+        if (!"tvMode".equals(safeMode) && !"cloudMode".equals(safeMode) && !"adminOnlyMode".equals(safeMode)) return;
         reactContext.getApplicationContext()
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
