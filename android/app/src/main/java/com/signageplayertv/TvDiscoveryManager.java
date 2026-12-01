@@ -125,7 +125,18 @@ public final class TvDiscoveryManager {
                     executor.execute(() -> {
                         try {
                             JSONObject status = fetchStatusSync(targetIp, PRIMARY_CMS_PORT);
-                            if (status == null) return;
+                            if (status == null) {
+                                // A device that stopped answering /status (CMS
+                                // locked, powered off, IP changed) must not linger
+                                // in the discovered list. Only drop entries that
+                                // were found on the default CMS port — NSD devices
+                                // on custom ports are managed by their own listener.
+                                JSONObject existing = discoveredByIp.get(targetIp);
+                                if (existing != null && existing.optInt("port", PRIMARY_CMS_PORT) == PRIMARY_CMS_PORT) {
+                                    discoveredByIp.remove(targetIp, existing);
+                                }
+                                return;
+                            }
                             String deviceId = status.optString("deviceId", "");
                             if (!deviceId.isEmpty() && deviceId.equals(selfId)) return;
                             discoveredByIp.put(targetIp, status);

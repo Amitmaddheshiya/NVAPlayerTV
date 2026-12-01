@@ -14,8 +14,9 @@ export const isDeviceCurrentMode = (value: unknown): value is DeviceCurrentMode 
  * Capabilities derived from the assigned mode. Single source of truth —
  * never store these on the device document.
  *
- * - lan:      LAN player screen (embedded CMS). No cloud player.
- * - usb:      LAN player screen (USB/storage + embedded CMS). Default mode.
+ * - lan:      LAN player screen (embedded CMS) + USB/storage playback with
+ *             priority (local hybrid). No cloud player.
+ * - usb:      LAN player screen (USB/storage only). Default mode.
  * - cloud:    Cloud player screen only.
  * - multi:    Both screens; currentMode decides the default, user can switch.
  * - adminOnly: Admin-only CMS surface, no player screen.
@@ -23,8 +24,13 @@ export const isDeviceCurrentMode = (value: unknown): value is DeviceCurrentMode 
 export const getDeviceCapabilities = (mode: DeviceMode) => ({
   lanPlayer: mode === 'lan' || mode === 'usb' || mode === 'multi',
   cloudPlayer: mode === 'cloud' || mode === 'multi',
-  usbStorage: mode === 'lan' || mode === 'usb' || mode === 'multi',
-  embeddedCms: mode === 'lan' || mode === 'usb' || mode === 'multi',
+  // nvsign/section1-3 playback: usb always; lan as local-hybrid priority;
+  // multi only while the TV is on the LAN screen (currentMode === 'lan').
+  // The APK enforces the same rule via isUsbPlaybackAllowed — keep in sync.
+  usbStorage: mode === 'usb' || mode === 'lan' || mode === 'multi',
+  // The embedded LAN CMS is served only by lan/multi devices; usb-mode
+  // devices are storage-only and must not expose it to the network.
+  embeddedCms: mode === 'lan' || mode === 'multi',
   adminOnly: mode === 'adminOnly',
   userCanSwitchMode: mode === 'multi',
 });

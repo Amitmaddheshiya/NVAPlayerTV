@@ -37,7 +37,7 @@ describe("slideRendererUtils", () => {
           originalName: "large-video.mkv",
           size: 2 * 1024 * 1024 * 1024,
         },
-        "http://192.168.1.10:8080"
+        "http://192.168.1.9:8080"
       )
     ).toBe(true);
   });

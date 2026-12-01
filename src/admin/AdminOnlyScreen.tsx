@@ -90,7 +90,6 @@ export default function AdminOnlyScreen({ onBack }: { onBack: () => void }) {
   const [error, setError] = useState("");
   const [openFocused, setOpenFocused] = useState(false);
   const [backFocused, setBackFocused] = useState(false);
-  const [setupBackFocused, setSetupBackFocused] = useState(false);
 
   useEffect(() => {
     getAdminCmsUrl().then((url) => setUrlInput(url)).catch(() => undefined);
@@ -213,15 +212,6 @@ export default function AdminOnlyScreen({ onBack }: { onBack: () => void }) {
         <Text style={styles.description}>
           Scan the QR code shown on the TV or enter its CMS address below. Example: 192.168.1.25:8080
         </Text>
-        <Pressable
-          onPress={onBack}
-          onFocus={() => setSetupBackFocused(true)}
-          onBlur={() => setSetupBackFocused(false)}
-          style={[styles.modeBackButton, setupBackFocused ? styles.focused : null]}
-          focusable
-        >
-          <Text style={styles.buttonText}>Back to Mode Selection</Text>
-        </Pressable>
         <TextInput
           value={urlInput}
           onChangeText={(value) => { setUrlInput(value); setError(""); }}
@@ -259,7 +249,6 @@ const styles = StyleSheet.create({
   error: { marginTop: 8, color: "#ffafaa", fontSize: 13 },
   openButton: { marginTop: 16, alignSelf: "flex-start", minWidth: 200, alignItems: "center", paddingHorizontal: 18, paddingVertical: 14, backgroundColor: "#1d8fff", borderRadius: 10, borderWidth: 2, borderColor: "rgba(129,207,255,0.55)" },
   backButton: { minWidth: 80, alignItems: "center", paddingHorizontal: 14, paddingVertical: 11, backgroundColor: "#1d8fff", borderRadius: 10, borderWidth: 2, borderColor: "rgba(129,207,255,0.55)" },
-  modeBackButton: { marginTop: 16, alignSelf: "flex-start", minWidth: 220, alignItems: "center", paddingHorizontal: 16, paddingVertical: 12, backgroundColor: "#1d8fff", borderRadius: 10, borderWidth: 2, borderColor: "rgba(129,207,255,0.55)" },
   focused: { backgroundColor: "#43a6ff", borderColor: "#d3f5ff", transform: [{ scale: 1.04 }] },
   buttonText: { color: "#fff", fontSize: 15, fontWeight: "800" },
   header: { minHeight: 70, flexDirection: "row", alignItems: "center", paddingHorizontal: 14, gap: 12, backgroundColor: "#17202c" },

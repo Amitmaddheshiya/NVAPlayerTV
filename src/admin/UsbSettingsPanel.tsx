@@ -6,6 +6,7 @@ type Props = {
   config: any;
   activeSectionCount: number;
   sourceName: "USB" | "Storage";
+  usbOnlyMode?: boolean;
   onClose: () => void;
   onSave: (config: any) => void;
   onRefreshStorage: () => Promise<{ count: number; sourceName: string }>;
@@ -22,7 +23,7 @@ const GRID_LAYOUTS = [
 const cycle = (items: string[], value: string) => items[(Math.max(0, items.indexOf(value)) + 1) % items.length];
 const label = (value: string) => value.replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 
-export default function UsbSettingsPanel({ visible, config, activeSectionCount, sourceName, onClose, onSave, onRefreshStorage }: Props) {
+export default function UsbSettingsPanel({ visible, config, activeSectionCount, sourceName, usbOnlyMode = false, onClose, onSave, onRefreshStorage }: Props) {
   const [draft, setDraft] = useState<any>(config || {});
   const [focusedField, setFocusedField] = useState("");
   const [scanStatus, setScanStatus] = useState("");
@@ -93,16 +94,20 @@ export default function UsbSettingsPanel({ visible, config, activeSectionCount, 
             </Pressable>
             <Text style={styles.label}>USB layout template</Text>
             <View style={styles.autoLayout}><Text style={styles.optionText}>{activeSectionCount <= 1 ? "Fullscreen" : `Grid ${activeSectionCount}`}</Text><Text style={styles.optionHint}>Auto-selected from populated USB sections</Text></View>
-            <Text style={styles.label}>Playback source</Text>
-            <Pressable
-              style={({ hovered, pressed }: any) => [styles.sourceToggle, draft?.cmsOnlyPlayback !== false ? styles.sourceToggleOn : styles.sourceToggleOff, (focusedField === "cms-only-toggle" || hovered || pressed) && styles.focused]}
-              onFocus={() => setFocusedField("cms-only-toggle")}
-              onBlur={() => setFocusedField("")}
-              onPress={() => setDraft((value: any) => ({ ...value, cmsOnlyPlayback: value?.cmsOnlyPlayback === false }))}
-            >
-              <View><Text style={styles.optionText}>CMS Only: {draft?.cmsOnlyPlayback !== false ? "ON" : "OFF"}</Text><Text style={styles.optionHint}>{draft?.cmsOnlyPlayback !== false ? "Only CMS uploaded content and CMS configuration will play." : "USB/Storage nvsign/section1-3 has first priority over CMS."}</Text></View>
-              <View style={[styles.toggleTrack, draft?.cmsOnlyPlayback !== false && styles.toggleTrackOn]}><View style={[styles.toggleKnob, draft?.cmsOnlyPlayback !== false && styles.toggleKnobOn]} /></View>
-            </Pressable>
+            {!usbOnlyMode && (
+              <>
+                <Text style={styles.label}>Playback source</Text>
+                <Pressable
+                  style={({ hovered, pressed }: any) => [styles.sourceToggle, draft?.cmsOnlyPlayback !== false ? styles.sourceToggleOn : styles.sourceToggleOff, (focusedField === "cms-only-toggle" || hovered || pressed) && styles.focused]}
+                  onFocus={() => setFocusedField("cms-only-toggle")}
+                  onBlur={() => setFocusedField("")}
+                  onPress={() => setDraft((value: any) => ({ ...value, cmsOnlyPlayback: value?.cmsOnlyPlayback === false }))}
+                >
+                  <View><Text style={styles.optionText}>CMS Only: {draft?.cmsOnlyPlayback !== false ? "ON" : "OFF"}</Text><Text style={styles.optionHint}>{draft?.cmsOnlyPlayback !== false ? "Only CMS uploaded content and CMS configuration will play." : "USB/Storage nvsign/section1-3 has first priority over CMS."}</Text></View>
+                  <View style={[styles.toggleTrack, draft?.cmsOnlyPlayback !== false && styles.toggleTrackOn]}><View style={[styles.toggleKnob, draft?.cmsOnlyPlayback !== false && styles.toggleKnobOn]} /></View>
+                </Pressable>
+              </>
+            )}
             <Text style={styles.label}>USB/Storage image slide time</Text>
             <View style={styles.durationControl}>
               <Pressable

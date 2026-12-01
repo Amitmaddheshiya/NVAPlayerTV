@@ -148,8 +148,10 @@ export async function applyDeviceModePayload(payload: any): Promise<DeviceModeIn
   next.capabilities = {
     lanPlayer: next.mode === "lan" || next.mode === "usb" || next.mode === "multi",
     cloudPlayer: next.mode === "cloud" || next.mode === "multi",
-    usbStorage: next.mode === "lan" || next.mode === "usb" || next.mode === "multi",
-    embeddedCms: next.mode === "lan" || next.mode === "usb" || next.mode === "multi",
+    // nvsign playback: usb always; lan as local-hybrid priority; multi only
+    // on the LAN screen. The embedded LAN CMS is served by lan/multi devices.
+    usbStorage: next.mode === "usb" || next.mode === "lan" || next.mode === "multi",
+    embeddedCms: next.mode === "lan" || next.mode === "multi",
     adminOnly: next.mode === "adminOnly",
     userCanSwitchMode: next.mode === "multi",
   };
@@ -168,6 +170,45 @@ export async function applyDeviceModePayload(payload: any): Promise<DeviceModeIn
   }
   await saveDeviceModeInfo(next);
   return next;
+}
+
+/**
+ * True only for admin-assigned USB-mode devices. Legacy devices normalize
+ * to mode 'usb' too, so `exists === false` must be excluded explicitly.
+ */
+export function isUsbModeDevice(info: DeviceModeInfo | null | undefined): boolean {
+  return !!info && info.exists !== false && info.mode === "usb";
+}
+
+/**
+ * Whether USB/storage playback (nvsign sections, Ads, legacy folders) is
+ * allowed for this device. Single source of truth — keep in sync with the
+ * backend capabilities and the App.tsx USB gate.
+ *
+ * - usb:      USB only — always allowed.
+ * - lan:      local hybrid — USB/storage plays with priority, LAN CMS is the
+ *             fallback (and the cmsOnly toggle can force CMS-only).
+ * - multi:    allowed only while the TV is on the LAN screen
+ *             (currentMode === 'lan'); the cloud screen is cloud-only.
+ * - cloud / adminOnly: never.
+ * - legacy (null info or exists === false): unmanaged device — keep the
+ *   historical combined USB+CMS behaviour.
+ */
+export function isUsbPlaybackAllowed(info: DeviceModeInfo | null | undefined): boolean {
+  if (!info || info.exists === false) return true;
+  if (info.mode === "usb" || info.mode === "lan") return true;
+  if (info.mode === "multi") return info.currentMode === "lan";
+  return false;
+}
+
+/**
+ * Whether the device may serve the embedded LAN CMS. Only lan/multi modes
+ * expose it; usb/cloud/adminOnly devices keep it locked. Legacy devices
+ * (no CMS record) are unmanaged and keep CMS access.
+ */
+export function isEmbeddedCmsAllowed(info: DeviceModeInfo | null | undefined): boolean {
+  if (!info || info.exists === false) return true;
+  return info.mode === "lan" || info.mode === "multi";
 }
 
 /** Map the cloud effective mode onto the APK's local AppMode. */

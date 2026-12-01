@@ -2,6 +2,69 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-01 (latest) — LAN hybrid mode: USB/storage + LAN CMS together
+
+- **LAN mode is now a local hybrid** — USB/storage (`nvsign/section1-3`,
+  Ads, legacy folders) plays with priority and the embedded LAN CMS is the
+  fallback, exactly like legacy devices. USB mode stays strictly
+  storage-only; cloud/adminOnly stay USB-free.
+- **Multi-mode LAN screen** — USB/storage playback is allowed only while
+  the TV is on the LAN screen (`currentMode === 'lan'`); switching to the
+  cloud screen drops the USB source immediately (mode-change handler,
+  boot-time mode resolution, and the USB scan gate all enforce it).
+- **Single gate** — new `isUsbPlaybackAllowed()` in `deviceModeService`
+  is the one source of truth, used by the USB scan gate, the
+  all-files-permission rescan, the offline-storage refresh, and the
+  mode-change USB clear. Backend `usbStorage` capability updated to match
+  (usb/lan/multi).
+- **CMS-only toggle now really switches** — the embedded CMS
+  `/config/toggle-cms-only` command previously only touched the source
+  manager and was overwritten by the USB auto-rule on the next scan. It
+  now goes through the same persisted path as the USB settings panel
+  (`cms_only_playback_v1` + new `cms_only_manual_v1` flag), so a manual
+  choice survives rescans on lan/multi-lan devices.
+- **LAN discovery tightened** — subnet probes that fail `/status` (CMS
+  locked, powered off) now remove stale entries from the discovered
+  device list instead of lingering until the 90s expiry.
+
+## 2026-12-01 (later) — USB mode is strictly storage-only
+
+- USB-mode devices now play **only** USB/Storage (`nvsign/section1-3`)
+  content — CMS slides can never leak onto them:
+  - `cmsOnlyMode` is forced off in the source manager regardless of the
+    stored preference, so USB always wins when media is present.
+  - When USB is absent/empty, CMS sections are stripped from the player
+    config and only the "USB MODE" badge renders.
+  - The "CMS Only" toggle is hidden in the USB settings panel for
+    USB-mode devices and `saveUsbSettings` forces the flag off.
+- **LAN CMS locked for USB-mode devices** — `tvip:8080` no longer serves
+  the embedded CMS to the network (HTTP gate + NSD discovery off). Only
+  lan/multi devices (and unmanaged legacy devices) expose it; backend
+  `embeddedCms` capability updated to match.
+- **Legacy-device regression fixed** — legacy devices normalize to mode
+  `'usb'`, so all USB-mode checks now go through `isUsbModeDevice()` /
+  `isEmbeddedCmsAllowed()` which exclude `exists === false` records.
+  Legacy devices keep combined USB+CMS playback and open LAN CMS.
+- AdminOnly screen: removed the "Back to Mode Selection" button.
+
+## 2026-12-01 — Mode scope hardening (deep audit fixes)
+
+- **Embedded CMS lock extended** — `cmsLocked` was only set for USB-mode
+  devices, leaving cloud/adminOnly devices' LAN CMS (port 8080) open to
+  the network. Now locked for every managed mode except lan/multi
+  (superseded by the USB-mode lock above), matching the backend
+  `embeddedCms` capability.
+- **`usbStorage` capability aligned** — backend `getDeviceCapabilities`
+  now reports `usbStorage: true` only for USB-mode devices, matching the
+  APK gate (previously lan/multi also claimed USB playback).
+- **Mode-switch fallback closed** — the mode-selection overlay now locks
+  switching when the device mode is unknown (`switchable` no longer
+  defaults to true on null), while legacy devices (`exists=false`) keep
+  free switching.
+- **`selectAppMode` validation** — manual mode switches are rejected for
+  managed non-multi devices and restricted to lan/cloud for multi-mode
+  devices; enforcement calls and first-time setup are unaffected.
+
 ## 2026-11-30 — Mode selection auto-hide
 
 - The mode-selection screen (TV remote BACK button) now auto-hides after
@@ -516,7 +579,7 @@ Important code changes, bug fixes and features. Newest first.
   `cloud-frontend/README.md` (boilerplate).
 - Added `cloud-backend/scripts/fix-media-url-hosts.js` — rewrites stale media
   URL origins to current `SERVER_URL` (idempotent, `--dry-run`).
-- Ran it on dev DB: 12 `Media.url` docs migrated `192.168.1.4` → `192.168.1.3`.
+- Ran it on dev DB: 12 `Media.url` docs migrated `192.168.1.9` → `192.168.1.9`.
 - Added `VITE_SERVER_URL` to `cloud-frontend/.env.local`.
 - Load test executed (500 devices, 100 workers, 60s): heartbeat 138.9 req/s
   0 errors; media 24.7 req/s (~25MB/s), 6 errors (0.41%) — recorded in

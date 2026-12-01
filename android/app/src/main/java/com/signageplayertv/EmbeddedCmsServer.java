@@ -50,14 +50,9 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
     private static final long MEDIA_HASH_MAX_BYTES = 64L * 1024L * 1024L;
     private static final String SESSION_COOKIE = "embedded_cms_session";
     private static final long SESSION_TTL_MS = 12L * 60L * 60L * 1000L;
-    private static final String CMS_LOCKED_HTML = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>USB Mode</title>"
-            + "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1220;color:#e8f1f8;font-family:Segoe UI,Arial,sans-serif}"
+    private static final String CMS_LOCKED_STYLE = "<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1220;color:#e8f1f8;font-family:Segoe UI,Arial,sans-serif}"
             + ".card{max-width:520px;padding:40px 32px;text-align:center;background:#111c2b;border:1px solid rgba(120,200,255,.25);border-radius:16px}"
-            + "h1{font-size:26px;margin:0 0 14px;color:#7fd4ff}.sub{font-size:15px;line-height:1.6;color:#a9c3d6}.badge{display:inline-block;margin-top:18px;padding:6px 14px;border-radius:999px;background:#123a5c;color:#8fd0ff;font-size:12px;font-weight:700;letter-spacing:.08em}</style></head>"
-            + "<body><div class='card'><h1>USB Mode Active</h1>"
-            + "<p class='sub'>This device is running in <b>USB Mode</b>. The LAN CMS is disabled on USB-mode devices.</p>"
-            + "<p class='sub'>To use LAN CMS features (remote management, multi-device control), please take a <b>LAN subscription</b> and set this device's mode to <b>LAN</b> from your cloud CMS.</p>"
-            + "<span class='badge'>USB MODE</span></div></body></html>";
+            + "h1{font-size:26px;margin:0 0 14px;color:#7fd4ff}.sub{font-size:15px;line-height:1.6;color:#a9c3d6}.badge{display:inline-block;margin-top:18px;padding:6px 14px;border-radius:999px;background:#123a5c;color:#8fd0ff;font-size:12px;font-weight:700;letter-spacing:.08em}</style>";
     private static final Map<String, Long> ACTIVE_SESSIONS = new ConcurrentHashMap<>();
     // Media hash cache: /media-list is polled by the player (self-heal sync,
     // startup sync, CMS refresh). Hashing every file on every request is too
@@ -2564,19 +2559,88 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
     }
 
     private Response serveCmsLockedResponse(IHTTPSession session) {
+        String mode = currentCmsMode();
         String uri = String.valueOf(session.getUri() == null ? "" : session.getUri());
         if (Method.GET.equals(session.getMethod()) && isCmsUiPath(uri)) {
-            return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", CMS_LOCKED_HTML);
+            return newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", buildCmsLockedHtml(mode));
         }
         try {
             JSONObject payload = new JSONObject();
             payload.put("success", false);
-            payload.put("error", "usb-mode");
-            payload.put("message", "This device is in USB Mode. LAN CMS features require a LAN subscription.");
+            payload.put("error", "cms-locked");
+            payload.put("mode", mode);
+            payload.put("message", cmsLockedMessage(mode));
             return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json; charset=utf-8", payload.toString());
         } catch (Exception ignored) {
-            return newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain", "usb-mode");
+            return newFixedLengthResponse(Response.Status.FORBIDDEN, "text/plain", "cms-locked");
         }
+    }
+
+    /** Device mode pushed by the JS layer via the runtime info channel. */
+    private String currentCmsMode() {
+        try {
+            return EmbeddedCmsRuntime.getRuntimeInfo(context).optString("mode", "");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static String cmsLockedMessage(String mode) {
+        switch (mode) {
+            case "usb":
+                return "This device is in USB Mode. LAN CMS features require a LAN subscription.";
+            case "cloud":
+                return "This device is in Cloud Mode and is managed from the cloud CMS. The LAN CMS is disabled.";
+            case "adminOnly":
+                return "This device is in Admin Only Mode. The LAN CMS is disabled.";
+            default:
+                return "The LAN CMS is disabled on this device.";
+        }
+    }
+
+    /** Locked page shown instead of the CMS UI — text follows the device mode. */
+    private static String buildCmsLockedHtml(String mode) {
+        String title;
+        String heading;
+        String sub1;
+        String sub2;
+        String badge;
+        switch (mode) {
+            case "usb":
+                title = "USB Mode";
+                heading = "USB Mode Active";
+                sub1 = "This device is running in <b>USB Mode</b>. The LAN CMS is disabled on USB-mode devices.";
+                sub2 = "To use LAN CMS features (remote management, multi-device control), please take a <b>LAN subscription</b> and set this device's mode to <b>LAN</b> from your cloud CMS.";
+                badge = "USB MODE";
+                break;
+            case "cloud":
+                title = "Cloud Mode";
+                heading = "Cloud Mode Active";
+                sub1 = "This device is running in <b>Cloud Mode</b>. It is managed from the cloud CMS, so the LAN CMS is disabled.";
+                sub2 = "To use LAN CMS features (remote management, multi-device control), set this device's mode to <b>LAN</b> or <b>Multi</b> from your cloud CMS.";
+                badge = "CLOUD MODE";
+                break;
+            case "adminOnly":
+                title = "Admin Only Mode";
+                heading = "Admin Only Mode Active";
+                sub1 = "This device is running in <b>Admin Only Mode</b>. The LAN CMS is disabled.";
+                sub2 = "Manage this device from the cloud CMS.";
+                badge = "ADMIN ONLY";
+                break;
+            default:
+                title = "CMS Locked";
+                heading = "LAN CMS Disabled";
+                sub1 = "The LAN CMS is disabled on this device.";
+                sub2 = "Manage this device from the cloud CMS.";
+                badge = "CMS LOCKED";
+                break;
+        }
+        return "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>" + title + "</title>"
+                + CMS_LOCKED_STYLE + "</head>"
+                + "<body><div class='card'><h1>" + heading + "</h1>"
+                + "<p class='sub'>" + sub1 + "</p>"
+                + "<p class='sub'>" + sub2 + "</p>"
+                + "<span class='badge'>" + badge + "</span></div></body></html>";
     }
 
     private Response serveAsset(String path, String mime) throws IOException {

@@ -88,6 +88,9 @@ import {
   deviceModeInfoToAppMode,
   fetchDeviceModeInfo,
   getCachedDeviceModeInfo,
+  isEmbeddedCmsAllowed,
+  isUsbModeDevice,
+  isUsbPlaybackAllowed,
   type DeviceModeInfo,
 } from "../services/deviceModeService";
 import cloudService from "../services/cloudService";
@@ -120,6 +123,7 @@ const APK_UPDATE_PENDING_KEY = "apk_update_pending_v1";
 const APK_UPDATE_PENDING_MAX_AGE_MS = 1000 * 60 * 60;
 const SPECIAL_PERMISSION_FLOW_KEY = "special_permission_flow_handled_v1";
 const CMS_ONLY_PLAYBACK_KEY = "cms_only_playback_v1";
+const CMS_ONLY_MANUAL_KEY = "cms_only_manual_v1";
 const CACHE_GUARD_INTERVAL_MS = 120000;
 const CACHE_MIN_FREE_BYTES = 1024 * 1024 * 1024;
 const SMALL_CACHE_BLOCK_BYTES = 30 * 1024 * 1024;
@@ -409,6 +413,10 @@ export default function App() {
   const [deviceActivated, setDeviceActivatedState] = useState<boolean | null>(null);
   const [deviceModeInfo, setDeviceModeInfo] = useState<DeviceModeInfo | null>(null);
   const deviceModeInfoRef = useRef<DeviceModeInfo | null>(null);
+  // USB-mode devices are storage-only: CMS slides never play and the
+  // CMS-only preference is ignored. Legacy devices (no mode record) keep
+  // the combined USB+CMS behaviour — isUsbModeDevice excludes them.
+  const usbOnlyMode = isUsbModeDevice(deviceModeInfo);
   const [deviceModeResolved, setDeviceModeResolved] = useState(false);
   const [licenseReady, setLicenseReady] = useState(false);
   const [licensed, setLicensed] = useState(false);
@@ -562,6 +570,7 @@ export default function App() {
   });
   const specialPermissionActivePromptRef = useRef<"" | "manageAllFiles" | "overlay">("");
   const cmsOnlyPlaybackRef = useRef(true);
+  const cmsOnlyManualRef = useRef(false);
 
   useEffect(() => {
     let mounted = true;
@@ -575,13 +584,23 @@ export default function App() {
       .catch(() => {
         // CMS Only stays enabled by default when local settings cannot be read.
       });
+    AsyncStorage.getItem(CMS_ONLY_MANUAL_KEY)
+      .then((value) => {
+        if (mounted && value === "true") {
+          cmsOnlyManualRef.current = true;
+        }
+      })
+      .catch(() => {
+      });
     return () => { mounted = false; };
   }, []);
 
   useEffect(() => {
     cmsOnlyPlaybackRef.current = cmsOnlyPlayback;
-    sourceManagerRef.current.setCmsOnlyMode(cmsOnlyPlayback);
-  }, [cmsOnlyPlayback]);
+    // USB-mode devices are storage-only — CMS playback is never allowed,
+    // so the CMS-only flag is forced off regardless of stored preference.
+    sourceManagerRef.current.setCmsOnlyMode(usbOnlyMode ? false : cmsOnlyPlayback);
+  }, [cmsOnlyPlayback, usbOnlyMode]);
 
   const normalizeEmergencyAlert = useCallback(async (alert: any) => {
     if (!alert || typeof alert !== 'object') return null;
@@ -863,6 +882,19 @@ export default function App() {
         const target = deviceModeInfoToAppMode(info);
         const current = await getAppMode();
         if (current !== target) await selectAppMode(target, false);
+        // Mode switched to one that forbids USB/storage playback (e.g. multi
+        // LAN→cloud, or admin assigned cloud/adminOnly) — drop the USB source
+        // immediately instead of waiting for the next USB scan event.
+        if (!isUsbPlaybackAllowed(info)) {
+          sourceManagerRef.current.onUsbState({
+            mounted: false,
+            usbMounted: false,
+            hasPlayableMedia: false,
+            mountPath: "",
+            mountPaths: [],
+            playlist: [],
+          });
+        }
       });
 
       on('command:received', (command: string) => {
@@ -1011,6 +1043,12 @@ export default function App() {
         if (current !== target) {
           await selectAppMode(target, false);
         }
+        if (!isUsbPlaybackAllowed(cached)) {
+          sourceManagerRef.current.onUsbState({
+            mounted: false, usbMounted: false, hasPlayableMedia: false,
+            mountPath: "", mountPaths: [], playlist: [],
+          });
+        }
       }
       const fresh = await fetchDeviceModeInfo();
       if (!mounted) return;
@@ -1031,6 +1069,12 @@ export default function App() {
       const target = deviceModeInfoToAppMode(fresh);
       const current = await getAppMode();
       if (current !== target) await selectAppMode(target, false);
+      if (!isUsbPlaybackAllowed(fresh)) {
+        sourceManagerRef.current.onUsbState({
+          mounted: false, usbMounted: false, hasPlayableMedia: false,
+          mountPath: "", mountPaths: [], playlist: [],
+        });
+      }
     })().catch(() => {
       if (mounted) setDeviceModeResolved(true);
     });
@@ -1069,15 +1113,16 @@ export default function App() {
   }, [deviceModeInfo]);
 
   // Keep the native embedded-CMS lock flag in sync with the device mode.
-  // USB-mode devices must not expose the LAN CMS; the flag flips the HTTP
-  // gate and LAN discovery instantly on mode changes (no reboot).
+  // Only lan/multi devices (and unmanaged legacy devices) expose the LAN
+  // CMS; usb/cloud/adminOnly devices must not serve it to the LAN. The
+  // flag flips the HTTP gate and LAN discovery instantly.
   useEffect(() => {
     deviceModeInfoRef.current = deviceModeInfo;
     // Until the mode record resolves, keep the persisted native flag —
-    // overwriting it with a default could briefly unlock a USB device.
+    // overwriting it with a default could briefly unlock a locked device.
     if (!deviceModeInfo) return;
     const mode = deviceModeInfo.mode || "";
-    mergeEmbeddedRuntimeInfo({ mode, cmsLocked: mode === "usb" });
+    mergeEmbeddedRuntimeInfo({ mode, cmsLocked: !isEmbeddedCmsAllowed(deviceModeInfo) });
   }, [deviceModeInfo]);
 
   // Check device activation for cloud mode
@@ -1286,6 +1331,16 @@ export default function App() {
 
   const selectAppMode = async (mode: AppMode, isManualChange = true) => {
     resettingModeRef.current = false;
+    // Manual switches are only allowed for multi-mode devices (lan<->cloud)
+    // and legacy devices without a CMS mode record. Enforcement calls
+    // (isManualChange=false) always pass through. Initial setup (appMode
+    // still null) is exempt so first-time mode selection keeps working.
+    if (isManualChange && appMode) {
+      const info = deviceModeInfoRef.current;
+      if (!info) return; // assignment unknown — do not switch blindly
+      if (info.exists !== false && info.mode !== 'multi') return;
+      if (info.mode === 'multi' && mode !== 'tvMode' && mode !== 'cloudMode') return;
+    }
     try {
       await saveAppMode(mode);
     } catch (error) {
@@ -1482,13 +1537,12 @@ export default function App() {
     });
     const applyUsbState = async (incomingState?: any) => {
       try {
-        // nvsign/section1-3 playback is reserved for devices the admin
-        // assigned to USB mode. On lan/cloud/multi/adminOnly devices a
-        // plugged drive must not hijack playback or fight the CMS source.
-        // A null mode record means a legacy (non-CMS) device — keep the
-        // historical USB behaviour for those.
-        const assignedMode = deviceModeInfoRef.current?.mode;
-        if (assignedMode && assignedMode !== "usb") {
+        // USB/storage playback gate — single source of truth in
+        // deviceModeService.isUsbPlaybackAllowed:
+        //   usb: always; lan: local hybrid (USB priority + CMS fallback);
+        //   multi: only while the TV is on the LAN screen; legacy: allowed;
+        //   cloud/adminOnly: never.
+        if (!isUsbPlaybackAllowed(deviceModeInfoRef.current)) {
           if (!mounted) return;
           sourceManagerRef.current.onUsbState({
             mounted: false,
@@ -1508,7 +1562,9 @@ export default function App() {
         // periodic scan), while usbMounted remains reliable on every scan.
         // A plugged drive enables USB playback; removal immediately restores
         // CMS-only playback, regardless of whether the drive has media yet.
-        const nextCmsOnlyPlayback = !state?.usbMounted;
+        // Once the user picks CMS-only/USB-priority manually (USB settings
+        // panel or embedded CMS toggle) the auto rule stops overriding it.
+        const nextCmsOnlyPlayback = cmsOnlyManualRef.current ? cmsOnlyPlaybackRef.current : !state?.usbMounted;
         if (cmsOnlyPlaybackRef.current !== nextCmsOnlyPlayback) {
           cmsOnlyPlaybackRef.current = nextCmsOnlyPlayback;
           setCmsOnlyPlayback(nextCmsOnlyPlayback);
@@ -2096,7 +2152,7 @@ export default function App() {
           // All-files access just got granted: USB OTG files were SELinux-
           // blocked before, so rescan and force the player to reload its
           // playlist instead of staying on the black screen until reboot.
-          if (!hadAllFilesAccess && status.manageAllFiles) {
+          if (!hadAllFilesAccess && status.manageAllFiles && isUsbPlaybackAllowed(deviceModeInfoRef.current)) {
             void (async () => {
               try {
                 const raw = await refreshUsbState();
@@ -2200,7 +2256,16 @@ export default function App() {
           }
           if (action === "toggle-cms-only") {
             const cmsOnly = payload?.cmsOnly !== false;
-            sourceManagerRef.current.setCmsOnlyMode(cmsOnly);
+            // Same path as the USB settings panel: persist the choice, mark
+            // it manual so the USB auto-rule stops overriding it, and let the
+            // cmsOnlyPlayback effect push it into the source manager.
+            cmsOnlyManualRef.current = true;
+            cmsOnlyPlaybackRef.current = cmsOnly;
+            setCmsOnlyPlayback(cmsOnly);
+            await AsyncStorage.multiSet([
+              [CMS_ONLY_PLAYBACK_KEY, String(cmsOnly)],
+              [CMS_ONLY_MANUAL_KEY, "true"],
+            ]);
             return;
           }
           if (action === "force-sync" || action === "refresh-content" || action === "refresh") {
@@ -2845,7 +2910,7 @@ export default function App() {
         appState,
         // Omit until the mode record resolves — the native side preserves
         // the previous cmsLocked value for missing keys.
-        ...(modeInfo ? { mode: modeInfo.mode || "", cmsLocked: modeInfo.mode === "usb" } : {}),
+        ...(modeInfo ? { mode: modeInfo.mode || "", cmsLocked: !isEmbeddedCmsAllowed(modeInfo) } : {}),
         meta,
       });
       emitDeviceHealth(appState, meta);
@@ -3656,9 +3721,9 @@ export default function App() {
           <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9999 }}>
             <ModeSelectionScreen
               currentMode={appMode}
-              deviceMode={deviceModeInfo?.mode}
+              deviceMode={deviceModeInfo?.exists === false ? undefined : deviceModeInfo?.mode}
               showAdminMode={false}
-              switchable={deviceModeInfo ? deviceModeInfo.mode === 'multi' : true}
+              switchable={deviceModeInfo ? (deviceModeInfo.exists === false || deviceModeInfo.mode === 'multi') : false}
               onSwitchMode={async (mode) => {
                 await selectAppMode(mode, true);
                 // Report the new screen to the CMS immediately (and make sure
@@ -3732,9 +3797,15 @@ export default function App() {
     sections: [{ sourceType: "multimedia" }],
   };
   const scheduledConfig = resolveScheduledConfig(safeConfig, new Date(scheduleClockTick));
-  const effectiveConfig = sourceSnapshot.activeSource === "USB"
+  const usbPlaybackActive = sourceSnapshot.activeSource === "USB";
+  // USB-mode devices are storage-only: when USB is not actively playing,
+  // CMS sections are stripped so only the "USB MODE" empty badge shows —
+  // CMS content can never leak onto a USB-assigned device.
+  const effectiveConfig = usbPlaybackActive
     ? playbackControllerRef.current.buildUsbConfig(scheduledConfig.config, sourceSnapshot.usbPlaylist)
-    : scheduledConfig.config;
+    : usbOnlyMode
+      ? { ...scheduledConfig.config, sections: [{}, {}, {}] }
+      : scheduledConfig.config;
   effectiveConfig.__scheduleRuntime = {
     enabled: scheduledConfig.enabled,
     // fallbackMode 'config' (cloud schedules) keeps the base configuration
@@ -3745,7 +3816,7 @@ export default function App() {
   effectiveConfig.__playerPaused = playerPaused;
   // USB-mode devices must not advertise the LAN CMS on screen — the empty
   // section renderer shows a plain badge instead of QR/IP in that case.
-  effectiveConfig.__cmsAccessLocked = deviceModeInfo?.mode === "usb";
+  effectiveConfig.__cmsAccessLocked = isUsbModeDevice(deviceModeInfo);
   const playbackSourceVersion =
     sourceSnapshot.activeSource === "USB"
       ? [
@@ -3859,20 +3930,25 @@ export default function App() {
 
   const saveUsbSettings = async (nextConfig: any) => {
     const { cmsOnlyPlayback: nextCmsOnlyPlayback, ...configToSave } = nextConfig;
-    const cmsOnly = nextCmsOnlyPlayback !== false;
+    // USB-mode devices are storage-only — the CMS-only preference is
+    // ignored and always forced off so USB playback always wins.
+    const cmsOnly = usbOnlyMode ? false : nextCmsOnlyPlayback !== false;
     cmsOnlyPlaybackRef.current = cmsOnly;
     setCmsOnlyPlayback(cmsOnly);
-    await AsyncStorage.setItem(CMS_ONLY_PLAYBACK_KEY, String(cmsOnly));
+    cmsOnlyManualRef.current = true;
+    await AsyncStorage.multiSet([
+      [CMS_ONLY_PLAYBACK_KEY, String(cmsOnly)],
+      [CMS_ONLY_MANUAL_KEY, "true"],
+    ]);
     setConfig(configToSave);
     await writeConfig(configToSave);
     setShowUsbSettings(false);
   };
 
   const refreshOfflineStorage = async () => {
-    // nvsign playback is USB-mode only — a lan/cloud device must not scan or
-    // play USB/Storage content even from the settings panel.
-    const assignedMode = deviceModeInfoRef.current?.mode;
-    if (assignedMode && assignedMode !== "usb") {
+    // USB/storage scan is gated by the device mode (usb/lan/multi-lan/legacy
+    // allowed; cloud/adminOnly blocked) — same rule as the playback gate.
+    if (!isUsbPlaybackAllowed(deviceModeInfoRef.current)) {
       return { count: 0, sourceName: "USB" };
     }
     // The settings page can be opened before the normal USB watcher gets a chance to request
@@ -3970,6 +4046,7 @@ export default function App() {
           config={{ ...(config || safeConfig), cmsOnlyPlayback }}
           activeSectionCount={new Set(sourceSnapshot.usbPlaylist.map((item: any) => Number(item?.section || 1))).size}
           sourceName={sourceSnapshot.usbSourceType === "tvad" ? "Storage" : "USB"}
+          usbOnlyMode={usbOnlyMode}
           onClose={() => setShowUsbSettings(false)}
           onSave={saveUsbSettings}
           onRefreshStorage={refreshOfflineStorage}
@@ -4040,9 +4117,9 @@ export default function App() {
         <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9999 }}>
           <ModeSelectionScreen
             currentMode={appMode}
-            deviceMode={deviceModeInfo?.mode}
+            deviceMode={deviceModeInfo?.exists === false ? undefined : deviceModeInfo?.mode}
             showAdminMode={false}
-            switchable={deviceModeInfo ? deviceModeInfo.mode === 'multi' : true}
+            switchable={deviceModeInfo ? (deviceModeInfo.exists === false || deviceModeInfo.mode === 'multi') : false}
             onSwitchMode={async (mode) => {
               await selectAppMode(mode, true);
               cloudService.startHeartbeat();

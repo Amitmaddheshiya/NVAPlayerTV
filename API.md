@@ -1,6 +1,6 @@
 # API Reference — cloud-backend
 
-Base URL: `SERVER_URL` (e.g. `http://192.168.1.3:3000`). All routes under
+Base URL: `SERVER_URL` (e.g. `http://192.168.1.9:3000`). All routes under
 `/api` unless noted. Auth: `Authorization: Bearer <jwt>`.
 
 ## Auth types
