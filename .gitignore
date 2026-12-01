@@ -159,3 +159,10 @@ android/.gradle-tmp/
 server/data/cms-security.json
 server/data/groups.json
 server/data/playback-timeline.json
+
+# Debug artifacts & test output — never commit
+/gtv-*
+/screen*.png
+/ui*.xml
+/usb-logcat*.txt
+cloud-backend/*-out.txt
