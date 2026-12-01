@@ -2,11 +2,11 @@ export type DeviceMode = 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly';
 export type DeviceCurrentMode = 'lan' | 'cloud';
 
 export const DEVICE_MODE_OPTIONS: { value: DeviceMode; label: string; hint: string }[] = [
-  { value: 'usb', label: 'USB Mode', hint: 'USB/storage + local CMS player (default)' },
-  { value: 'lan', label: 'LAN Mode', hint: 'Local CMS player only' },
-  { value: 'cloud', label: 'Cloud Mode', hint: 'Cloud CMS player only' },
-  { value: 'multi', label: 'Multi Mode', hint: 'Both — user can switch LAN/Cloud' },
-  { value: 'adminOnly', label: 'Admin Only', hint: 'Admin CMS surface, no player' },
+  { value: 'usb', label: 'USB Mode', hint: 'USB / Storage playback only (default)' },
+  { value: 'lan', label: 'LAN Mode', hint: 'Local hybrid — USB/Storage priority + LAN CMS' },
+  { value: 'cloud', label: 'Cloud Mode', hint: 'Cloud CMS playback only' },
+  { value: 'multi', label: 'Multi Mode', hint: 'LAN + Cloud screens — user can switch' },
+  { value: 'adminOnly', label: 'Admin Only', hint: 'Admin CMS only — no player screen' },
 ];
 
 export const DEVICE_MODE_FILTER_OPTIONS = [

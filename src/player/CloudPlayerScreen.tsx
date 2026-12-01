@@ -159,6 +159,7 @@ export default function CloudPlayerScreen({
   uploadCountsBySection,
   onPlaybackChange,
   onPlaybackError,
+  onPlaybackSuccess,
   emergencyAlert,
   onClearEmergencyAlert,
 }: any) {
@@ -214,6 +215,7 @@ export default function CloudPlayerScreen({
                 processingCount={uploadCountsBySection?.[sectionIndex + 1] || null}
                 onPlaybackChange={onPlaybackChange}
                 onPlaybackError={onPlaybackError}
+                onPlaybackSuccess={onPlaybackSuccess}
                 cloudMode={true}
               />
             </View>

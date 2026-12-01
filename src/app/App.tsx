@@ -91,6 +91,7 @@ import {
   isEmbeddedCmsAllowed,
   isUsbModeDevice,
   isUsbPlaybackAllowed,
+  type DeviceCurrentMode,
   type DeviceModeInfo,
 } from "../services/deviceModeService";
 import cloudService from "../services/cloudService";
@@ -364,10 +365,18 @@ const CLOUD_PENDING_VERSION_KEY = '@cloud_pending_config_version';
 const CLOUD_EMERGENCY_ALERT_KEY = '@cloud_emergency_alert';
 const CLOUD_EMERGENCY_ALERT_DISMISSED_KEY = '@cloud_emergency_alert_dismissed';
 const cloudPlaybackErrorReportAt = new Map<string, number>();
+const cloudPlaybackErrorCounts = new Map<string, number>();
+const cloudPlaybackOkReportAt = new Map<string, number>();
 
 function reportCloudPlaybackError(payload: any): void {
   const section = Math.max(0, Math.min(3, Math.trunc(Number(payload?.section || 0))));
   const identity = `${section}|${String(payload?.name || '')}|${String(payload?.mediaType || '')}`;
+  // Require two consecutive failures before reporting: a single transient
+  // failure (slow first load, watchdog timeout) self-heals on the next loop
+  // and must not raise a sticky CMS health error.
+  const failures = Number(cloudPlaybackErrorCounts.get(identity) || 0) + 1;
+  cloudPlaybackErrorCounts.set(identity, failures);
+  if (failures < 2) return;
   const now = Date.now();
   if (now - Number(cloudPlaybackErrorReportAt.get(identity) || 0) <= 30_000) return;
   cloudPlaybackErrorReportAt.set(identity, now);
@@ -376,6 +385,20 @@ function reportCloudPlaybackError(payload: any): void {
     name: payload?.name,
     mediaType: payload?.mediaType,
     message: String(payload?.message || 'Cloud media could not be played'),
+  });
+}
+
+function reportCloudPlaybackOk(payload: any): void {
+  const section = Math.max(0, Math.min(3, Math.trunc(Number(payload?.section || 0))));
+  const identity = `${section}|${String(payload?.name || '')}|${String(payload?.mediaType || '')}`;
+  cloudPlaybackErrorCounts.delete(identity);
+  const now = Date.now();
+  if (now - Number(cloudPlaybackOkReportAt.get(identity) || 0) <= 60_000) return;
+  cloudPlaybackOkReportAt.set(identity, now);
+  void cloudService.reportPlaybackOk({
+    section,
+    name: payload?.name,
+    mediaType: payload?.mediaType,
   });
 }
 
@@ -1352,6 +1375,24 @@ export default function App() {
     setConfig(null);
     if (mode !== 'cloudMode') {
       clearPlaybackOverride('cloud-config');
+    }
+    // Multi-mode local switch: keep currentMode in sync immediately so
+    // isUsbPlaybackAllowed() is accurate without waiting for the heartbeat.
+    // Switching to the cloud screen drops the USB source right away.
+    const modeInfo = deviceModeInfoRef.current;
+    if (modeInfo?.mode === 'multi') {
+      const nextCurrent: DeviceCurrentMode = mode === 'tvMode' ? 'lan' : 'cloud';
+      if (modeInfo.currentMode !== nextCurrent) {
+        const updated = { ...modeInfo, currentMode: nextCurrent, effectiveMode: nextCurrent };
+        deviceModeInfoRef.current = updated;
+        setDeviceModeInfo(updated);
+        if (nextCurrent === 'cloud') {
+          sourceManagerRef.current.onUsbState({
+            mounted: false, usbMounted: false, hasPlayableMedia: false,
+            mountPath: "", mountPaths: [], playlist: [],
+          });
+        }
+      }
     }
     setMediaVersion((version) => version + 1);
     // Player initialization follows appMode and performs cache/config setup;
@@ -3715,6 +3756,7 @@ export default function App() {
           sourceManagerRef={sourceManagerRef}
           reportRuntimeError={reportRuntimeError}
           onPlaybackError={reportCloudPlaybackError}
+          onPlaybackSuccess={reportCloudPlaybackOk}
           onClearEmergencyAlert={() => clearEmergencyAlertState(true)}
         />
         {showModeSelection && appMode && (

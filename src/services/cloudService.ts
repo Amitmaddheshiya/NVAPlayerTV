@@ -257,7 +257,7 @@ class CloudService {
     this.sendHeartbeat();
     this.heartbeatInterval = setInterval(() => {
       this.sendHeartbeat();
-    }, 60000); // A minute is enough for status and config-version sync.
+    }, 180000); // 3 min — status sync only; config/emergency arrive via socket instantly.
   }
 
   async checkForUpdate(): Promise<{ hasUpdate: boolean; latestVersion: string; apkUrl: string } | null> {
@@ -344,6 +344,35 @@ class CloudService {
       if (!response.ok) throw new Error(`health-report-http-${response.status}`);
     } catch (error) {
       console.warn('Cloud playback error report failed:', error);
+    }
+  }
+
+  async reportPlaybackOk(report: {
+    section?: number;
+    name?: string;
+    mediaType?: string;
+  }): Promise<void> {
+    if (!this.config?.enabled || !this.config.apiUrl || !this.config.deviceId) return;
+    try {
+      const deviceToken = await this.ensureDeviceAuthToken();
+      if (!deviceToken) return;
+      const response = await fetch(`${this.config.apiUrl}/api/devices/${encodeURIComponent(this.config.deviceId)}/health`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${deviceToken}`,
+        },
+        body: JSON.stringify({
+          kind: 'playback-ok',
+          section: Math.max(0, Math.min(3, Math.trunc(Number(report.section || 0)))),
+          fileName: String(report.name || '').slice(0, 200),
+          mediaType: String(report.mediaType || '').slice(0, 64),
+          message: 'Media playback recovered',
+        }),
+      });
+      if (!response.ok) throw new Error(`health-report-http-${response.status}`);
+    } catch (error) {
+      console.warn('Cloud playback ok report failed:', error);
     }
   }
 

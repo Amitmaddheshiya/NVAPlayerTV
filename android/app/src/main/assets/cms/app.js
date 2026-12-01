@@ -17,6 +17,33 @@ const UPLOAD_TIMEOUT_STORAGE_KEY = "cmsUploadTimeoutMs";
 const FAST_UPLOAD_SKIP_DUPLICATE_BYTES = 700 * 1024 * 1024;
 const CHUNK_UPLOAD_SIZE_BYTES = 25 * 1024 * 1024;
 const CHUNK_UPLOAD_PARALLEL_PARTS = 6;
+// iOS Safari throttles concurrent connections per origin (~6) and suspends
+// large parallel Blob uploads, which left uploads stuck near 100%. Use
+// smaller chunks and fewer parallel parts on iPhone/iPad so every chunk
+// gets a connection and finishes reliably.
+const IOS_CHUNK_UPLOAD_SIZE_BYTES = 8 * 1024 * 1024;
+const IOS_CHUNK_UPLOAD_PARALLEL_PARTS = 2;
+
+function isIosSafariLike() {
+  try {
+    const ua = String(navigator.userAgent || "");
+    if (/iP(hone|ad|od)/.test(ua)) return true;
+    // iPadOS 13+ reports as Macintosh; touch support distinguishes it.
+    return /Macintosh/.test(ua) && navigator.maxTouchPoints > 1;
+  } catch (_e) {
+    return false;
+  }
+}
+
+const IS_IOS_UPLOAD_CLIENT = isIosSafariLike();
+
+function getChunkUploadSizeBytes() {
+  return IS_IOS_UPLOAD_CLIENT ? IOS_CHUNK_UPLOAD_SIZE_BYTES : CHUNK_UPLOAD_SIZE_BYTES;
+}
+
+function getChunkUploadParallelParts() {
+  return IS_IOS_UPLOAD_CLIENT ? IOS_CHUNK_UPLOAD_PARALLEL_PARTS : CHUNK_UPLOAD_PARALLEL_PARTS;
+}
 
 const GRID3_LAYOUTS = [
   { id: "stack-v", label: "Stack Vertical" },
@@ -1426,7 +1453,7 @@ async function uploadFilesWithChunksToOrigin(origin, section, files, containsPpt
   const totalBytes = (files || []).reduce((sum, file) => sum + Number(file?.size || 0), 0);
   const init = await postJsonToOrigin(`${origin}/upload/chunk/init?section=${encodeURIComponent(section)}`, {
     uploadKey: buildChunkUploadKey(origin, section, files),
-    chunkSize: CHUNK_UPLOAD_SIZE_BYTES,
+    chunkSize: getChunkUploadSizeBytes(),
     containsPpt: containsPpt ? "1" : "",
     files: (files || []).map((file) => ({
       name: file.name,
@@ -1437,7 +1464,7 @@ async function uploadFilesWithChunksToOrigin(origin, section, files, containsPpt
   });
 
   const uploadId = init.uploadId;
-  const chunkSize = Number(init.chunkSize || CHUNK_UPLOAD_SIZE_BYTES);
+  const chunkSize = Number(init.chunkSize || getChunkUploadSizeBytes());
   const receivedByFile = new Map(
     (init.files || []).map((file) => [
       Number(file.index),
@@ -1509,7 +1536,7 @@ async function uploadFilesWithChunksToOrigin(origin, section, files, containsPpt
 
     const workerCount = Math.max(
       1,
-      Math.min(CHUNK_UPLOAD_PARALLEL_PARTS, pendingChunks.length || 1)
+      Math.min(getChunkUploadParallelParts(), pendingChunks.length || 1)
     );
     await Promise.all(Array.from({ length: workerCount }, () => uploadWorker()));
   }

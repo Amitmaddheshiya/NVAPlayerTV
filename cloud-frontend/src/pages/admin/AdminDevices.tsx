@@ -14,6 +14,8 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { useToast } from '../../components/ui/Toast';
 import { SkeletonTable } from '../../components/ui/Skeleton';
 import { DEVICE_MODE_OPTIONS, DEVICE_MODE_FILTER_OPTIONS, DeviceModeBadge } from '../../components/DeviceModeBadge';
+import { DeviceHealthChip } from '../../components/DeviceHealthChip';
+import { DeviceHealthSummary } from '../../components/DeviceHealthSummary';
 import { useUrlParam, useUrlNumberParam, useSortParam } from '../../hooks/useUrlParam';
 import { SortableTh } from '../../components/admin/SortableTh';
 
@@ -66,6 +68,7 @@ export const AdminDevices = () => {
   const loading = devicesQuery.isLoading;
   const totalDevices = devicesQuery.data?.total || 0;
   const totalPages = devicesQuery.data?.totalPages || 0;
+  const healthSummary = devicesQuery.data?.healthSummary || null;
   const loadDevices = () => queryClient.invalidateQueries({ queryKey: ['admin-devices'] });
 
   const [formData, setFormData] = useState({
@@ -247,7 +250,12 @@ export const AdminDevices = () => {
     return user ? user.email : 'Unassigned';
   };
 
-  const renderStatusBadge = (device: any) => <DeviceStatusBadge displayStatus={device.displayStatus} />;
+  const renderStatusBadge = (device: any) => (
+    <div className="flex items-center gap-1">
+      <DeviceStatusBadge displayStatus={device.displayStatus} />
+      <DeviceHealthChip healthStatus={device.healthStatus} />
+    </div>
+  );
 
   const renderActivationButton = (device: any) => (
     <Button
@@ -393,7 +401,7 @@ export const AdminDevices = () => {
                   onChange={(e) => setFormData({ ...formData, assignedUserId: e.target.value })}
                 />
                 <Select
-                  label="Player Mode"
+                  label="Playback Mode"
                   options={DEVICE_MODE_OPTIONS.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
                   value={formData.mode}
                   onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly' })}
@@ -461,6 +469,13 @@ export const AdminDevices = () => {
           </CardContent>
         </Card>
       )}
+
+      {/* Device Health Summary */}
+      <Card className="mb-2">
+        <CardContent className="p-2">
+          <DeviceHealthSummary healthSummary={healthSummary} totalDevices={totalDevices} />
+        </CardContent>
+      </Card>
 
       {/* Devices Table */}
       <Card>

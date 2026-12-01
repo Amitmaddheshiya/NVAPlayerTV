@@ -87,6 +87,7 @@ export default function SlideRenderer({
   processingCount,
   onPlaybackChange,
   onPlaybackError,
+  onPlaybackSuccess,
   cloudMode = false,
 }: any) {
   const initialWindowSize = Dimensions.get("window");
@@ -189,6 +190,9 @@ export default function SlideRenderer({
   const isNextImageReadyRef = useRef<() => boolean>(() => false);
   const onPlaybackErrorRef = useRef(onPlaybackError);
   onPlaybackErrorRef.current = onPlaybackError;
+  const onPlaybackSuccessRef = useRef(onPlaybackSuccess);
+  onPlaybackSuccessRef.current = onPlaybackSuccess;
+  const cloudOkReportedRef = useRef<Set<string>>(new Set());
   const lastVideoAdvanceIdentityRef = useRef<string>("");
   const lastCloudAdvanceTokenRef = useRef<string>("");
   const lastCloudAdvanceIndexRef = useRef(0);
@@ -1266,6 +1270,19 @@ export default function SlideRenderer({
     if (!loadedUri || loadedUri !== normalizeMediaUri(uri)) return;
     failedCloudImageUrisRef.current.delete(loadedUri);
     setCloudImageLoadedUri(loadedUri);
+    // Report recovery so the backend can clear a sticky playback-error chip
+    // after a transient slow load. Deduped per URI per mount.
+    if (cloudMode && !cloudOkReportedRef.current.has(loadedUri)) {
+      cloudOkReportedRef.current.add(loadedUri);
+      const active = filesRef.current[indexRef.current];
+      if (active && typeof onPlaybackSuccessRef.current === "function") {
+        onPlaybackSuccessRef.current({
+          section: sectionIndex + 1,
+          name: active.originalName || active.name || "Image media",
+          mediaType: active.type || "image",
+        });
+      }
+    }
   };
 
   const handleCloudImageError = (failedUri: string) => {
@@ -1660,7 +1677,7 @@ export default function SlideRenderer({
     const animationType =
       cloudMode || (localSectionHasVideo && activeIsVideo)
         ? "none"
-        : config?.animation || "slide";
+        : config?.animation || "none";
     const direction =
       config?.sections?.[sectionIndex]?.slideDirection || "left";
     const introOpacity = activeIsVideo ? 0.992 : 0.975;
@@ -2048,7 +2065,7 @@ export default function SlideRenderer({
       !currentHasLocalPlayableUri &&
       !!server &&
       !!currentFile?.url;
-  const transitionAnimationType = cloudMode ? "none" : config?.animation || "slide";
+  const transitionAnimationType = cloudMode ? "none" : config?.animation || "none";
   const transitionDirection =
     config?.sections?.[sectionIndex]?.slideDirection || "left";
   const slideOverscanPx = 2;
@@ -2749,6 +2766,15 @@ export default function SlideRenderer({
                 if (cloudMode) {
                   lastObservedVideoPositionRef.current = Math.max(0, Number(videoProgressRef.current.positionMs || 0));
                   lastObservedVideoProgressAtRef.current = Date.now();
+                  const okKey = `video:${getMediaStableIdentity(file)}`;
+                  if (!cloudOkReportedRef.current.has(okKey) && typeof onPlaybackSuccessRef.current === "function") {
+                    cloudOkReportedRef.current.add(okKey);
+                    onPlaybackSuccessRef.current({
+                      section: sectionIndex + 1,
+                      name: file?.originalName || file?.name || "Video media",
+                      mediaType: file?.type || "video",
+                    });
+                  }
                 }
                 setVideoBuffering(false);
                 setShowBufferIndicator(false);

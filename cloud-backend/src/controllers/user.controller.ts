@@ -10,6 +10,7 @@ import GlobalConfig from '../models/GlobalConfig';
 import { getStorageService } from '../config/storage';
 import { getSocketInstance } from '../socket/socket';
 import { getMediaPathFromUrl } from '../utils/mediaUrl';
+import { rewriteConfigMediaUrlsForDelivery } from '../utils/configProcessor';
 import bcrypt from 'bcryptjs';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { cacheGet, cacheSet, cacheDel, cacheDelPattern } from '../config/redis';
@@ -502,11 +503,20 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
       for (const media of userMedia) {
         await getStorageService(media.storageType).delete(media.path);
         await invalidateMediaAuth(media.path);
+        // Host-proof lookup: configs saved before a SERVER_URL change still
+        // carry the old host, so match by /api/media/file/ path regex.
+        const escapedPath = media.path ? String(media.path).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+        const pathRegex = escapedPath ? new RegExp(`/api/media/file/${escapedPath}($|[?#])`) : null;
         const devices = await Device.find({
-          $or: [
-            { 'config.mediaUrls': media.url },
-            { 'config.sections.mediaUrls': media.url },
-          ],
+          $or: pathRegex
+            ? [
+                { 'config.mediaUrls': pathRegex },
+                { 'config.sections.mediaUrls': pathRegex },
+              ]
+            : [
+                { 'config.mediaUrls': media.url },
+                { 'config.sections.mediaUrls': media.url },
+              ],
         });
         for (const device of devices) {
           device.config.mediaUrls = (device.config.mediaUrls || []).filter((url: string) => getMediaPathFromUrl(url) !== media.path);
@@ -521,7 +531,7 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
           if (device.cacheInfo) device.cacheInfo.configVersion += 1;
           await device.save();
           await invalidateDevicePaths(device.deviceId);
-          io.to(`device:${device.deviceId}`).emit('config:update', { config: device.config, configVersion: device.cacheInfo?.configVersion || 0 });
+          io.to(`device:${device.deviceId}`).emit('config:update', { config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo?.configVersion || 0 });
         }
       }
 
@@ -535,7 +545,7 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
         }
         await device.save();
         await invalidateDevicePaths(device.deviceId);
-        io.to(`device:${device.deviceId}`).emit('config:update', { config: device.config, configVersion: device.cacheInfo?.configVersion || 0 });
+        io.to(`device:${device.deviceId}`).emit('config:update', { config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo?.configVersion || 0 });
       }
 
       // Remove schedule templates owned by this account (and its sub-users)
@@ -756,7 +766,7 @@ export const assignDevices = async (req: AuthRequest, res: Response): Promise<vo
         }
         await device.save();
         await invalidateDevicePaths(device.deviceId);
-        io.to(`device:${device.deviceId}`).emit('config:update', { config: device.config, configVersion: device.cacheInfo?.configVersion || 0 });
+        io.to(`device:${device.deviceId}`).emit('config:update', { config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo?.configVersion || 0 });
       }
     }
     user.assignedDevices = normalizedDeviceIds;

@@ -1774,7 +1774,7 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
         out.put("grid3Layout", "stack-v");
         out.put("gridRatio", "1:1:1");
         out.put("slideDuration", 5);
-        out.put("animation", "slide");
+        out.put("animation", "none");
         out.put("bgColor", "#000000");
         JSONArray sections = new JSONArray();
         for (int i = 0; i < 3; i += 1) {

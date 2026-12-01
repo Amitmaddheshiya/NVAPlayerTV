@@ -47,11 +47,12 @@ export const processConfigForStorage = async (
         cleaned.webUrl = '';
         cleaned.youtubeUrl = '';
         if (cleaned.mediaUrls && Array.isArray(cleaned.mediaUrls)) {
+          // Normalize EVERY media URL (relative or absolute, any historical
+          // host) to the current SERVER_URL so a LAN IP change never leaves
+          // stale hosts baked into stored configs.
           const absoluteUrls = cleaned.mediaUrls.map((url: string) => {
-            if (url.startsWith('/api/media/file/')) {
-              return `${env.SERVER_URL}${url}`;
-            }
-            return url;
+            const mediaPath = getMediaPathFromUrl(String(url ?? ''));
+            return mediaPath ? `${env.SERVER_URL}/api/media/file/${mediaPath}` : String(url ?? '');
           });
           cleaned.mediaUrls = absoluteUrls;
           cleaned.mediaItems = absoluteUrls.map((url: string) => {
@@ -94,4 +95,38 @@ export const processConfigForStorage = async (
   }
 
   return { config, mediaDocs, mediaPaths: uniqueMediaPaths };
+};
+
+/**
+ * Rewrites every media URL inside a config (base playlist, sections,
+ * mediaItems and schedule profiles) to the CURRENT SERVER_URL host.
+ * Stored configs may carry an old host after a LAN IP change; this makes
+ * device delivery and CMS previews work without requiring a re-save.
+ * Returns a deep clone — never mutates the stored document.
+ */
+export const rewriteConfigMediaUrlsForDelivery = (config: any): any => {
+  if (!config || typeof config !== 'object') return config;
+  const clone = JSON.parse(JSON.stringify(config));
+  const rewriteUrl = (url: any): any => {
+    const value = String(url || '');
+    const mediaPath = getMediaPathFromUrl(value);
+    return mediaPath ? `${env.SERVER_URL}/api/media/file/${mediaPath}` : value;
+  };
+  const walk = (cfg: any) => {
+    if (!cfg || typeof cfg !== 'object') return;
+    if (Array.isArray(cfg.mediaUrls)) cfg.mediaUrls = cfg.mediaUrls.map(rewriteUrl);
+    for (const section of Array.isArray(cfg.sections) ? cfg.sections : []) {
+      if (!section || typeof section !== 'object') continue;
+      if (Array.isArray(section.mediaUrls)) section.mediaUrls = section.mediaUrls.map(rewriteUrl);
+      if (Array.isArray(section.mediaItems)) {
+        section.mediaItems = section.mediaItems.map((item: any) =>
+          item && typeof item === 'object' ? { ...item, url: rewriteUrl(item.url) } : item);
+      }
+    }
+    for (const profile of Array.isArray(cfg.schedule?.profiles) ? cfg.schedule.profiles : []) {
+      walk(profile?.config);
+    }
+  };
+  walk(clone);
+  return clone;
 };

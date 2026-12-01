@@ -17,6 +17,28 @@ import path from 'path';
 import { invalidateMediaAuth } from '../utils/fileAccessCache';
 import { checkUploadQuota, recordUpload, checkAssignQuota, recordAssign } from '../utils/quota';
 import { canAccessOwnedResource, ownerScopeFilter } from '../middleware/auth.middleware';
+import env from '../config/env';
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Regex matching any stored config URL whose /api/media/file/ path equals the
+ * given storage path, regardless of host. Configs saved before a SERVER_URL
+ * (LAN IP) change still reference the old host, so exact-URL matching would
+ * miss them and media could be deleted while still in use.
+ */
+const mediaPathPattern = (mediaPath: string): RegExp | null => {
+  const path = String(mediaPath || '').trim();
+  if (!path) return null;
+  return new RegExp(`${escapeRegExp(`/api/media/file/${path}`)}($|[?#])`);
+};
+
+/** $or clauses that find configs referencing a media file by path (host-proof). */
+const mediaReferenceClauses = (media: { path?: string; url?: string }, fields: string[]): any[] => {
+  const pattern = mediaPathPattern(String(media.path || ''));
+  if (pattern) return fields.map((field) => ({ [field]: pattern }));
+  return fields.map((field) => ({ [field]: media.url }));
+};
 
 async function getFileSha256(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -221,9 +243,17 @@ export const getMedia = async (req: AuthRequest, res: Response): Promise<void> =
 
     console.log('Get media:', { userRole: req.userRole, userId: req.userId, filter, count: mediaList.length, total, page: pageNum, totalPages });
 
+    // Rewrite the served URL to the CURRENT SERVER_URL — stored media.url may
+    // carry an old host after a LAN IP change.
+    const servedList = mediaList.map((media: any) => {
+      const obj = typeof media.toObject === 'function' ? media.toObject() : { ...media };
+      if (obj.path) obj.url = `${env.SERVER_URL}/api/media/file/${obj.path}`;
+      return obj;
+    });
+
     // Cache the result (TTL: 30 seconds)
     await cacheSet(cacheKey, JSON.stringify({
-      data: mediaList,
+      data: servedList,
       total,
       page: pageNum,
       limit: limitNum,
@@ -231,7 +261,7 @@ export const getMedia = async (req: AuthRequest, res: Response): Promise<void> =
     }), 30);
 
     res.json({
-      data: mediaList,
+      data: servedList,
       total,
       page: pageNum,
       limit: limitNum,
@@ -315,17 +345,22 @@ export const getMediaList = async (req: AuthRequest, res: Response): Promise<voi
       res.status(403).json({ error: 'Device is inactive or not registered' });
       return;
     }
-    const configuredUrls = [
-      ...(Array.isArray(device.config?.mediaUrls) ? device.config.mediaUrls : []),
-      ...(Array.isArray(device.config?.sections) ? device.config.sections.flatMap((section: any) =>
-        section?.contentType === 'multimedia' && Array.isArray(section.mediaUrls) ? section.mediaUrls : []
-      ) : []),
-    ];
-    const mediaList = await Media.find({ url: { $in: configuredUrls } }).sort({ createdAt: -1 });
-    
-    // Transform to format expected by TV app
+    const configuredPaths = [...new Set(
+      [
+        ...(Array.isArray(device.config?.mediaUrls) ? device.config.mediaUrls : []),
+        ...(Array.isArray(device.config?.sections) ? device.config.sections.flatMap((section: any) =>
+          section?.contentType === 'multimedia' && Array.isArray(section.mediaUrls) ? section.mediaUrls : []
+        ) : []),
+      ]
+        .map((url: any) => getMediaPathFromUrl(String(url || '')))
+        .filter((path: string | null): path is string => !!path)
+    )];
+    const mediaList = await Media.find({ path: { $in: configuredPaths } }).sort({ createdAt: -1 });
+
+    // Transform to format expected by TV app — URL host is always the current
+    // SERVER_URL so devices never receive a stale LAN IP.
     const transformed = mediaList.map((media) => ({
-      url: media.url,
+      url: media.path ? `${env.SERVER_URL}/api/media/file/${media.path}` : media.url,
       filename: media.filename,
       name: media.filename,
       originalName: media.originalName,
@@ -363,10 +398,12 @@ export const deleteMedia = async (req: AuthRequest, res: Response): Promise<void
     // both their legacy mediaUrls and multimedia section mediaUrls too.
     const configuredDevices = await Device.find({
       $or: [
-        { 'config.mediaUrls': media.url },
-        { 'config.sections.mediaUrls': media.url },
-        { 'config.schedule.profiles.config.mediaUrls': media.url },
-        { 'config.schedule.profiles.config.sections.mediaUrls': media.url },
+        ...mediaReferenceClauses(media, [
+          'config.mediaUrls',
+          'config.sections.mediaUrls',
+          'config.schedule.profiles.config.mediaUrls',
+          'config.schedule.profiles.config.sections.mediaUrls',
+        ]),
         ...(media.assignedDevices?.length ? [{ deviceId: { $in: media.assignedDevices } }] : []),
       ],
     }).select('deviceId');
@@ -374,10 +411,10 @@ export const deleteMedia = async (req: AuthRequest, res: Response): Promise<void
     // until applied) — treat template usage as in-use as well.
     const templateInUse = configuredDevices.length === 0
       ? await ScheduleTemplate.findOne({
-          $or: [
-            { 'config.mediaUrls': media.url },
-            { 'config.sections.mediaUrls': media.url },
-          ],
+          $or: mediaReferenceClauses(media, [
+            'config.mediaUrls',
+            'config.sections.mediaUrls',
+          ]),
         }).select('_id').lean()
       : null;
     if (configuredDevices.length > 0 || templateInUse) {
@@ -599,22 +636,25 @@ export const purgeArchivedMedia = async (): Promise<{ purged: number; skipped: n
     for (const media of candidates) {
       try {
         // Re-check references — config may have changed since archiving.
+        // Path-regex matching is host-proof (old SERVER_URL hosts still match).
         const stillUsed = await Device.exists({
           $or: [
-            { 'config.mediaUrls': media.url },
-            { 'config.sections.mediaUrls': media.url },
-            { 'config.sections.mediaItems.url': media.url },
-            { 'config.schedule.profiles.config.mediaUrls': media.url },
-            { 'config.schedule.profiles.config.sections.mediaUrls': media.url },
-            { 'config.schedule.profiles.config.sections.mediaItems.url': media.url },
+            ...mediaReferenceClauses(media, [
+              'config.mediaUrls',
+              'config.sections.mediaUrls',
+              'config.sections.mediaItems.url',
+              'config.schedule.profiles.config.mediaUrls',
+              'config.schedule.profiles.config.sections.mediaUrls',
+              'config.schedule.profiles.config.sections.mediaItems.url',
+            ]),
             ...(media.assignedDevices?.length ? [{ deviceId: { $in: media.assignedDevices } }] : []),
           ],
         }) || await ScheduleTemplate.exists({
-          $or: [
-            { 'config.mediaUrls': media.url },
-            { 'config.sections.mediaUrls': media.url },
-            { 'config.sections.mediaItems.url': media.url },
-          ],
+          $or: mediaReferenceClauses(media, [
+            'config.mediaUrls',
+            'config.sections.mediaUrls',
+            'config.sections.mediaItems.url',
+          ]),
         });
         if (stillUsed) {
           result.skipped += 1;

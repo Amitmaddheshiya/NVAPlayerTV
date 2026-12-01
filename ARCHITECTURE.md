@@ -30,8 +30,9 @@ Three deployables + two data stores:
   lock page. Every activated managed device keeps heartbeat + socket
   connectivity regardless of mode.
 - Cloud pipeline (`src/services/cloudService.ts`): device registration,
-  device-token auth (1h JWT, auto-refresh), heartbeat every interval with
-  `configVersion`, config fetch, emergency alerts, playback-error reports,
+  device-token auth (1h JWT, auto-refresh), heartbeat every **180s** with
+  `configVersion` (status sync only — config/emergency/commands arrive via
+  socket instantly), config fetch, emergency alerts, playback-error reports,
   APK update checks.
 - Config apply pipeline (`src/app/App.tsx` `config:update` handler): stages
   incoming config into a **new cache generation**, prefetches media
@@ -62,10 +63,17 @@ Three deployables + two data stores:
 - **Storage**: `STORAGE_TYPE=local` (default, `uploads/`) or `s3` (stub).
   Chunked uploads staged under `uploads/temp/chunked/<userId>/`.
 - **Config processing** (`src/utils/configProcessor.ts`): validates media
-  ownership/existence, converts to absolute URLs, builds per-section
+  ownership/existence, normalizes EVERY media URL (relative or absolute, any
+  historical host) to the current `SERVER_URL`, builds per-section
   `mediaItems` metadata (size/hash/mtimeMs) for TV cache verification.
+  `rewriteConfigMediaUrlsForDelivery()` re-hosts stored config media URLs to
+  the current `SERVER_URL` at every delivery point (heartbeat, cloud-config,
+  socket `config:update`, `GET /api/devices/:id`) so a LAN IP change never
+  breaks TV sync or CMS preview without a re-save. Media↔config matching is
+  PATH-based (`getConfiguredMediaPaths`), never URL-based.
 - **Background jobs**: upload-session cleanup, index `autoIndex` on boot,
-  offline-device detection (60s), archived-media purge (daily), storage
+  offline-device detection (60s check, **8 min** no-heartbeat threshold —
+  tolerates one missed 180s heartbeat), archived-media purge (daily), storage
   reconciliation (`storageUsed` vs `Media.size` sum, monthly).
 
 ## Cloud CMS (`cloud-frontend/`)
@@ -86,7 +94,9 @@ Three deployables + two data stores:
   media-auth cache, rate-limit backing, future socket adapter. App degrades
   gracefully without it.
 - **Local disk / S3**: media binaries. `Media.path` is storage-relative;
-  `Media.url` is absolute (`SERVER_URL` at upload time).
+  `Media.url` is absolute (`SERVER_URL` at upload time) but is REWRITTEN to
+  the current `SERVER_URL` when served (media list, device media list,
+  config delivery) — stored values may carry an old host after an IP change.
 
 ## Key flows
 

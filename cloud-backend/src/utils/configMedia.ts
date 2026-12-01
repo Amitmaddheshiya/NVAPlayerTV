@@ -1,3 +1,5 @@
+import { getMediaPathFromUrl } from './mediaUrl';
+
 /** Count Cloud media placements in a base config and its schedule profiles. */
 export const countConfiguredMedia = (config: any): number => {
   const countSections = (sections: any): number =>
@@ -34,6 +36,34 @@ export const getConfiguredMediaUrls = (config: any): Set<string> => {
   };
   collect(config);
   return urls;
+};
+
+/**
+ * Storage paths of every media file referenced by a config (base playlist +
+ * schedule profiles). Host-independent: works even when stored URLs carry an
+ * old SERVER_URL host (e.g. after a LAN IP change).
+ */
+export const getConfiguredMediaPaths = (config: any): Set<string> => {
+  const paths = new Set<string>();
+  const collect = (cfg: any) => {
+    if (!cfg || typeof cfg !== 'object') return;
+    const addUrl = (url: any) => {
+      const path = getMediaPathFromUrl(String(url || ''));
+      if (path) paths.add(path);
+    };
+    if (Array.isArray(cfg.mediaUrls)) cfg.mediaUrls.forEach(addUrl);
+    for (const section of Array.isArray(cfg.sections) ? cfg.sections : []) {
+      if (section?.contentType === 'multimedia' && Array.isArray(section.mediaUrls)) {
+        section.mediaUrls.forEach(addUrl);
+      }
+      if (Array.isArray(section?.mediaItems)) section.mediaItems.forEach((item: any) => addUrl(item?.url));
+    }
+    for (const profile of Array.isArray(cfg.schedule?.profiles) ? cfg.schedule.profiles : []) {
+      collect(profile?.config);
+    }
+  };
+  collect(config);
+  return paths;
 };
 
 /** Sum unique Cloud media bytes across the base playlist and schedule profiles. */

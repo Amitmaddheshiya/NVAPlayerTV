@@ -13,6 +13,7 @@ import { useToast } from '../../components/ui/Toast';
 import { SkeletonTable } from '../../components/ui/Skeleton';
 import { useUrlParam, useUrlNumberParam } from '../../hooks/useUrlParam';
 import { DEVICE_MODE_FILTER_OPTIONS } from '../../components/DeviceModeBadge';
+import { DeviceHealthChip } from '../../components/DeviceHealthChip';
 
 export const AdminUserDevices = () => {
   const { userId } = useParams<{ userId: string }>();
@@ -154,7 +155,12 @@ export const AdminUserDevices = () => {
     }
   };
 
-  const renderStatusBadge = (device: any) => <DeviceStatusBadge displayStatus={device.displayStatus} />;
+  const renderStatusBadge = (device: any) => (
+    <span className="inline-flex items-center gap-1">
+      <DeviceStatusBadge displayStatus={device.displayStatus} />
+      <DeviceHealthChip healthStatus={device.healthStatus} />
+    </span>
+  );
 
   if (loading) {
     return (

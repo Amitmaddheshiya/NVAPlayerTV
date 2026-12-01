@@ -222,7 +222,7 @@ export const AdminDeviceEdit = () => {
               />
             </div>
             <div>
-              <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Player Mode</label>
+              <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Playback Mode</label>
               <Select
                 options={DEVICE_MODE_OPTIONS.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
                 value={formData.mode}
@@ -235,7 +235,9 @@ export const AdminDeviceEdit = () => {
                     ? 'TV plays cloud CMS content only.'
                     : formData.mode === 'adminOnly'
                       ? 'TV opens the admin CMS surface only — no player screen.'
-                      : 'TV plays the LAN player (USB/storage + local CMS) only.'}
+                      : formData.mode === 'usb'
+                        ? 'TV plays USB / Storage content only — no CMS.'
+                        : 'TV plays the local hybrid player — USB/Storage priority with LAN CMS fallback.'}
               </p>
             </div>
             <div>

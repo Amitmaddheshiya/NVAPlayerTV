@@ -11,8 +11,8 @@ import { getSocketInstance, pushEmergencyClearToDevice, pushEmergencyToDevice, p
 import { buildEmergencyAlert } from './device.controller';
 import mongoose from 'mongoose';
 import { cacheGet, cacheSet, cacheDelPattern } from '../config/redis';
-import { processConfigForStorage } from '../utils/configProcessor';
-import { countConfiguredMedia, getConfiguredMediaBytes, getConfiguredMediaUrls } from '../utils/configMedia';
+import { processConfigForStorage, rewriteConfigMediaUrlsForDelivery } from '../utils/configProcessor';
+import { countConfiguredMedia, getConfiguredMediaBytes, getConfiguredMediaPaths } from '../utils/configMedia';
 import { invalidateDevicePaths } from '../utils/fileAccessCache';
 import { checkAssignQuota, recordAssign } from '../utils/quota';
 
@@ -454,7 +454,8 @@ export const configureGroup = async (req: AuthRequest, res: Response): Promise<v
     const io = getSocketInstance();
     // Resolve schedule templates for all devices in 2 queries instead of 2N.
     const templatesByDevice = await getTemplatesForDevices(devices.map((device) => device.deviceId));
-    // Per-device media URL sets (incl. schedule profiles) for assignedDevices sync.
+    // Per-device media PATH sets (incl. schedule profiles) for assignedDevices
+    // sync — path-based so a SERVER_URL host change never breaks the match.
     const deviceUrlSets = new Map<string, Set<string>>();
     const updatePromises = devices.map(async (device) => {
       // Store previous config for audit
@@ -477,7 +478,7 @@ export const configureGroup = async (req: AuthRequest, res: Response): Promise<v
       // Update device config
       device.config = config;
       await applyScheduleToConfig(device, templatesByDevice.get(device.deviceId) || []);
-      deviceUrlSets.set(device.deviceId, getConfiguredMediaUrls(device.config));
+      deviceUrlSets.set(device.deviceId, getConfiguredMediaPaths(device.config));
 
       // Track who configured the device
       device.lastConfiguredBy = req.userId ? new mongoose.Types.ObjectId(req.userId) : undefined;
@@ -532,7 +533,7 @@ export const configureGroup = async (req: AuthRequest, res: Response): Promise<v
       await invalidateDevicePaths(device.deviceId);
 
       // Emit config update via socket
-      io.to(`device:${device.deviceId}`).emit('config:update', { config: device.config, configVersion: device.cacheInfo.configVersion });
+      io.to(`device:${device.deviceId}`).emit('config:update', { config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo.configVersion });
 
       // Audit logging must not turn an already saved device config into a false failure.
       if (req.userId) {
@@ -595,13 +596,13 @@ export const configureGroup = async (req: AuthRequest, res: Response): Promise<v
     if (appliedDeviceIds.length > 0) {
       try {
         for (const deviceId of appliedDeviceIds) {
-          const selectedUrls = deviceUrlSets.get(deviceId) || new Set<string>();
-          const deviceMedia = await Media.find({ assignedDevices: deviceId }).select('_id url');
-          await Promise.all(deviceMedia.filter(media => !selectedUrls.has(media.url)).map(media =>
+          const selectedPaths = deviceUrlSets.get(deviceId) || new Set<string>();
+          const deviceMedia = await Media.find({ assignedDevices: deviceId }).select('_id path');
+          await Promise.all(deviceMedia.filter(media => !selectedPaths.has(String(media.path || ''))).map(media =>
             Media.findByIdAndUpdate(media._id, { $pull: { assignedDevices: deviceId } })
           ));
-          if (selectedUrls.size) {
-            const selectedMedia = await Media.find({ url: { $in: [...selectedUrls] } });
+          if (selectedPaths.size) {
+            const selectedMedia = await Media.find({ path: { $in: [...selectedPaths] } });
             await Promise.all(selectedMedia.map(media =>
               Media.findByIdAndUpdate(media._id, { $addToSet: { assignedDevices: deviceId } })
             ));

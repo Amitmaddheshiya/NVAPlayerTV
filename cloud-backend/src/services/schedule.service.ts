@@ -4,6 +4,7 @@ import ScheduleTemplate, { IScheduleTemplate } from '../models/Schedule';
 import { getSocketInstance } from '../socket/socket';
 import { cacheDelPattern } from '../config/redis';
 import { countConfiguredMedia, getConfiguredMediaBytes } from '../utils/configMedia';
+import { rewriteConfigMediaUrlsForDelivery } from '../utils/configProcessor';
 import { invalidateDevicePaths } from '../utils/fileAccessCache';
 
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
@@ -188,7 +189,7 @@ const reconcileDeviceSchedule = async (device: any, deviceId: string, options: {
 
   if (push) {
     const io = getSocketInstance();
-    io.to(`device:${deviceId}`).emit('config:update', { config: device.config, configVersion: device.cacheInfo.configVersion });
+    io.to(`device:${deviceId}`).emit('config:update', { config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo.configVersion });
   }
 };
 

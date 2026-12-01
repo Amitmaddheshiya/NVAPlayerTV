@@ -63,8 +63,10 @@ void (async () => {
 })();
 
 // Background job to mark devices offline when heartbeats stop
-// Runs every 60 seconds to check for devices that haven't sent heartbeat in 2 minutes
-const OFFLINE_THRESHOLD_MINUTES = 2;
+// Runs every 60 seconds to check for devices that haven't sent heartbeat recently.
+// APK heartbeat interval is 180s, so the threshold must tolerate at least one
+// missed heartbeat (360s) plus jitter — 8 minutes avoids online/offline flapping.
+const OFFLINE_THRESHOLD_MINUTES = 8;
 const CHECK_INTERVAL_SECONDS = 60;
 
 setInterval(async () => {

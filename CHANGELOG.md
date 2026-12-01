@@ -2,6 +2,100 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-01 (latest) — Playback health false-positive fix
+
+- **Problem** — CMS device health showed a sticky red "Sync Failed" chip
+  ("Cloud image did not finish loading") even though the media played fine:
+  the APK 15s image watchdog fired on a slow first load, and
+  `health.lastError` was never cleared on recovery.
+- **Fix** —
+  - Backend `POST /api/devices/:id/health` accepts `kind: 'playback-ok'`:
+    clears `health.lastError` only when the recovered fileName matches the
+    recorded error (a healthy image cannot hide a broken video).
+  - APK reports `playback-ok` when a cloud image finishes loading
+    (`SlideRenderer.handleCloudImageLoad`) and when a cloud video becomes
+    ready (`onVideoReady`), deduped per file, 60s throttle.
+  - APK error reporting now requires **2 consecutive failures** per file
+    before POSTing — one-off transient watchdog timeouts no longer create
+    CMS errors; success resets the counter.
+- **Note** — APK rebuild required.
+
+## 2026-12-01 (latest) — Heartbeat interval 60s → 180s (scale prep)
+
+- **APK** — `cloudService.startHeartbeat()` interval 60s → **180s**. Heartbeat
+  ab sirf status/config-version sync ke liye hai; config, emergency alerts aur
+  commands socket se turant pahunchte hain. 40k devices pe sustained load
+  ~670 req/s → ~220 req/s.
+- **Backend** — offline-detection threshold 2 min → **8 min**
+  (`OFFLINE_THRESHOLD_MINUTES`), taaki 180s interval + ek missed heartbeat
+  (360s) ke baad bhi devices online/offline flap na hon.
+- **Mongo indexes verified** — `Device.deviceId` (unique), `status`,
+  `lastSeen`, `{status,lastSeen}`, `{assignedUserId,status,lastSeen}`,
+  `{cacheInfo.configVersion}`, `updatedAt` sorts; `Media.path` (unique),
+  `url`, `assignedDevices`, folder/section/uploadedBy compounds — sab
+  already present.
+- **Note** — APK rebuild required for the interval change.
+
+## 2026-12-01 (latest) — Stale media URL host fix (LAN IP change)
+
+- **Problem** — media URLs are baked into stored configs as absolute URLs
+  (`SERVER_URL/api/media/file/...`). After a LAN IP change (DHCP), old
+  configs kept pointing at the dead host, so TV media sync failed
+  ("media file(s) could not be cached") and CMS previews timed out.
+- **Fix (host-proof media URLs)** —
+  - `processConfigForStorage` now normalizes EVERY media URL (relative or
+    absolute, any historical host) to the current `SERVER_URL`, so re-saving
+    a config heals it.
+  - New `rewriteConfigMediaUrlsForDelivery()` rewrites media URLs to the
+    current `SERVER_URL` at every device/CMS delivery point: heartbeat,
+    cloud-config, socket `config:update` (device/group/schedule/user
+    controllers), `GET /api/devices/:id`. Existing stored configs work
+    without re-save.
+  - Media↔config matching is now PATH-based (`getConfiguredMediaPaths`)
+    instead of URL-based in device/group config saves, so `assignedDevices`
+    sync survives IP changes.
+  - Media library list and device media list serve URLs derived from
+    `path` + current `SERVER_URL`; delete/archive reference checks match
+    configs by path regex (host-proof).
+- **Note** — backend restart required; no APK change needed.
+
+## 2026-12-01 (latest) — APK cloud-mode crash fix + health dot UI
+
+- **APK crash fix** — cloud mode pe app open karte hi crash ho raha tha:
+  `react-native-fs` ka `RNFSManager.reject()` generic download errors pe
+  `promise.reject(null, ...)` call karta tha, jisse `PromiseImpl.reject`
+  mein NPE aata tha (logcat: `RNFSManager$3.onTaskCompleted`). Patch
+  (`patches/react-native-fs+2.20.0.patch`) error code `"EUNKNOWN"` deta
+  hai; JS side pehle se try/catch hai to failed download ab gracefully
+  handle hota hai, app crash nahi hota. `postinstall: patch-package`
+  patch ko har install pe apply karega.
+- **Health chip UI** — device list mein health ab text chip ki jagah sirf
+  colored dot hai (green/yellow/red/gray) status badge ke paas; dot par
+  click/focus se wahi hint popup khulta hai.
+
+## 2026-12-01 (latest) — Device health monitoring across all CMS roles
+
+- **Backend** — new `utils/deviceHealth.ts` computes a single health status
+  (healthy / pending / failed / offline / unknown) per device from
+  `status`, `lastSeen`, `health.cloudSync`, `health.lastError` and
+  `cacheInfo.configVersion`. `GET /api/devices` now annotates every device
+  with `healthStatus` and returns a `healthSummary` count set computed over
+  the same scope filter (admin, dealer tree, user, sub-user — no cross-user
+  leakage). `GET /api/devices/:id` annotates `healthStatus` too.
+- **Frontend** — new `DeviceHealthChip` (colored chip + click hint popup)
+  and `DeviceHealthSummary` ("X/Y healthy" box → modal listing every device
+  in scope with its status message). Wired into Admin Devices, Admin User
+  Devices, Dealer Devices, Dealer User Devices and User Devices pages.
+- **APK** — no change needed: the app already reports `sync-status`
+  (pending/ready/failed with media counts) and playback errors, which is
+  what the health status reads.
+
+## 2026-12-01 (latest) — LAN/USB slide animation defaults to none
+
+- `SlideRenderer` animation fallback changed from `"slide"` to `"none"` —
+  LAN CMS, USB and Storage playback now switch slides instantly like cloud
+  mode. An explicit `config.animation` value still overrides the default.
+
 ## 2026-12-01 (latest) — LAN hybrid mode: USB/storage + LAN CMS together
 
 - **LAN mode is now a local hybrid** — USB/storage (`nvsign/section1-3`,

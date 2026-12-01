@@ -10,6 +10,8 @@ import { useNavigate } from 'react-router-dom';
 import { subscribeToDeviceUpdates } from '../../services/socket';
 import { SkeletonTable } from '../../components/ui/Skeleton';
 import { DeviceModeBadge, DEVICE_MODE_FILTER_OPTIONS } from '../../components/DeviceModeBadge';
+import { DeviceHealthChip } from '../../components/DeviceHealthChip';
+import { DeviceHealthSummary } from '../../components/DeviceHealthSummary';
 import { useToast } from '../../components/ui/Toast';
 import { areaBasePath, getUserArea, readStoredUser } from '../../utils/userArea';
 
@@ -68,6 +70,7 @@ export const UserDevices = () => {
   const totalDevices = devicesQuery.data?.total || 0;
   const totalPages = devicesQuery.data?.totalPages || 0;
   const deviceSummary = devicesQuery.data?.summary || { onlineDevices: 0, offlineDevices: 0, groupedDevices: 0 };
+  const healthSummary = devicesQuery.data?.healthSummary || null;
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -125,7 +128,8 @@ export const UserDevices = () => {
           <CardTitle className="text-[10px] sm:text-xs md:text-sm">Device Summary</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
+            <DeviceHealthSummary healthSummary={healthSummary} totalDevices={totalDevices} />
             <div className="p-2 sm:p-3 md:p-4 bg-green-50 rounded-lg">
               <div className="text-[10px] sm:text-xs md:text-sm text-green-800 font-medium">Online</div>
               <div className="text-base sm:text-lg md:text-xl lg:text-2xl font-bold text-green-600">
@@ -242,6 +246,7 @@ export const UserDevices = () => {
                                 Offline
                               </span>
                             )}
+                            <DeviceHealthChip healthStatus={device.healthStatus} className="ml-1" />
                           </td>
                           <td className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 whitespace-nowrap text-[10px] sm:text-xs text-gray-900">
                             {device.appVersion || '-'}

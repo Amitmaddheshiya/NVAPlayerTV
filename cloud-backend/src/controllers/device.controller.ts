@@ -10,15 +10,16 @@ import { getSocketInstance, pushDeviceHeartbeat, pushEmergencyClearToDevice, pus
 import { AuthRequest } from '../middleware/auth.middleware';
 import env from '../config/env';
 import { getMediaPathFromUrl } from '../utils/mediaUrl';
-import { processConfigForStorage } from '../utils/configProcessor';
+import { processConfigForStorage, rewriteConfigMediaUrlsForDelivery } from '../utils/configProcessor';
 import { applyScheduleToConfig } from '../services/schedule.service';
 import ScheduleTemplate from '../models/Schedule';
 import { cacheGet, cacheSet, cacheDelPattern } from '../config/redis';
-import { countConfiguredMedia, getConfiguredMediaBytes, getConfiguredMediaUrls } from '../utils/configMedia';
+import { countConfiguredMedia, getConfiguredMediaBytes, getConfiguredMediaPaths } from '../utils/configMedia';
 import { invalidateDevicePaths, invalidateDeviceActive } from '../utils/fileAccessCache';
 import { checkDeviceLimit, checkAssignQuota, recordAssign } from '../utils/quota';
 import { canAccessOwnedResource, ownerScopeFilter } from '../middleware/auth.middleware';
 import { getDeviceCapabilities, isDeviceCurrentMode, isDeviceMode, resolveEffectiveMode } from '../utils/deviceMode';
+import { computeDeviceHealth, summarizeDeviceHealth } from '../utils/deviceHealth';
 
 const hasDeviceScope = (req: AuthRequest, deviceId: string): boolean =>
   !req.isSubUser || (req.resourceAccess?.devices || []).includes(String(deviceId));
@@ -191,6 +192,14 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
     const sortField = (sortBy && SORTABLE_FIELDS[sortBy as string]) ? (sortBy as string) : 'updatedAt';
     const sortDir = sortOrder === 'asc' ? 1 : -1;
 
+    // Health summary across ALL devices matching the current filters (same
+    // scope rules as the list itself, so no cross-user leakage). Computed
+    // server-side from the same fields the per-row chips use.
+    const healthDocs = await Device.find(filter)
+      .select('status lastSeen mode health cacheInfo.configVersion')
+      .lean();
+    const healthSummary = summarizeDeviceHealth(healthDocs as any);
+
     // Get paginated devices
     const devices = await Device.find(filter)
       .select('-configHistory')
@@ -199,10 +208,15 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
       .limit(limitNum);
 
     // Ensure all devices have activated field (migration for existing devices)
-    const devicesWithActivation = devices.map(device => ({
-      ...device.toObject(),
-      activated: device.activated !== undefined ? device.activated : false
-    }));
+    // and annotate each with a computed health status for the UI chips.
+    const devicesWithActivation = devices.map(device => {
+      const obj = device.toObject();
+      return {
+        ...obj,
+        activated: device.activated !== undefined ? device.activated : false,
+        healthStatus: computeDeviceHealth(obj as any),
+      };
+    });
 
     const totalPages = Math.ceil(total / limitNum);
 
@@ -216,6 +230,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
       limit: limitNum,
       totalPages,
       summary,
+      healthSummary,
     }), 60);
 
     res.json({
@@ -225,6 +240,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
       limit: limitNum,
       totalPages,
       summary,
+      healthSummary,
     });
   } catch (error) {
     console.error('Get devices error:', error);
@@ -255,7 +271,14 @@ export const getDevice = async (req: AuthRequest, res: Response): Promise<void> 
       return;
     }
 
-    res.json(device);
+    const deviceObj = device.toObject();
+    res.json({
+      ...deviceObj,
+      // CMS preview must use the current SERVER_URL host even when the stored
+      // config still carries an old one (LAN IP change).
+      config: rewriteConfigMediaUrlsForDelivery(deviceObj.config),
+      healthStatus: computeDeviceHealth(deviceObj as any),
+    });
   } catch (error) {
     console.error('Get device error:', error);
     res.status(500).json({ error: 'Failed to fetch device' });
@@ -322,7 +345,7 @@ export const retryCloudSync = async (req: AuthRequest, res: Response): Promise<v
     });
     await device.save();
     getSocketInstance().to(`device:${device.deviceId}`).emit('config:update', {
-      config: device.config,
+      config: rewriteConfigMediaUrlsForDelivery(device.config),
       configVersion,
       retry: true,
     });
@@ -388,7 +411,7 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       currentMode: device.currentMode,
       effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
       capabilities: getDeviceCapabilities(device.mode),
-      ...(hasNewConfig && device.config ? { config: device.config } : {}),
+      ...(hasNewConfig && device.config ? { config: rewriteConfigMediaUrlsForDelivery(device.config) } : {}),
     });
   } catch (error) {
     console.error('Heartbeat error:', error);
@@ -404,7 +427,7 @@ export const reportDeviceHealth = async (req: AuthRequest, res: Response): Promi
       return;
     }
     const kind = String(req.body?.kind || 'snapshot');
-    if (!['snapshot', 'playback-error'].includes(kind)) {
+    if (!['snapshot', 'playback-error', 'playback-ok'].includes(kind)) {
       res.status(400).json({ error: 'Unsupported health report type' });
       return;
     }
@@ -426,6 +449,22 @@ export const reportDeviceHealth = async (req: AuthRequest, res: Response): Promi
       update.$set['health.lastError'] = report;
       update.$inc = { 'health.playbackErrorCount': 1 };
       update.$push = { 'health.recentErrors': { $each: [report], $slice: -20 } };
+    } else if (kind === 'playback-ok') {
+      // A file that now plays successfully clears the sticky lastError so the
+      // CMS health chip does not stay red after a transient failure. Only
+      // clear when the recovered file matches the recorded error (or no
+      // fileName was sent) — a healthy image must not hide a broken video.
+      const okFileName = String(req.body?.fileName || '').trim();
+      const current = await Device.findOne({ deviceId, activated: true }).select('health.lastError').lean();
+      if (!current) {
+        res.status(404).json({ error: 'Device not found or inactive' });
+        return;
+      }
+      const lastError = (current as any).health?.lastError;
+      const matches = !okFileName || !lastError?.fileName || lastError.fileName === okFileName;
+      if (lastError && matches) {
+        update.$unset = { 'health.lastError': '' };
+      }
     } else {
       update.$set['health.lastSnapshot'] = report;
     }
@@ -665,10 +704,10 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     const io = getSocketInstance();
     const room = io.sockets.adapter.rooms.get(`device:${deviceId}`);
     const roomSize = room ? room.size : 0;
-    io.to(`device:${deviceId}`).emit('config:update', { config: device.config, configVersion: device.cacheInfo.configVersion });
+    io.to(`device:${deviceId}`).emit('config:update', { config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo.configVersion });
     console.log(`Config pushed via socket to device ${deviceId} (${roomSize} client(s) in room)`);
 
-    res.json({ success: true, config: device.config, cacheVersion: device.cacheInfo.configVersion });
+    res.json({ success: true, config: rewriteConfigMediaUrlsForDelivery(device.config), cacheVersion: device.cacheInfo.configVersion });
 
     // Keep the library's device assignments and audit log in sync without
     // holding the Save response or delaying the live config event.
@@ -676,9 +715,11 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       try {
         // Covers multimedia sections, legacy top-level mediaUrls, and every
         // schedule profile's media so assignedDevices stays complete.
-        const selectedUrls = getConfiguredMediaUrls(device.config);
-        const mediaDocs = selectedUrls.size
-          ? await Media.find({ url: { $in: [...selectedUrls] } })
+        // Match by storage PATH (not URL) so a SERVER_URL host change never
+        // breaks the sync between configs and the media library.
+        const selectedPaths = getConfiguredMediaPaths(device.config);
+        const mediaDocs = selectedPaths.size
+          ? await Media.find({ path: { $in: [...selectedPaths] } })
           : [];
         await Promise.all(
           mediaDocs.map(media =>
@@ -690,7 +731,7 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
         const allDeviceMedia = await Media.find({ assignedDevices: deviceId });
         await Promise.all(
           allDeviceMedia
-            .filter(media => !selectedUrls.has(media.url))
+            .filter(media => !selectedPaths.has(String(media.path || '')))
             .map(media =>
               Media.findByIdAndUpdate(media._id, {
                 $pull: { assignedDevices: deviceId }
@@ -707,7 +748,7 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
             details: {
               deviceName: device.name,
               layout: config.layout,
-              mediaCount: selectedUrls.size,
+              mediaCount: selectedPaths.size,
               previousConfig: previousConfig ? { layout: previousConfig.layout } : null,
             },
             ipAddress: req.ip,
@@ -1151,7 +1192,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
     await invalidateDeviceActive(deviceId);
 
     if (updates.activated === false) revokeDeviceSockets(deviceId);
-    if (assignmentChanged) getSocketInstance().to(`device:${deviceId}`).emit('config:update', { config: device.config, configVersion: device.cacheInfo?.configVersion || 0 });
+    if (assignmentChanged) getSocketInstance().to(`device:${deviceId}`).emit('config:update', { config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo?.configVersion || 0 });
     if (modeChanged) {
       pushModeToDevice(deviceId, { mode: device.mode, currentMode: device.currentMode, source: 'cms' });
     }
@@ -1313,7 +1354,7 @@ export const getDeviceConfigForDevice = async (req: AuthRequest, res: Response):
       res.status(404).json({ error: 'Device not found or inactive' });
       return;
     }
-    res.json({ config: device.config, configVersion: device.cacheInfo?.configVersion || 0, emergencyAlert: device.emergencyAlert || null });
+    res.json({ config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo?.configVersion || 0, emergencyAlert: device.emergencyAlert || null });
   } catch (error) {
     console.error('Get device config error:', error);
     res.status(500).json({ error: 'Failed to fetch device configuration' });
