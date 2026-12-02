@@ -10,6 +10,8 @@ import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
 import { ArrowLeft, Save, Wifi, WifiOff, Monitor } from 'lucide-react';
 import { DEVICE_MODE_OPTIONS } from '../../components/DeviceModeBadge';
+import { DeviceExpiryBadge, EXPIRY_PLAN_OPTIONS } from '../../components/DeviceExpiryBadge';
+import { DeviceSecretCard } from '../../components/DeviceSecretCard';
 
 export const AdminDeviceEdit = () => {
   const { deviceId } = useParams<{ deviceId: string }>();
@@ -26,6 +28,7 @@ export const AdminDeviceEdit = () => {
     assignedUserId: '',
     location: '',
     mode: 'usb' as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
+    expiryPlan: 'never',
   });
 
   const deviceQuery = useQuery({
@@ -72,6 +75,7 @@ export const AdminDeviceEdit = () => {
         assignedUserId: device.assignedUserId || '',
         location: device.location || '',
         mode: (device.mode === 'lan' || device.mode === 'cloud' || device.mode === 'multi' || device.mode === 'usb' || device.mode === 'adminOnly' ? device.mode : 'usb') as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
+        expiryPlan: device.expiryPlan || 'never',
       });
     }
   }, [device]);
@@ -93,7 +97,14 @@ export const AdminDeviceEdit = () => {
 
     setSaving(true);
     try {
-      await deviceAPI.updateDevice(deviceId, { ...formData, name: trimmedName });
+      // Only send expiryPlan when it actually changed — the backend recomputes
+      // expiresAt from "now" on every expiryPlan update, so resending the same
+      // plan would silently reset the expiry clock on each save.
+      const payload: any = { ...formData, name: trimmedName };
+      if (formData.expiryPlan === (device?.expiryPlan || 'never')) {
+        delete payload.expiryPlan;
+      }
+      await deviceAPI.updateDevice(deviceId, payload);
       success('Device updated successfully');
       loadDevice();
     } catch (error: any) {
@@ -241,6 +252,21 @@ export const AdminDeviceEdit = () => {
               </p>
             </div>
             <div>
+              <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Expiry Plan</label>
+              <Select
+                options={EXPIRY_PLAN_OPTIONS}
+                value={formData.expiryPlan}
+                onChange={(e) => setFormData({ ...formData, expiryPlan: e.target.value })}
+              />
+              <div className="mt-1 flex items-center gap-2">
+                <DeviceExpiryBadge device={device} />
+                {device?.expiresAt && <span className="text-[11px] text-gray-500">Expires {new Date(device.expiresAt).toLocaleDateString()}</span>}
+              </div>
+              <p className="mt-1 text-[11px] text-gray-500">
+                Changing the plan restarts the expiry clock from today. Choose "Never expires" to remove expiry.
+              </p>
+            </div>
+            <div>
               <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Assign to User</label>
               <Select
                 options={[
@@ -265,6 +291,14 @@ export const AdminDeviceEdit = () => {
           </div>
         </CardContent>
       </Card>
+
+      {/* Device Security — optional secret that gates device token issuance */}
+      <DeviceSecretCard
+        deviceId={deviceId!}
+        secretSet={!!(device as any)?.deviceSecretSet}
+        fingerprintBound={!!(device as any)?.fingerprintBound}
+        onChanged={loadDevice}
+      />
 
       {/* Device Media */}
       <Card>

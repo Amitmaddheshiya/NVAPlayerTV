@@ -14,11 +14,15 @@ import {
   checkDeviceActivation,
   getDeviceStats,
   getDeviceConfigForDevice,
+  generateDeviceSecret,
+  revokeDeviceSecret,
+  resetDeviceFingerprint,
   reportDeviceHealth,
   reportCloudSyncStatus,
   retryCloudSync,
   triggerEmergency,
   clearEmergency,
+  getModeDistribution,
 } from '../controllers/device.controller';
 import { auth, adminOrDealer, deviceAuth } from '../middleware/auth.middleware';
 import { requirePermission } from '../middleware/permission.middleware';
@@ -26,11 +30,15 @@ import { requirePermission } from '../middleware/permission.middleware';
 const router = Router();
 
 router.get('/stats', auth, getDeviceStats);
+router.get('/mode-distribution', auth, getModeDistribution);
 router.get('/', auth, requirePermission('devices'), getDevices);
 router.get('/:id', auth, requirePermission('devices'), getDevice);
 router.get('/:id/media', auth, requirePermission('devices'), getDeviceMedia);
 router.get('/:id/config-history', auth, requirePermission('devices'), getDeviceConfigHistory);
 router.get('/:id/activation', checkDeviceActivation);
+router.post('/:id/device-secret', auth, requirePermission('devices'), generateDeviceSecret);
+router.delete('/:id/device-secret', auth, requirePermission('devices'), revokeDeviceSecret);
+router.post('/:id/fingerprint/reset', auth, requirePermission('devices'), resetDeviceFingerprint);
 router.get('/:id/cloud-config', deviceAuth, getDeviceConfigForDevice);
 router.post('/', auth, createDevice);
 router.post('/:id/heartbeat', deviceAuth, heartbeat);

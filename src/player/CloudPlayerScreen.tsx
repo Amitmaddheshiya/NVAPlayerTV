@@ -6,6 +6,7 @@ import Ticker from "./Ticker";
 import ClockWidget from "./ClockWidget";
 import WeatherWidget from "./WeatherWidget";
 import EmergencyAlertWidget from "./EmergencyAlertWidget";
+import ExpiryBadge from "../components/ExpiryBadge";
 
 const styles = StyleSheet.create({
   rotationRoot: { flex: 1, backgroundColor: "#000000", overflow: "hidden" },
@@ -160,6 +161,7 @@ export default function CloudPlayerScreen({
   onPlaybackChange,
   onPlaybackError,
   onPlaybackSuccess,
+  expiryInfo,
   emergencyAlert,
   onClearEmergencyAlert,
 }: any) {
@@ -191,6 +193,7 @@ export default function CloudPlayerScreen({
 
   return (
     <CloudRotationFrame config={config} backgroundColor={config?.bgColor}>
+      <ExpiryBadge expiryInfo={expiryInfo} />
       {ticker && config.ticker?.position === "top" ? ticker : null}
       <View style={styles.sectionArea}>
         {[0, 1, 2].map((sectionIndex) => {

@@ -12,6 +12,8 @@ const DEVICE_ID_KEY = '@signage_device_id';
 const AUTH_TOKEN_KEY = '@signage_auth_token';
 const DEVICE_TOKEN_KEY = '@signage_device_token';
 const DEVICE_TOKEN_EXPIRY_KEY = '@signage_device_token_expiry';
+const DEVICE_FINGERPRINT_KEY = '@signage_device_fingerprint_v1';
+const DEVICE_SECRET_KEY = '@signage_device_secret';
 const CLOUD_CONFIG_VERSION_KEY = '@cloud_config_version';
 
 interface CloudConfig {
@@ -37,6 +39,8 @@ class CloudService {
   private config: CloudConfig | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private socket: any = null;
+  private expiryInfo: { expiresAt: string | null; graceEndsAt: string | null; serverTime: string } | null = null;
+  private deactivatedEmitted = false;
 
   async initialize(): Promise<void> {
     const [enabledFlag, appMode, deviceModeRaw] = await Promise.all([
@@ -78,6 +82,38 @@ class CloudService {
     }
   }
 
+  /**
+   * Hardware fingerprint sent to the backend for clone detection.
+   * ANDROID_ID alone can be spoofed; Build.FINGERPRINT ties the binding to
+   * the actual hardware/OS build. Only the SHA-256 hash is stored server-side.
+   */
+  async getDeviceFingerprint(): Promise<string> {
+    const deviceId = this.config?.deviceId || await this.getOrCreateDeviceId();
+    // Stable fingerprint: once computed for a deviceId it is reused forever.
+    // A transient DeviceInfo.getFingerprint() failure must never degrade the
+    // value to deviceId-only — that would mismatch the server-bound hash and
+    // (before warn-only) lock the device. Recompute only when the deviceId
+    // itself changes (factory reset / ANDROID_ID rotation).
+    try {
+      const cachedRaw = await AsyncStorage.getItem(DEVICE_FINGERPRINT_KEY);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        if (cached?.deviceId === deviceId && typeof cached?.fingerprint === 'string' && cached.fingerprint) {
+          return cached.fingerprint;
+        }
+      }
+    } catch { /* fall through to recompute */ }
+    let buildFp = '';
+    try {
+      buildFp = String(await DeviceInfo.getFingerprint() || '').trim();
+    } catch { buildFp = ''; }
+    const fingerprint = buildFp ? `${deviceId}|${buildFp}` : deviceId;
+    try {
+      await AsyncStorage.setItem(DEVICE_FINGERPRINT_KEY, JSON.stringify({ deviceId, fingerprint }));
+    } catch { /* cache is best-effort */ }
+    return fingerprint;
+  }
+
   async ensureDeviceAuthToken(): Promise<string> {
     const cachedToken = await AsyncStorage.getItem(DEVICE_TOKEN_KEY);
     const cachedExpiry = Number(await AsyncStorage.getItem(DEVICE_TOKEN_EXPIRY_KEY) || 0);
@@ -85,15 +121,24 @@ class CloudService {
     if (!this.config?.enabled || !this.config.apiUrl || !this.config.deviceId) return cachedToken || '';
     if (cachedToken && cachedExpiry > Date.now() + 60_000) return cachedToken;
     try {
-      const response = await fetch(`${this.config.apiUrl}/api/devices/${this.config.deviceId}/activation?issueToken=true`);
+      // Optional per-device secret (set in CMS → Device Security). When the
+      // backend has one configured it refuses token issuance without it.
+      const deviceSecret = (await AsyncStorage.getItem(DEVICE_SECRET_KEY) || '').trim();
+      const secretParam = deviceSecret ? `&secret=${encodeURIComponent(deviceSecret)}` : '';
+      const fingerprint = await this.getDeviceFingerprint();
+      const fingerprintParam = fingerprint ? `&fingerprint=${encodeURIComponent(fingerprint)}` : '';
+      const response = await fetch(`${this.config.apiUrl}/api/devices/${this.config.deviceId}/activation?issueToken=true${secretParam}${fingerprintParam}`);
       if (!response.ok) return cachedToken || '';
       const data = await response.json();
       if (!data?.activated || !data?.deviceToken) {
         await AsyncStorage.removeItem(DEVICE_TOKEN_KEY);
         await AsyncStorage.removeItem(DEVICE_TOKEN_EXPIRY_KEY);
         this.config.authToken = undefined;
+        this.handleExpiryPayload(data);
+        void this.confirmAndEmitDeactivated();
         return '';
       }
+      this.handleExpiryPayload(data);
       await AsyncStorage.setItem(DEVICE_TOKEN_KEY, data.deviceToken);
       const ttlSeconds = Math.max(60, Number(data.deviceTokenExpiresIn || 3600));
       await AsyncStorage.setItem(DEVICE_TOKEN_EXPIRY_KEY, String(Date.now() + ttlSeconds * 1000));
@@ -119,8 +164,9 @@ class CloudService {
     const cached = await AsyncStorage.getItem(DEVICE_ID_KEY);
     if (cached !== deviceId) {
       await AsyncStorage.setItem(DEVICE_ID_KEY, deviceId);
-      // Identity changed — drop tokens issued for the old id.
-      await AsyncStorage.multiRemove([DEVICE_TOKEN_KEY, DEVICE_TOKEN_EXPIRY_KEY]);
+      // Identity changed — drop tokens issued for the old id. The secret is
+      // per-device too, so it is cleared as well (re-enter if still needed).
+      await AsyncStorage.multiRemove([DEVICE_TOKEN_KEY, DEVICE_TOKEN_EXPIRY_KEY, DEVICE_SECRET_KEY]);
     }
     return deviceId;
   }
@@ -157,6 +203,41 @@ class CloudService {
 
   getDeviceAuthTokenCached(): string {
     return this.config?.authToken || '';
+  }
+
+  getExpiryInfo(): { expiresAt: string | null; graceEndsAt: string | null; serverTime: string } | null {
+    return this.expiryInfo;
+  }
+
+  /** Store expiry meta from heartbeat/activation payloads and notify the UI. */
+  private handleExpiryPayload(data: any): void {
+    if (!data || (data.expiresAt === undefined && !data.serverTime)) return;
+    this.expiryInfo = {
+      expiresAt: data.expiresAt || null,
+      graceEndsAt: data.graceEndsAt || null,
+      serverTime: data.serverTime || new Date().toISOString(),
+    };
+    const eventEmitter = require('../utils/EventEmitter').default;
+    eventEmitter.emit('device:expiry', this.expiryInfo);
+  }
+
+  /** Confirm deactivation via the public activation endpoint, then notify UI once. */
+  private async confirmAndEmitDeactivated(): Promise<void> {
+    if (this.deactivatedEmitted || !this.config?.apiUrl || !this.config.deviceId) return;
+    try {
+      const response = await fetch(`${this.config.apiUrl}/api/devices/${this.config.deviceId}/activation`);
+      if (!response.ok) return;
+      const data = await response.json();
+      if (data?.exists && data?.activated === false) {
+        this.deactivatedEmitted = true;
+        const eventEmitter = require('../utils/EventEmitter').default;
+        eventEmitter.emit('device:deactivated', { deactivatedReason: data.deactivatedReason || 'expired' });
+      } else if (data?.activated === true) {
+        this.deactivatedEmitted = false;
+        const eventEmitter = require('../utils/EventEmitter').default;
+        eventEmitter.emit('device:reactivated');
+      }
+    } catch { /* transient network error — retry on next heartbeat */ }
   }
 
   async sendHeartbeat(): Promise<void> {
@@ -198,11 +279,13 @@ class CloudService {
           ...heartbeatData,
           deviceName: deviceName || 'TV Device',
           ...(currentMode ? { currentMode } : {}),
+          fingerprint: await this.getDeviceFingerprint(),
         }),
       });
 
       if (response.ok) {
         const data = await response.json();
+        this.handleExpiryPayload(data);
         // Only newer config versions are returned by the backend.
         // Multi-mode devices on the LAN screen still need mode/emergency
         // sync below, so skip only the config apply — not the whole response.
@@ -246,6 +329,10 @@ class CloudService {
         console.log('=== CLOUD SERVICE: Device not registered in cloud ===');
         const eventEmitter = require('../utils/EventEmitter').default;
         eventEmitter.emit('device:not_registered');
+      } else if (response.status === 401 || response.status === 403) {
+        // deviceAuth rejected the token — either deactivated or token stale.
+        // Confirm via the public activation endpoint before alarming the UI.
+        void this.confirmAndEmitDeactivated();
       }
     } catch (error) {
       console.error('Heartbeat failed:', error);
@@ -264,7 +351,7 @@ class CloudService {
     if (!this.config?.enabled || !this.config.apiUrl) return null;
 
     try {
-      const response = await fetch(`${this.config.apiUrl}/api/config`);
+      const response = await fetch(`${this.config.apiUrl}/api/config/public`);
       if (response.ok) {
         const data = await response.json();
         const currentVersion = await DeviceInfo.getVersion();

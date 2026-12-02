@@ -8,8 +8,62 @@ const DEVICE_ACTIVATED_KEY = "@device_activated";
 const { width, height } = Dimensions.get("window");
 const isSmallScreen = Math.min(width, height) < 720;
 
-export default function DeviceActivationScreen() {
+interface LockCopy {
+  icon: string;
+  title: string;
+  message: string;
+}
+
+// Reason-specific lock copy — a customer in Mumbai must instantly understand
+// WHY the TV is locked (expired vs disabled vs unregistered) without calling
+// support. Unknown/absent reasons fall back to the generic activation copy.
+const LOCK_COPY: Record<string, LockCopy> = {
+  expired: {
+    icon: "⏳",
+    title: "Subscription Expired",
+    message: "This device's subscription has ended. Please contact your administrator or dealer to renew it — playback resumes automatically once renewed.",
+  },
+  manual: {
+    icon: "⛔",
+    title: "Device Disabled",
+    message: "This device was disabled by your administrator. Please contact them to re-enable it.",
+  },
+  suspended: {
+    icon: "⛔",
+    title: "Device Suspended",
+    message: "This device is suspended. Please contact your administrator or dealer for assistance.",
+  },
+  fingerprint_mismatch: {
+    icon: "🛡️",
+    title: "Device Verification Issue",
+    message: "The device hardware could not be verified. Please contact support — your administrator can reset the device binding from the CMS.",
+  },
+  not_registered: {
+    icon: "📋",
+    title: "Device Not Registered",
+    message: "This device is not registered in the system yet. Please ask your administrator to add this Device ID from the CMS.",
+  },
+  not_activated: {
+    icon: "🔒",
+    title: "Device Activation Required",
+    message: "This device has not been activated yet. Please ask your administrator to activate it from the CMS using the Device ID below.",
+  },
+  deactivated: {
+    icon: "🔒",
+    title: "Device Deactivated",
+    message: "This device was deactivated. Please contact your administrator or dealer to reactivate it.",
+  },
+};
+
+const DEFAULT_COPY: LockCopy = {
+  icon: "🔒",
+  title: "Device Activation Required",
+  message: "This device needs to be activated before it can play content. Please contact your administrator or dealer.",
+};
+
+export default function DeviceActivationScreen({ reason }: { reason?: string | null }) {
   const [deviceId, setDeviceId] = useState<string>("Loading...");
+  const copy = LOCK_COPY[String(reason || "")] || DEFAULT_COPY;
 
   useEffect(() => {
     const loadDeviceId = () => {
@@ -30,9 +84,10 @@ export default function DeviceActivationScreen() {
     <View style={styles.container}>
       <View style={styles.card}>
         <View style={styles.iconContainer}>
-          <Text style={styles.icon}>🔒</Text>
+          <Text style={styles.icon}>{copy.icon}</Text>
         </View>
-        <Text style={styles.title}>Device Activation Required</Text>
+        <Text style={styles.title}>{copy.title}</Text>
+        <Text style={styles.message}>{copy.message}</Text>
 
         <View style={styles.deviceIdBox}>
           <Text style={styles.deviceIdLabel}>Device ID</Text>
@@ -104,6 +159,13 @@ const styles = StyleSheet.create({
     fontWeight: "bold",
     textAlign: "center",
     marginBottom: 12,
+  },
+  message: {
+    color: "rgba(225, 239, 250, 0.85)",
+    fontSize: isSmallScreen ? 13 : 15,
+    textAlign: "center",
+    lineHeight: isSmallScreen ? 19 : 22,
+    marginBottom: 20,
   },
   deviceIdBox: {
     width: "100%",

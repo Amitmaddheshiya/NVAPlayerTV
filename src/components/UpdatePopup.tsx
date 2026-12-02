@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, Pressable, ActivityIndicator } from 'react-native';
 
 interface UpdatePopupProps {
   visible: boolean;
@@ -11,6 +11,8 @@ interface UpdatePopupProps {
   downloadProgress: number;
 }
 
+type FocusTarget = 'update' | 'cancel' | 'close' | null;
+
 export const UpdatePopup: React.FC<UpdatePopupProps> = ({
   visible,
   latestVersion,
@@ -20,14 +22,26 @@ export const UpdatePopup: React.FC<UpdatePopupProps> = ({
   downloading,
   downloadProgress,
 }) => {
+  const [focused, setFocused] = useState<FocusTarget>(null);
+
   if (!visible) return null;
 
   return (
     <View style={styles.overlay}>
       <View style={styles.container}>
-        <TouchableOpacity style={styles.closeButton} onPress={onCancel}>
+        <Pressable
+          style={({ pressed }) => [
+            styles.closeButton,
+            focused === 'close' ? styles.closeButtonFocused : null,
+            pressed ? styles.buttonPressed : null,
+          ]}
+          onPress={onCancel}
+          onFocus={() => setFocused('close')}
+          onBlur={() => setFocused(null)}
+          focusable
+        >
           <Text style={styles.closeButtonText}>✕</Text>
-        </TouchableOpacity>
+        </Pressable>
 
         <View style={styles.iconContainer}>
           <Text style={styles.iconText}>⬇️</Text>
@@ -49,12 +63,33 @@ export const UpdatePopup: React.FC<UpdatePopupProps> = ({
           </View>
         ) : (
           <View style={styles.buttonContainer}>
-            <TouchableOpacity style={styles.updateButton} onPress={onUpdate}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.updateButton,
+                focused === 'update' ? styles.updateButtonFocused : null,
+                pressed ? styles.buttonPressed : null,
+              ]}
+              onPress={onUpdate}
+              onFocus={() => setFocused('update')}
+              onBlur={() => setFocused(null)}
+              focusable
+              hasTVPreferredFocus
+            >
               <Text style={styles.updateButtonText}>Update Now</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.cancelButton} onPress={onCancel}>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [
+                styles.cancelButton,
+                focused === 'cancel' ? styles.cancelButtonFocused : null,
+                pressed ? styles.buttonPressed : null,
+              ]}
+              onPress={onCancel}
+              onFocus={() => setFocused('cancel')}
+              onBlur={() => setFocused(null)}
+              focusable
+            >
               <Text style={styles.cancelButtonText}>Cancel</Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
         )}
       </View>
@@ -86,7 +121,14 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     right: 12,
-    padding: 4,
+    padding: 8,
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  closeButtonFocused: {
+    borderColor: '#3b82f6',
+    backgroundColor: '#f3f4f6',
   },
   closeButtonText: {
     fontSize: 24,
@@ -126,6 +168,12 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 8,
     alignItems: 'center',
+    borderWidth: 3,
+    borderColor: 'transparent',
+  },
+  updateButtonFocused: {
+    borderColor: '#1d4ed8',
+    backgroundColor: '#2563eb',
   },
   updateButtonText: {
     color: '#fff',
@@ -137,11 +185,20 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 8,
     alignItems: 'center',
+    borderWidth: 3,
+    borderColor: 'transparent',
+  },
+  cancelButtonFocused: {
+    borderColor: '#6b7280',
+    backgroundColor: '#e5e7eb',
   },
   cancelButtonText: {
     color: '#4b5563',
     fontSize: 16,
     fontWeight: '600',
+  },
+  buttonPressed: {
+    opacity: 0.7,
   },
   progressContainer: {
     alignItems: 'center',

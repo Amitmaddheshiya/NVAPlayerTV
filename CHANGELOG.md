@@ -2,6 +2,199 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-02 (latest) — Zero-touch activation hardening + APK update fix
+
+- **APK update check fixed** — `cloudService.checkForUpdate()` now calls
+  `GET /api/config/public` (was `/api/config`, which requires admin auth and
+  always 401'd for devices, so updates never triggered).
+- **Fingerprint mismatch is warn-only** — activation + heartbeat no longer
+  return `activated:false`/403 on fingerprint mismatch. The device keeps
+  working; admins still get a critical socket alert + audit entry and can
+  reset the binding from CMS → Device Security (existing Reset Binding).
+  Prevents false lock screens after firmware updates / ANDROID_ID changes.
+- **Stable device fingerprint (APK)** — `getDeviceFingerprint()` caches the
+  computed fingerprint per deviceId in AsyncStorage and reuses it forever;
+  a transient `DeviceInfo.getFingerprint()` failure can no longer degrade
+  the value to deviceId-only and mismatch the server-bound hash.
+- **Fail-open for provisioned devices (APK)** — when the activation poll
+  fails (offline/timeout), a device whose cached mode record says
+  `exists && activated` stays activated instead of falling back to the
+  legacy local flag (which is false for LAN/USB-managed devices and caused
+  false lock screens on offline boots).
+- **Instant reactivation (APK)** — `device:reactivated` now restores
+  `deviceActivated`/`deviceModeInfo.activated` and clears the lock reason
+  immediately instead of waiting for the next poll.
+- **Reason-specific lock screens (APK)** — `DeviceActivationScreen` accepts
+  a `reason` prop (expired/manual/suspended/not_registered/not_activated/
+  deactivated) and shows matching title + message; App tracks
+  `deviceLockReason` from deactivated/activation-poll events.
+- **Device secret zero-touch warning** — DeviceSecretCard warns admins the
+  secret must be typed on the TV physically; remote fleets should leave it
+  unset (deviceId-only issuance) unless on-site staff exist.
+- **Update popup TV-remote support (APK)** — UpdatePopup buttons are now
+  focusable Pressables with visible focus borders; TV remote Back dismisses
+  the popup.
+- **Test suite fixed** — `cloudService.test.ts` AsyncStorage mock gained
+  `multiRemove`; stale expectations updated (compiled-in API URL,
+  fingerprint param). 42/42 tests pass.
+
+## 2026-12-02 — Tier 3: charts, warnings, bulk assign, activity log, auto-expiry
+
+- **Mode distribution chart** — `GET /api/devices/mode-distribution` (admin)
+  aggregates device counts per mode; AdminDashboard shows a CSS bar chart
+  with total/online/activated per mode.
+- **Quota 80% warning** — DealerDashboard device + customer limit bars now
+  go amber at ≥80% and red at 100% with "Approaching limit" messaging
+  (mode-wise cards already had this).
+- **Bulk plan assignment** — `POST /api/plans/:id/assign-bulk { userIds }`
+  (max 200, per-dealer failures reported); AdminPlans cards get an assign
+  button opening a dealer multi-select modal.
+- **Dealer activity log** — `GET /api/audit-logs` (admin-only, filters:
+  userId/dealerId/action/targetType/date range, paginated, actor populated);
+  AdminDealers rows get a History button opening a paginated audit modal
+  covering the dealer + their sub-users.
+- **Auto-expiry per mode** — `GlobalConfig.modeExpiryDays` (days per mode,
+  0 = never) editable in AdminConfig; applied on device create and mode
+  change when the device has no manual expiry. Existing expiries are never
+  overridden.
+
+## 2026-12-02 — Tier 2: plans, quota cache, suspend, fingerprint, alerts
+
+- **Plan templates** — new `Plan` model + admin CRUD (`/api/plans`) and
+  `POST /api/plans/:id/assign` which copies `deviceLimit`/`userLimit`/
+  `modeLimits` onto the dealer's User doc (audit-logged). Seed script
+  `scripts/seed-plans.js` creates Basic/Pro/Enterprise presets.
+- **Quota cache** — dealer per-mode device counts cached in Redis for 30s
+  (`dealer:quota:*`); invalidated on device create/update/delete, mode
+  change, bulk assignment, and dealer customer create/delete.
+- **Dealer suspend** — `POST /api/users/:id/suspend|unsuspend` (admin-only).
+  Suspended dealers can't log in or call APIs; every device in their
+  customer tree is deactivated with reason `suspended` and unsuspended
+  devices are restored. Audit-logged.
+- **Device fingerprint binding** — APK sends `deviceId|Build.FINGERPRINT`
+  on activation + heartbeat; backend stores SHA-256 hash and rejects
+  mismatched hardware with 403 + admin alert + audit log. Admin can reset
+  via `POST /api/devices/:id/fingerprint/reset`.
+- **Suspicious activity alerts** — >10 device creates or >5 deletes per
+  dealer per 10 min emits `admin:alert` socket event + audit log
+  (30-min cooldown per dealer+kind).
+- **Frontend** — new `/admin/plans` page (CRUD + mode-limit grid);
+  AdminDealers gains plan dropdown, SUSPENDED badge, suspend/unsuspend
+  button; AdminLayout listens for `admin:alert` and toasts; DeviceSecretCard
+  shows fingerprint binding status + reset.
+
+## 2026-12-02 — Dealer per-mode device limits
+
+- **`User.modeLimits`** — per-dealer caps for `lan`/`cloud`/`multi`/`usb`/
+  `adminOnly` devices (0 = none; no "unlimited" — admins sell fixed
+  allowances). Enforced tree-wide (customers' devices + dealer-created
+  unassigned ones) via live `countDocuments` — deletes free quota instantly,
+  no stored counters to drift.
+- **Enforcement points** — `createDevice`, dealer `assignDevices`/`updateDevice`
+  (only when a device newly enters the tree), and `updateDeviceMode` (dealer
+  switching INTO a mode; old bucket frees automatically). Admins exempt.
+- **Dealer cannot change device mode** — `updateDeviceMode` previously let any
+  dealer bypass `canAccessDevice` entirely (**cross-dealer access bug**);
+  now every role must pass the scope check.
+- **Admin CRUD** — `createUser`/`updateUser` accept+validate `modeLimits`
+  (non-negative integers); role change away from dealer `$unset`s it; every
+  change writes an AuditLog entry with previous→new limits.
+- **Endpoints** — `GET /api/dealer/usage` (dealer's own read-only plan
+  consumption) and `GET /api/users/dealers/usage` (admin rollup of all
+  dealers: customers, total devices, per-mode used/limit).
+- **Frontend** — AdminDealers form gains 5 per-mode inputs + table column;
+  AdminDashboard "Dealers Overview" table (customers/devices/mode chips with
+  80%/100% warning colors); DealerDashboard "Mode-wise Device Limits" card.
+- **Migration** — `scripts/migrate-dealer-modelimits.js` (idempotent):
+  dealers with `deviceLimit>0` get that cap per mode; unlimited dealers get
+  `max(currentCount,1)` per mode so nothing breaks; already-migrated skipped.
+
+## 2026-12-02 — End-to-end audit fixes (dealer socket, media access, device secret)
+
+- **Dealer live updates fixed** — socket auth now accepts `dealer` role and the
+  socket joins every customer-tree `user:` room, so heartbeat/emergency events
+  reach dealer dashboards (previously handshake was rejected → zero live updates).
+- **Dealer customer media 403 fixed** — `fileAccessAuth` treated any `parentId`
+  as sub-user scope; now only `role==='sub-user'` maps to parent, matching
+  `auth.middleware`. Dealer customers can preview their own uploads again.
+- **Device secret (optional hardening)** — `Device.deviceSecretHash` (select:false,
+  SHA-256). New `POST/DELETE /api/devices/:id/device-secret` (admin/dealer/owner).
+  When set, `GET /devices/:id/activation?issueToken=true` only issues a device
+  JWT if `&secret=` matches (timing-safe compare); response adds `secretRequired`.
+  Devices without a secret keep legacy deviceId-only issuance — nothing breaks
+  until opted in. CMS: `DeviceSecretCard` on Admin/Dealer device edit pages
+  (generate once-shown secret + revoke). APK: "Device Secret" field on the
+  ModeSelectionScreen (TV back-button page, all modes) → AsyncStorage → sent on
+  token requests, cleared on device-id change.
+- Device list/detail responses expose `deviceSecretSet` boolean (hash never leaves DB).
+
+## 2026-12-02 — Dead code cleanup
+
+- Removed 9 verified-unused files (no imports/routes/tests anywhere):
+  cloud-frontend legacy single-role pages `Dashboard/DeviceDetail/Devices/
+  Library/Schedules.tsx` + `types/index.ts` (superseded by role-based
+  admin/dealer/user pages); APK `admin/AdminPanel.tsx` (replaced by
+  AdminCmsPanel), `admin/CloudSettingsPanel.tsx` (never wired),
+  `setup/SetupScreen.tsx` (replaced by ModeSelectionScreen).
+- LAN mode untouched: `server/` LAN server, `assets/cms` embedded CMS,
+  AdminCmsPanel/UsbSettingsPanel/PlayerScreen all live.
+
+## 2026-12-01 (latest) — Search & filter audit fixes
+
+- **Backend** —
+  - `getUsers` cache key now includes `userRole`+`userId` — previously an
+    admin, dealer and user issuing identical params shared one cached page
+    (**cross-account data leak**).
+  - `getDevices` cache key now includes `mode` — mode filter could serve
+    stale unfiltered results for up to 60s.
+  - All search inputs (devices, users, media, groups, dealer customers/users)
+    are regex-escaped — searches containing `(`, `[`, `\` etc. no longer
+    crash with a 500.
+  - `getMedia` `type` filter now matches `mimeType` prefix — the Media schema
+    has no `type` field, so the filter always returned zero results. Sort
+    whitelist updated (`type` → `mimeType`).
+- **CMS** — `UserDevices`, `UserLibrary`, `UserGroups`: search input debounced
+  (400ms) and page resets to 1 on filter change — previously every keystroke
+  fired an API call and filtering on page >1 could show an empty page.
+
+## 2026-12-01 — Device subscription expiry
+
+- **Model** — `Device` gains `expiryPlan` ('7d'|'30d'|'3m'|'6m'|'1y'|'never'),
+  `expiresAt`, `graceEndsAt`, `graceDays` (default 3, max 30),
+  `deactivatedReason` ('expired'|'manual'), `expiryState` virtual, and indexes
+  on `expiresAt` + `graceEndsAt`. Existing devices default to `never`.
+- **Backend** —
+  - `POST /api/devices` + `PUT /api/devices/:id` accept `expiryPlan`/`graceDays`;
+    dates computed **server-side** (`utils/expiry.ts`). Plan change recomputes
+    from now; renewing an expired device re-activates it.
+  - Hourly `ExpirySweep` job (`index.ts`) deactivates devices past
+    `graceEndsAt` (`activated=false`, `deactivatedReason='expired'`), revokes
+    their sockets and writes a `device_expired` audit log. Runs once after boot.
+  - Heartbeat + `GET /:id/activation` responses now carry `serverTime`,
+    `expiresAt`, `graceEndsAt`, `deactivatedReason`. Deactivated devices are
+    already rejected by `deviceAuth` (activated:true required).
+  - `getDevices` sort whitelist includes `expiresAt`.
+- **CMS** — new shared `DeviceExpiryBadge` (date + state chip: ok / amber
+  "Expires in Xd" ≤7d / red "Expired (grace)" / "Never"). Expiry column added
+  to Admin/Dealer/User devices tables + Admin/Dealer user-device cards;
+  sortable by expiry. Create forms (admin + dealer) have an Expiry plan
+  selector; edit pages allow plan change (renewal) — sent only when changed so
+  the expiry clock is not reset on unrelated saves.
+- **Dashboard** — `getDevices` response now includes `expirySummary`
+  ({total, never, ok, expiringSoon, inGrace, expired}) computed over the same
+  scope filter (zero extra queries). New `ExpirySummaryCard` on Admin,
+  Dealer and User dashboards (covers user/sub-user/duser/dsub-user via shared
+  routes); click opens a modal listing every scoped device with its expiry
+  badge.
+- **APK** — `cloudService` stores expiry meta from heartbeat/activation
+  payloads and emits `device:expiry`; 401/403 heartbeats are confirmed via the
+  activation endpoint before emitting `device:deactivated` (existing handler
+  shows the activation screen). Shared `ExpiryBadge` renders top-right on
+  cloud AND lan/usb player screens: amber "Expires in Xd" within 7 days, red
+  "Subscription expired — Xd left" during grace. Badge uses **serverTime**,
+  not the TV clock.
+- **Note** — APK rebuild required.
+
 ## 2026-12-01 (latest) — Playback health false-positive fix
 
 - **Problem** — CMS device health showed a sticky red "Sync Failed" chip

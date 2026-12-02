@@ -7,6 +7,7 @@ import { AdminDevices } from './pages/admin/AdminDevices';
 import { AdminDeviceEdit } from './pages/admin/AdminDeviceEdit';
 import { AdminUsers } from './pages/admin/AdminUsers';
 import { AdminDealers } from './pages/admin/AdminDealers';
+import { AdminPlans } from './pages/admin/AdminPlans';
 import { AdminUserDevices } from './pages/admin/AdminUserDevices';
 import { AdminUserMediaDetail } from './pages/admin/AdminUserMediaDetail';
 import { AdminConfig } from './pages/admin/AdminConfig';
@@ -167,6 +168,10 @@ function App() {
         <Route
           path="/admin/dealers"
           element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminDealers /></AdminLayout></ProtectedRoute>}
+        />
+        <Route
+          path="/admin/plans"
+          element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminPlans /></AdminLayout></ProtectedRoute>}
         />
         <Route
           path="/admin/config"

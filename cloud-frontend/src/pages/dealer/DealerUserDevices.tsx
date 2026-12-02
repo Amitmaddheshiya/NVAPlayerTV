@@ -14,6 +14,7 @@ import { SkeletonTable } from '../../components/ui/Skeleton';
 import { useUrlParam, useUrlNumberParam } from '../../hooks/useUrlParam';
 import { DEVICE_MODE_FILTER_OPTIONS } from '../../components/DeviceModeBadge';
 import { DeviceHealthChip } from '../../components/DeviceHealthChip';
+import { DeviceExpiryBadge } from '../../components/DeviceExpiryBadge';
 
 /**
  * Dealer-scoped clone of AdminUserDevices: assign/unassign devices for one
@@ -215,6 +216,7 @@ export const DealerUserDevices = () => {
                         <div className="text-xs text-gray-500">{device.deviceId}</div>
                         <div className="flex items-center gap-2 mt-1 flex-wrap">
                           {renderStatusBadge(device)}
+                          <DeviceExpiryBadge device={device} showDate={false} />
                           <span className="text-[10px] text-gray-500 truncate">{device.location || '-'}</span>
                         </div>
                       </div>
@@ -299,6 +301,7 @@ export const DealerUserDevices = () => {
                           <div className="text-xs text-gray-500">{device.deviceId}</div>
                           <div className="flex items-center gap-2 mt-1 flex-wrap">
                             {renderStatusBadge(device)}
+                            <DeviceExpiryBadge device={device} showDate={false} />
                             <span className="text-[10px] text-gray-500 truncate">{device.location || '-'}</span>
                             {assignee && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-medium">

@@ -10,6 +10,9 @@ import {
   deleteUser,
   assignDevices,
   getUserStats,
+  getDealersUsage,
+  suspendUser,
+  unsuspendUser,
   updateProfile,
   changePassword,
   getSubUsers,
@@ -38,12 +41,16 @@ router.delete('/me/sub-users/:id', auth, deleteSubUser);
 
 // Admin-only routes (require auth + admin role)
 router.get('/', auth, adminOnly, getUsers);
+// Must precede /:id — 'dealers' would otherwise be captured as a user id.
+router.get('/dealers/usage', auth, adminOnly, getDealersUsage);
 router.get('/:id', auth, adminOnly, getUser);
 // Admin-managed dealer branding logo
 router.post('/:id/logo', auth, adminOnly, uploadLogoFile, setUserLogo);
 router.delete('/:id/logo', auth, adminOnly, deleteUserLogo);
 router.get('/:id/stats', auth, adminOnly, getUserStats);
 router.post('/', auth, adminOnly, createUser);
+router.post('/:id/suspend', auth, adminOnly, suspendUser);
+router.post('/:id/unsuspend', auth, adminOnly, unsuspendUser);
 router.put('/:id', auth, adminOnly, updateUser);
 router.delete('/:id', auth, adminOnly, deleteUser);
 router.post('/:id/devices', auth, adminOnly, assignDevices);

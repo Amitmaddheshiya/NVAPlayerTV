@@ -1,10 +1,11 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { userAPI } from '../../services/api';
+import { userAPI, deviceAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Wifi, HardDrive, Upload, Monitor, TrendingUp } from 'lucide-react';
 import { subscribeToDeviceUpdates } from '../../services/socket';
 import { SkeletonStats, SkeletonCard } from '../../components/ui/Skeleton';
+import { ExpirySummaryCard } from '../../components/ExpirySummaryCard';
 
 export const UserDashboard = () => {
   const queryClient = useQueryClient();
@@ -31,6 +32,16 @@ export const UserDashboard = () => {
         fileSizeLimitMB: usage?.fileSizeLimitMB ?? 500,
       };
     },
+  });
+
+  // Expiry rollup — scoped to the user's own devices by the backend filter.
+  const expiryQuery = useQuery({
+    queryKey: ['user-expiry-summary'],
+    queryFn: async () => {
+      const response = await deviceAPI.getDevices({ page: 1, limit: 1 });
+      return response.data?.expirySummary || null;
+    },
+    staleTime: 60 * 1000,
   });
 
   const stats = statsQuery.data || {
@@ -144,7 +155,8 @@ export const UserDashboard = () => {
         </div>
 
         {/* Storage & Upload Progress */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2 sm:gap-3 md:gap-4 mb-3 sm:mb-4 md:mb-6">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-2 sm:gap-3 md:gap-4 mb-3 sm:mb-4 md:mb-6">
+          <ExpirySummaryCard expirySummary={expiryQuery.data} />
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">

@@ -2,9 +2,10 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { deviceAPI, userAPI, mediaAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
-import { Users, Monitor, Wifi, HardDrive, Upload, TrendingUp } from 'lucide-react';
+import { Users, Monitor, Wifi, HardDrive, Upload, TrendingUp, Store, BarChart3 } from 'lucide-react';
 import { subscribeToDeviceUpdates } from '../../services/socket';
 import { SkeletonStats, SkeletonCard } from '../../components/ui/Skeleton';
+import { ExpirySummaryCard } from '../../components/ExpirySummaryCard';
 
 export const AdminDashboard = () => {
   const queryClient = useQueryClient();
@@ -35,6 +36,30 @@ export const AdminDashboard = () => {
         recentUploads: media.slice(0, 5),
       };
     },
+  });
+
+  // Expiry rollup — same scoped filter as the devices list (all devices for admin).
+  const expiryQuery = useQuery({
+    queryKey: ['admin-expiry-summary'],
+    queryFn: async () => {
+      const response = await deviceAPI.getDevices({ page: 1, limit: 1 });
+      return response.data?.expirySummary || null;
+    },
+    staleTime: 60 * 1000,
+  });
+
+  // Dealer plan-usage rollup (per-mode device caps across each tree).
+  const dealersUsageQuery = useQuery({
+    queryKey: ['admin-dealers-usage'],
+    queryFn: async () => (await userAPI.getDealersUsage()).data,
+    staleTime: 60 * 1000,
+  });
+
+  // Platform-wide device distribution per mode (admin dashboard chart).
+  const modeDistQuery = useQuery({
+    queryKey: ['admin-mode-distribution'],
+    queryFn: async () => (await deviceAPI.getModeDistribution()).data,
+    staleTime: 60 * 1000,
   });
 
   const stats = statsQuery.data || {
@@ -140,7 +165,8 @@ export const AdminDashboard = () => {
         </div>
 
         {/* Additional Stats */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 mb-3 sm:mb-4">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 mb-3 sm:mb-4">
+          <ExpirySummaryCard expirySummary={expiryQuery.data} />
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
@@ -197,6 +223,107 @@ export const AdminDashboard = () => {
             </CardContent>
           </Card>
         </div>
+
+        {/* Mode-wise Device Distribution */}
+        <Card className="mb-3 sm:mb-4">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
+              <BarChart3 className="w-4 h-4 sm:w-5 sm:h-5" />
+              Device Distribution by Mode
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {(() => {
+              const dist: any[] = modeDistQuery.data?.distribution || [];
+              const maxTotal = Math.max(1, ...dist.map((d) => d.total));
+              const MODE_COLORS: Record<string, string> = {
+                lan: 'bg-sky-500', cloud: 'bg-indigo-500', multi: 'bg-violet-500', usb: 'bg-amber-500', adminOnly: 'bg-rose-500',
+              };
+              return dist.every((d) => d.total === 0) ? (
+                <div className="text-center py-4 text-gray-500 text-sm">No devices yet</div>
+              ) : (
+                <div className="space-y-2.5">
+                  {dist.map((d) => (
+                    <div key={d.mode} className="flex items-center gap-3">
+                      <div className="w-20 sm:w-24 text-xs sm:text-sm font-medium text-gray-700 capitalize shrink-0">
+                        {d.mode === 'adminOnly' ? 'Admin Only' : d.mode}
+                      </div>
+                      <div className="flex-1 bg-gray-100 rounded-full h-5 sm:h-6 overflow-hidden relative">
+                        <div
+                          className={`h-full rounded-full ${MODE_COLORS[d.mode] || 'bg-gray-400'} transition-all`}
+                          style={{ width: `${(d.total / maxTotal) * 100}%` }}
+                        />
+                        <span className="absolute inset-0 flex items-center px-2 text-[10px] sm:text-xs font-semibold text-white drop-shadow">
+                          {d.total > 0 ? `${d.total} (${Math.round((d.total / (modeDistQuery.data?.total || 1)) * 100)}%)` : ''}
+                        </span>
+                      </div>
+                      <div className="text-[10px] sm:text-xs text-gray-500 shrink-0 w-24 sm:w-32 text-right">
+                        {d.online} online · {d.activated} active
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </CardContent>
+        </Card>
+
+        {/* Dealers Overview */}
+        {(dealersUsageQuery.data?.data || []).length > 0 && (
+          <Card className="mb-3 sm:mb-4">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
+                <Store className="w-4 h-4 sm:w-5 sm:h-5" />
+                Dealers Overview
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs sm:text-sm">
+                  <thead className="text-gray-500 border-b">
+                    <tr>
+                      <th className="text-left py-2 pr-3 font-medium">Dealer</th>
+                      <th className="text-left py-2 pr-3 font-medium">Customers</th>
+                      <th className="text-left py-2 pr-3 font-medium">Devices</th>
+                      <th className="text-left py-2 font-medium">Mode Usage (used/limit)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {dealersUsageQuery.data.data.map((d: any) => (
+                      <tr key={d.id}>
+                        <td className="py-2 pr-3">
+                          <div className="font-medium text-gray-900">{d.businessName || d.email}</div>
+                          <div className="text-gray-400 text-[10px] sm:text-xs">{d.email}</div>
+                        </td>
+                        <td className="py-2 pr-3 text-gray-700">{d.customers.used}/{d.customers.limit || '∞'}</td>
+                        <td className="py-2 pr-3 text-gray-700">{d.devices.used}/{d.devices.limit || '∞'}</td>
+                        <td className="py-2">
+                          <div className="flex flex-wrap gap-1">
+                            {d.modes.map((m: any) => (
+                              <span
+                                key={m.mode}
+                                className={`px-1.5 py-0.5 rounded text-[10px] sm:text-xs font-mono ${
+                                  m.limit > 0 && m.used >= m.limit
+                                    ? 'bg-red-100 text-red-700'
+                                    : m.limit > 0 && m.used >= m.limit * 0.8
+                                      ? 'bg-amber-100 text-amber-700'
+                                      : 'bg-gray-100 text-gray-600'
+                                }`}
+                                title={`${m.mode}: ${m.used}/${m.limit}`}
+                              >
+                                {m.mode}:{m.used}/{m.limit}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* System Health */}
         <Card>

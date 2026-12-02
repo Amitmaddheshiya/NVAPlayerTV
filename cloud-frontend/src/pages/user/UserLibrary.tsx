@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { mediaAPI, configAPI, userAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
@@ -22,6 +22,7 @@ export const UserLibrary = () => {
   const [showNewFolder, setShowNewFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [editingFolder, setEditingFolder] = useState<string | null>(null);
   const [editingFolderName, setEditingFolderName] = useState('');
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
@@ -98,6 +99,19 @@ export const UserLibrary = () => {
   const folders: { name: string; count: number }[] = mediaQuery.data?.folders || [];
   const filteredMedia = mediaList;
   const loading = mediaQuery.isLoading;
+
+  // Debounce search input (400ms) — every keystroke must not fire an API call.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchTerm(searchInput), 400);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // Reset to page 1 when filters change — a filtered result set can otherwise
+  // leave the user on an out-of-range page showing "no files".
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, typeFilter, currentFolder]);
+
   const totalMedia = mediaQuery.data?.total || 0;
   const totalPages = mediaQuery.data?.totalPages || 0;
   const storageUsed = storageQuery.data?.storageUsed || 0;
@@ -572,8 +586,8 @@ export const UserLibrary = () => {
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-3 h-3 sm:w-4 sm:h-4 text-gray-400" />
                   <Input
                     placeholder={`Search files in ${currentFolder ? `"${currentFolder}"` : 'Root'}...`}
-                    value={searchTerm}
-                    onChange={(e) => setSearchTerm(e.target.value)}
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
                     className="pl-10 text-xs sm:text-sm w-full"
                   />
                 </div>

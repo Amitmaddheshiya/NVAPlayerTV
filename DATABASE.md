@@ -30,6 +30,12 @@ TV devices. Key fields:
 - `configHistory` — last 2 configs (rollback)
 - `cacheInfo` — `configVersion`, `lastSyncTime`, `cachedMedia`,
   `totalCacheSize`
+- `expiryPlan` — '7d'|'30d'|'3m'|'6m'|'1y'|'never' (default 'never')
+- `expiresAt` / `graceEndsAt` — expiry date and hard enforcement date
+  (expiresAt + graceDays); both null for 'never'
+- `graceDays` — grace period after expiry before auto-deactivation
+  (default 3, max 30)
+- `deactivatedReason` — 'expired' (auto) | 'manual' | null
 - `health` — heartbeat state, `cloudSync` status (pending/ready/failed,
   media counts, storage bytes)
 - `status`, `lastSeen`, `appVersion`, `storage`, `location`,
@@ -58,7 +64,8 @@ Admin/security audit trail. TTL index on `timestamp` — **90 days**
 auto-delete. `action` values: `upload_media`, `delete_media`,
 `configure_device`, `assign_device`, `unassign_device`, `delete_device`,
 `create_user`, `update_user` (role changes log `previousRole`/`newRole`),
-`delete_user`, `create_group`, `update_group`, `delete_group`.
+`delete_user`, `create_group`, `update_group`, `delete_group`,
+`device_expired` (auto-expiry sweep; `ipAddress='system'`).
 
 ### `globalconfigs`
 Singleton app config: upload limits, APK version/url, feature flags.
@@ -79,6 +86,8 @@ Quota fields (all admin-tunable via `PUT /api/config`):
 | `groups` | `{devices: 1}` multikey | batch schedule sync, group device lookup |
 | `devices` | `{updatedAt: -1}` | device list sorting |
 | `devices` | `{assignedUserId: 1, updatedAt: -1}` | non-admin device lists |
+| `devices` | `{expiresAt: 1}` | expiry list sort/filter |
+| `devices` | `{graceEndsAt: 1, activated: 1}` | hourly expiry sweep job |
 | `auditlogs` | `{timestamp: 1}` TTL 90d | retention |
 
 Verify after deploy:

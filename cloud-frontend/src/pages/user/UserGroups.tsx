@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { deviceAPI, groupAPI } from '../../services/api';
@@ -17,8 +17,21 @@ export const UserGroups = ({ ownerId, basePath }: { ownerId?: string; basePath?:
   const [showForm, setShowForm] = useState(false);
   const [editingGroup, setEditingGroup] = useState<any>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const groupsPerPage = 10;
+
+  // Debounce search input (400ms) — every keystroke must not fire an API call.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchTerm(searchInput), 400);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // Reset to page 1 when the search changes — a filtered result set can
+  // otherwise leave the user on an out-of-range page showing "no groups".
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm]);
 
   const groupsQuery = useQuery({
     queryKey: ['user-groups', currentPage, searchTerm, ownerId],
@@ -253,8 +266,8 @@ export const UserGroups = ({ ownerId, basePath }: { ownerId?: string; basePath?:
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-3 h-3 sm:w-4 sm:h-4 text-gray-400" />
             <Input
               placeholder="Search groups..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
               className="pl-9 sm:pl-10 text-[10px] sm:text-xs"
             />
           </div>

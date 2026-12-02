@@ -73,9 +73,15 @@ export const auth = async (req: AuthRequest, res: Response, next: NextFunction):
       return;
     }
 
-    const user = await User.findById(decoded.userId).select('role parentId permissions resourceAccess');
+    const user = await User.findById(decoded.userId).select('role parentId permissions resourceAccess suspended');
     if (!user || user.role !== decoded.role) {
       res.status(401).json({ error: 'User session is no longer valid' });
+      return;
+    }
+    // Suspended accounts lose API access immediately — existing JWTs die here
+    // even though they remain cryptographically valid until expiry.
+    if ((user as any).suspended) {
+      res.status(403).json({ error: 'This account has been suspended. Contact your administrator.' });
       return;
     }
     req.userId = decoded.userId;

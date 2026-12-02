@@ -162,6 +162,30 @@ export const cacheDel = async (key: string): Promise<boolean> => {
   }
 };
 
+/**
+ * Atomic increment with TTL. Sets the expiry only when the key is new
+ * (count === 1) so the window slides from the first event, not the last.
+ * Falls back to a read-modify-write on the memory layer when Redis is down —
+ * approximate but sufficient for rate/threshold tracking.
+ */
+export const cacheIncr = async (key: string, ttlSeconds: number): Promise<number> => {
+  try {
+    const client = await getRedisClient();
+    if (client) {
+      const count = await client.incr(key);
+      if (count === 1) await client.expire(key, ttlSeconds);
+      return count;
+    }
+  } catch (error) {
+    console.error('Cache incr error:', error);
+  }
+  // Memory fallback — not atomic across processes, fine for single-instance.
+  const existing = memoryGet(key);
+  const next = (existing ? parseInt(existing, 10) || 0 : 0) + 1;
+  memorySet(key, String(next), ttlSeconds);
+  return next;
+};
+
 export const cacheDelPattern = async (pattern: string): Promise<boolean> => {
   memoryDelPattern(pattern);
   try {

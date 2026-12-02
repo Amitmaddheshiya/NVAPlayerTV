@@ -5,6 +5,7 @@ import env from '../config/env';
 import Device from '../models/Device';
 import User from '../models/User';
 import { verifyDeviceToken } from '../middleware/auth.middleware';
+import { getDealerScopeUserIds } from '../utils/dealerScope';
 import { cacheDelPattern } from '../config/redis';
 
 let io: SocketIOServer;
@@ -28,7 +29,7 @@ export const initializeSocket = (httpServer: HTTPServer): void => {
           const verifiedDeviceId = await verifyDeviceToken(token, decoded.deviceId);
           if (!verifiedDeviceId) throw new Error('Device is inactive or unauthorized');
           socket.data.identity = { role: 'device', deviceId: verifiedDeviceId };
-        } else if ((decoded.role === 'admin' || decoded.role === 'user' || decoded.role === 'sub-user') && decoded.userId) {
+        } else if ((decoded.role === 'admin' || decoded.role === 'user' || decoded.role === 'sub-user' || decoded.role === 'dealer') && decoded.userId) {
           const user = await User.findById(decoded.userId).select('role parentId');
           if (!user || user.role !== decoded.role) throw new Error('User is inactive or unauthorized');
           socket.data.identity = { role: user.role, userId: String(user._id), parentId: user.parentId ? String(user.parentId) : undefined };
@@ -49,6 +50,20 @@ export const initializeSocket = (httpServer: HTTPServer): void => {
       socket.join(`user:${identity.userId}`);
       // Sub-users share the parent account's device/group event stream.
       if (identity.parentId) socket.join(`user:${identity.parentId}`);
+    }
+    if (identity.role === 'dealer' && identity.userId) {
+      socket.join(`dealer:${identity.userId}`);
+      // Dealers see the same device/emergency stream as every customer in
+      // their tree — join each scoped account's user room so existing
+      // fan-out (heartbeat, emergency) reaches them without new emitters.
+      void (async () => {
+        try {
+          const scopeIds = await getDealerScopeUserIds(identity.userId!);
+          for (const id of scopeIds) socket.join(`user:${id}`);
+        } catch (error) {
+          console.error(`Dealer socket scope join failed for ${identity.userId}:`, error);
+        }
+      })();
     }
     if (identity.role === 'device' && identity.deviceId) socket.join(`device:${identity.deviceId}`);
 

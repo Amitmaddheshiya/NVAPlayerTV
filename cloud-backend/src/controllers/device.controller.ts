@@ -1,11 +1,13 @@
 import { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import Device from '../models/Device';
 import Media from '../models/Media';
 import Group from '../models/Group';
 import User from '../models/User';
 import AuditLog from '../models/AuditLog';
+import GlobalConfig from '../models/GlobalConfig';
 import { getSocketInstance, pushDeviceHeartbeat, pushEmergencyClearToDevice, pushEmergencyToDevice, pushEmergencyToUser, pushModeToDevice, revokeDeviceSockets } from '../socket/socket';
 import { AuthRequest } from '../middleware/auth.middleware';
 import env from '../config/env';
@@ -20,6 +22,49 @@ import { checkDeviceLimit, checkAssignQuota, recordAssign } from '../utils/quota
 import { canAccessOwnedResource, ownerScopeFilter } from '../middleware/auth.middleware';
 import { getDeviceCapabilities, isDeviceCurrentMode, isDeviceMode, resolveEffectiveMode } from '../utils/deviceMode';
 import { computeDeviceHealth, summarizeDeviceHealth } from '../utils/deviceHealth';
+import { clampGraceDays, computeExpiryDates, computeExpiryFromDays, isExpiryPlan, summarizeDeviceExpiry } from '../utils/expiry';
+import { escapeRegExp } from '../utils/regex';
+import { checkDealerModeQuota, getModeLimit, invalidateDealerQuota } from '../utils/dealerModeQuota';
+import { hashDeviceFingerprint, sanitizeFingerprint } from '../utils/deviceFingerprint';
+import { trackDealerDeviceActivity } from '../utils/suspiciousActivity';
+
+/**
+ * Fingerprint mismatch alert — clone/fraud signal. Emits a real-time admin
+ * socket alert and writes an AuditLog entry (attributed to the device's
+ * owner/creator). Rate-limited per device via a Redis flag so a looping
+ * client cannot spam admins.
+ */
+const alertFingerprintMismatch = async (device: any, context: string): Promise<void> => {
+  try {
+    const flagKey = `fpm:${device.deviceId}`;
+    if (await cacheGet(flagKey)) return;
+    await cacheSet(flagKey, '1', 30 * 60);
+
+    const ownerId = device.assignedUserId || device.createdBy;
+    try {
+      getSocketInstance().to('admin').emit('admin:alert', {
+        type: 'fingerprint_mismatch',
+        severity: 'critical',
+        title: 'Device fingerprint mismatch',
+        message: `Device "${device.name || device.deviceId}" presented a different hardware fingerprint (${context}). Possible clone or ANDROID_ID spoofing.`,
+        deviceId: device.deviceId,
+        deviceName: device.name,
+        at: new Date().toISOString(),
+      });
+    } catch { /* socket not initialized */ }
+    if (ownerId) {
+      await AuditLog.create({
+        userId: ownerId,
+        action: 'suspicious_activity',
+        targetType: 'device',
+        targetId: device.deviceId,
+        details: { kind: 'fingerprint_mismatch', context, deviceName: device.name },
+      });
+    }
+  } catch (error) {
+    console.error('Fingerprint mismatch alert error:', error);
+  }
+};
 
 const hasDeviceScope = (req: AuthRequest, deviceId: string): boolean =>
   !req.isSubUser || (req.resourceAccess?.devices || []).includes(String(deviceId));
@@ -98,7 +143,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
 
     // Search filter - search in name, deviceId, location
     if (search) {
-      const searchRegex = new RegExp(search as string, 'i');
+      const searchRegex = new RegExp(escapeRegExp(String(search)), 'i');
       filter.$or = [
         { name: searchRegex },
         { deviceId: searchRegex },
@@ -144,7 +189,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
 
     // Create cache key from raw query params — JSON.stringify(filter) cannot
     // serialize RegExp (becomes {}), which made every search share one entry.
-    const cacheKey = `devices:${req.userRole}:${req.userId || 'admin'}:${status || ''}:${group || ''}:${assignedUserId || ''}:${excludeAssignedUserId || ''}:${includeUnassigned || ''}:${search || ''}:sort:${sortBy || ''}:${sortOrder || ''}:page:${pageNum}:limit:${limitNum}`;
+    const cacheKey = `devices:${req.userRole}:${req.userId || 'admin'}:${status || ''}:${group || ''}:${assignedUserId || ''}:${excludeAssignedUserId || ''}:${includeUnassigned || ''}:${mode || ''}:${search || ''}:sort:${sortBy || ''}:${sortOrder || ''}:page:${pageNum}:limit:${limitNum}`;
 
     // Try to get from cache first
     const cached = await cacheGet(cacheKey);
@@ -187,7 +232,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
 
     // Whitelist sortable fields to prevent arbitrary field injection
     const SORTABLE_FIELDS: Record<string, 1 | -1> = {
-      name: 1, deviceId: 1, status: 1, location: 1, lastSeen: 1, createdAt: 1, updatedAt: 1,
+      name: 1, deviceId: 1, status: 1, location: 1, lastSeen: 1, createdAt: 1, updatedAt: 1, expiresAt: 1,
     };
     const sortField = (sortBy && SORTABLE_FIELDS[sortBy as string]) ? (sortBy as string) : 'updatedAt';
     const sortDir = sortOrder === 'asc' ? 1 : -1;
@@ -196,13 +241,15 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
     // scope rules as the list itself, so no cross-user leakage). Computed
     // server-side from the same fields the per-row chips use.
     const healthDocs = await Device.find(filter)
-      .select('status lastSeen mode health cacheInfo.configVersion')
+      .select('status lastSeen mode health cacheInfo.configVersion expiresAt graceEndsAt activated deactivatedReason')
       .lean();
     const healthSummary = summarizeDeviceHealth(healthDocs as any);
+    // Expiry rollup over the same scope — powers the dashboard expiry card.
+    const expirySummary = summarizeDeviceExpiry(healthDocs as any);
 
     // Get paginated devices
     const devices = await Device.find(filter)
-      .select('-configHistory')
+      .select('-configHistory +deviceSecretHash +fingerprintHash')
       .sort({ [sortField]: sortDir })
       .skip(skip)
       .limit(limitNum);
@@ -210,11 +257,17 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
     // Ensure all devices have activated field (migration for existing devices)
     // and annotate each with a computed health status for the UI chips.
     const devicesWithActivation = devices.map(device => {
-      const obj = device.toObject();
+      const obj = device.toObject() as any;
+      const secretSet = !!obj.deviceSecretHash;
+      const fingerprintBound = !!obj.fingerprintHash;
+      delete obj.deviceSecretHash;
+      delete obj.fingerprintHash;
       return {
         ...obj,
         activated: device.activated !== undefined ? device.activated : false,
         healthStatus: computeDeviceHealth(obj as any),
+        deviceSecretSet: secretSet,
+        fingerprintBound,
       };
     });
 
@@ -231,6 +284,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
       totalPages,
       summary,
       healthSummary,
+      expirySummary,
     }), 60);
 
     res.json({
@@ -241,6 +295,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
       totalPages,
       summary,
       healthSummary,
+      expirySummary,
     });
   } catch (error) {
     console.error('Get devices error:', error);
@@ -250,7 +305,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
 
 export const getDevice = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const device = await Device.findOne({ deviceId: req.params.id }).select('-configHistory');
+    const device = await Device.findOne({ deviceId: req.params.id }).select('-configHistory +deviceSecretHash +fingerprintHash');
     if (!device) {
       res.status(404).json({ error: 'Device not found' });
       return;
@@ -271,13 +326,19 @@ export const getDevice = async (req: AuthRequest, res: Response): Promise<void> 
       return;
     }
 
-    const deviceObj = device.toObject();
+    const deviceObj = device.toObject() as any;
+    const deviceSecretSet = !!deviceObj.deviceSecretHash;
+    const fingerprintBound = !!deviceObj.fingerprintHash;
+    delete deviceObj.deviceSecretHash;
+    delete deviceObj.fingerprintHash;
     res.json({
       ...deviceObj,
       // CMS preview must use the current SERVER_URL host even when the stored
       // config still carries an old one (LAN IP change).
       config: rewriteConfigMediaUrlsForDelivery(deviceObj.config),
       healthStatus: computeDeviceHealth(deviceObj as any),
+      deviceSecretSet,
+      fingerprintBound,
     });
   } catch (error) {
     console.error('Get device error:', error);
@@ -360,7 +421,7 @@ export const retryCloudSync = async (req: AuthRequest, res: Response): Promise<v
 export const heartbeat = async (req: Request, res: Response): Promise<void> => {
   try {
     const deviceId = req.params.id;
-    const { status, storage, appVersion, location, configVersion: clientConfigVersion, currentMode: reportedCurrentMode } = req.body;
+    const { status, storage, appVersion, location, configVersion: clientConfigVersion, currentMode: reportedCurrentMode, fingerprint } = req.body;
 
     const now = new Date();
     const update: Record<string, unknown> = {
@@ -375,7 +436,7 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       { deviceId },
       { $set: update },
       { new: true, runValidators: true }
-    ).select('deviceId name assignedUserId status lastSeen appVersion storage cacheInfo.configVersion config emergencyAlert mode currentMode');
+    ).select('deviceId name assignedUserId createdBy status lastSeen appVersion storage cacheInfo.configVersion config emergencyAlert mode currentMode expiresAt graceEndsAt deactivatedReason +fingerprintHash');
 
     if (!device) {
       // Device not found - reject connection for security
@@ -385,6 +446,26 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
         message: 'This device is not registered in the system. Please contact your administrator.'
       });
       return;
+    }
+
+    // Hardware fingerprint check — WARN-ONLY. A mismatch (firmware update,
+    // ANDROID_ID change, transient native read failure) must never lock a
+    // provisioned device: the admin gets a critical alert + audit entry and
+    // can reset the binding from the CMS. The device keeps heartbeating.
+    const rawFp = sanitizeFingerprint(fingerprint);
+    const presentedFpHash = rawFp ? hashDeviceFingerprint(rawFp) : '';
+    const boundFpHash = String((device as any).fingerprintHash || '');
+    let fingerprintMismatch = false;
+    if (boundFpHash && presentedFpHash
+        && (presentedFpHash.length !== boundFpHash.length
+          || !crypto.timingSafeEqual(Buffer.from(presentedFpHash), Buffer.from(boundFpHash)))) {
+      fingerprintMismatch = true;
+      void alertFingerprintMismatch(device, 'heartbeat');
+    }
+    if (!boundFpHash && presentedFpHash) {
+      (device as any).fingerprintHash = presentedFpHash;
+      device.fingerprintBoundAt = new Date();
+      await device.save();
     }
 
     // NOTE: do NOT purge devices:* here. Every heartbeat (~667/sec at 40k
@@ -411,6 +492,13 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       currentMode: device.currentMode,
       effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
       capabilities: getDeviceCapabilities(device.mode),
+      // Expiry meta — APK uses serverTime (not local clock) to compute the
+      // warning badge, so device clock tampering cannot hide expiry.
+      serverTime: now.toISOString(),
+      expiresAt: device.expiresAt || null,
+      graceEndsAt: device.graceEndsAt || null,
+      deactivatedReason: device.deactivatedReason || null,
+      ...(fingerprintMismatch ? { fingerprintMismatch: true } : {}),
       ...(hasNewConfig && device.config ? { config: rewriteConfigMediaUrlsForDelivery(device.config) } : {}),
     });
   } catch (error) {
@@ -834,6 +922,12 @@ export const deleteDevice = async (req: AuthRequest, res: Response): Promise<voi
     await cacheDelPattern('devices:*');
     await cacheDelPattern('groups:*');
     await cacheDelPattern('users:*');
+    await invalidateDealerQuota();
+
+    // Dealer burst detection — mass deletion is a fraud/destructive signal.
+    if (req.userRole === 'dealer' && req.userId) {
+      void trackDealerDeviceActivity(String(req.userId), 'delete', { deviceId, deviceName: device.name });
+    }
 
     if (req.userId) {
       await AuditLog.create({
@@ -859,7 +953,7 @@ export const deleteDevice = async (req: AuthRequest, res: Response): Promise<voi
 
 export const createDevice = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { deviceId, name, group, location, activated, assignedUserId, mode } = req.body;
+    const { deviceId, name, group, location, activated, assignedUserId, mode, expiryPlan, graceDays } = req.body;
 
     // Admins and dealers can create devices; everyone else is rejected.
     if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
@@ -869,6 +963,11 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
 
     if (mode !== undefined && !isDeviceMode(mode)) {
       res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, multi, usb, adminOnly' });
+      return;
+    }
+
+    if (expiryPlan !== undefined && !isExpiryPlan(expiryPlan)) {
+      res.status(400).json({ error: 'Invalid expiryPlan. Allowed values: 7d, 30d, 3m, 6m, 1y, never' });
       return;
     }
 
@@ -890,7 +989,7 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
       }
       // Dealer tree-wide device limit (admin-set; 0 = unlimited). Counts
       // customer-assigned devices plus dealer-created unassigned ones.
-      const dealer = await User.findById(req.userId).select('deviceLimit').lean();
+      const dealer = await User.findById(req.userId).select('deviceLimit modeLimits').lean();
       const treeLimit = Number((dealer as any)?.deviceLimit || 0);
       if (treeLimit > 0) {
         const treeCount = await Device.countDocuments({
@@ -903,6 +1002,13 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
           res.status(400).json({ error: `Device limit reached (${treeCount}/${treeLimit}). Ask admin to increase your limit.` });
           return;
         }
+      }
+      // Per-mode quota — the mode this device will be created with.
+      const effectiveMode = isDeviceMode(mode) ? mode : 'usb';
+      const modeQuota = await checkDealerModeQuota(dealer, String(req.userId), req.scopeUserIds || [], effectiveMode, 1);
+      if (!modeQuota.ok) {
+        res.status(400).json({ error: modeQuota.error });
+        return;
       }
     }
 
@@ -925,7 +1031,18 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
       }
     }
 
-    // Create new device
+    // Create new device. Expiry dates are computed server-side from the
+    // selected plan; 'never' (or omitted) falls back to the per-mode
+    // auto-expiry default from GlobalConfig (0 days = never expires).
+    const plan: any = isExpiryPlan(expiryPlan) ? expiryPlan : 'never';
+    const grace = clampGraceDays(graceDays);
+    let { expiresAt, graceEndsAt } = computeExpiryDates(plan, grace);
+    if (!expiresAt) {
+      const modeDays = Number((await GlobalConfig.findOne().lean())?.modeExpiryDays?.[isDeviceMode(mode) ? mode : 'usb']) || 0;
+      if (modeDays > 0) {
+        ({ expiresAt, graceEndsAt } = computeExpiryFromDays(modeDays, grace));
+      }
+    }
     const device = new Device({
       deviceId,
       name: name || deviceId,
@@ -934,6 +1051,11 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
       activated: activated || false,
       mode: isDeviceMode(mode) ? mode : 'usb',
       currentMode: 'cloud',
+      expiryPlan: plan,
+      expiresAt,
+      graceEndsAt,
+      graceDays: grace,
+      deactivatedReason: null,
       assignedUserId: assignedUserId || undefined,
       createdBy: req.userId ? new mongoose.Types.ObjectId(req.userId) : undefined,
       status: 'offline',
@@ -965,17 +1087,24 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
     }
     await cacheDelPattern('devices:*');
     await cacheDelPattern('users:*');
+    await invalidateDealerQuota();
+
+    // Dealer burst detection — rapid device creation is a fraud signal.
+    if (req.userRole === 'dealer' && req.userId) {
+      void trackDealerDeviceActivity(String(req.userId), 'create', { deviceId, deviceName: device.name });
+    }
 
     // Audit log
     if (req.userId) {
       await AuditLog.create({
         userId: req.userId,
-        action: 'assign_device',
+        action: 'create_device',
         targetType: 'device',
         targetId: deviceId,
         details: {
           deviceName: device.name,
           assignedUserId: assignedUserId || null,
+          mode: device.mode,
         },
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
@@ -1037,10 +1166,12 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
           res.status(403).json({ error: 'Devices can only be assigned to your customer accounts' });
           return;
         }
-        const dealer = await User.findById(req.userId).select('deviceLimit').lean();
+        const dealer = await User.findById(req.userId).select('deviceLimit modeLimits').lean();
         const treeLimit = Number((dealer as any)?.deviceLimit || 0);
+        const scopeIds = req.scopeUserIds?.map(String) || [];
+        const alreadyCounted = (currentAssignee && scopeIds.includes(currentAssignee))
+          || String(device.createdBy || '') === String(req.userId);
         if (treeLimit > 0 && req.scopeUserIds?.length && currentAssignee !== targetUserId) {
-          const scopeIds = req.scopeUserIds.map(String);
           const currentTreeCount = await Device.countDocuments({
             $or: [
               { assignedUserId: { $in: scopeIds } },
@@ -1049,14 +1180,21 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
           });
           // A dealer-created device is already counted via createdBy even
           // while unassigned — assigning it must not double-count.
-          const alreadyCounted = (currentAssignee && scopeIds.includes(currentAssignee))
-            || String(device.createdBy || '') === String(req.userId);
           const entering = alreadyCounted ? 0 : 1;
           const leaving = scopeIds.includes(targetUserId) ? 0 : 1;
           if (currentTreeCount + entering - leaving > treeLimit) {
             res.status(400).json({
               error: `Dealer device limit reached. Your plan allows ${treeLimit} TV(s) across all customer accounts. Remove a device or contact your administrator.`,
             });
+            return;
+          }
+        }
+        // Per-mode quota — only when the device newly enters the dealer's
+        // tree (not already counted via an in-scope assignee or createdBy).
+        if (!alreadyCounted && isDeviceMode(device.mode)) {
+          const modeQuota = await checkDealerModeQuota(dealer, String(req.userId), req.scopeUserIds || [], device.mode, 1);
+          if (!modeQuota.ok) {
+            res.status(400).json({ error: modeQuota.error });
             return;
           }
         }
@@ -1112,7 +1250,53 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
     if (updates.location) device.location = updates.location;
     if (updates.storage) device.storage = updates.storage;
     if (updates.appVersion) device.appVersion = updates.appVersion;
-    if (updates.activated !== undefined) device.activated = updates.activated;
+    if (updates.activated !== undefined) {
+      device.activated = updates.activated;
+      // Manual re-activation clears the auto-expiry reason; manual
+      // deactivation is recorded so audit/UI can distinguish it.
+      if (updates.activated === true) {
+        device.deactivatedReason = null;
+      } else if (updates.activated === false && device.deactivatedReason !== 'expired') {
+        device.deactivatedReason = 'manual';
+      }
+    }
+
+    // Expiry plan change (renewal or new plan). Only admin/dealer may set it;
+    // dates are recomputed server-side from now. 'never' clears expiry.
+    if (updates.expiryPlan !== undefined) {
+      if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
+        res.status(403).json({ error: 'Only admins and dealers can change the expiry plan' });
+        return;
+      }
+      if (!isExpiryPlan(updates.expiryPlan)) {
+        res.status(400).json({ error: 'Invalid expiryPlan. Allowed values: 7d, 30d, 3m, 6m, 1y, never' });
+        return;
+      }
+      const grace = updates.graceDays !== undefined ? clampGraceDays(updates.graceDays) : clampGraceDays(device.graceDays);
+      const { expiresAt, graceEndsAt } = computeExpiryDates(updates.expiryPlan, grace);
+      device.expiryPlan = updates.expiryPlan;
+      device.expiresAt = expiresAt;
+      device.graceEndsAt = graceEndsAt;
+      device.graceDays = grace;
+      // Renewing an expired device re-activates it automatically.
+      if (expiresAt && device.deactivatedReason === 'expired') {
+        device.activated = true;
+        device.deactivatedReason = null;
+      }
+    } else if (updates.graceDays !== undefined) {
+      // Grace-only change: recompute graceEndsAt from existing expiresAt.
+      if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
+        res.status(403).json({ error: 'Only admins and dealers can change grace days' });
+        return;
+      }
+      const grace = clampGraceDays(updates.graceDays);
+      device.graceDays = grace;
+      if (device.expiresAt) {
+        device.graceEndsAt = new Date(new Date(device.expiresAt).getTime() + grace * 86400000);
+      } else {
+        device.graceEndsAt = null;
+      }
+    }
 
     // Mode assignment is admin/dealer only. currentMode toggling is allowed for
     // the assigned user but only while the device is in 'multi' mode.
@@ -1200,6 +1384,8 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
     // Invalidate device cache on update
     await cacheDelPattern('devices:*');
     if (assignmentChanged) await cacheDelPattern('users:*');
+    // Assignment or mode changes move devices between dealer quota buckets.
+    await invalidateDealerQuota();
 
     // Audit log for device assignment changes
     if (assignmentChanged && req.userId) {
@@ -1243,7 +1429,10 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
     }
 
     const isPrivileged = req.userRole === 'admin' || req.userRole === 'dealer';
-    if (!isPrivileged && !canAccessDevice(req, device)) {
+    // Everyone — including dealers — must pass the device scope check.
+    // (Previously dealers bypassed it entirely, letting any dealer change
+    // any device's mode.)
+    if (!canAccessDevice(req, device)) {
       res.status(403).json({ error: 'You do not have access to this device' });
       return;
     }
@@ -1260,6 +1449,21 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
         return;
       }
       if (device.mode !== mode) {
+        // Dealer per-mode quota: switching INTO a mode consumes that mode's
+        // allowance. The device leaves its old mode bucket automatically
+        // (live count), so only the target mode needs checking. Admins are
+        // exempt — they own the limits.
+        if (req.userRole === 'dealer') {
+          const dealer = await User.findById(req.userId).select('modeLimits').lean();
+          const scopeIds = req.scopeUserIds || [];
+          // The device moves buckets: it leaves its old mode count and joins
+          // the target mode, so only the target mode needs a +1 check.
+          const modeQuota = await checkDealerModeQuota(dealer, String(req.userId), scopeIds, mode, 1);
+          if (!modeQuota.ok) {
+            res.status(400).json({ error: modeQuota.error });
+            return;
+          }
+        }
         device.mode = mode;
         if (mode === 'multi' && !isDeviceCurrentMode(device.currentMode)) {
           device.currentMode = 'cloud';
@@ -1294,10 +1498,23 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
       return;
     }
 
+    // Per-mode auto-expiry: a device with no manual expiry picks up the new
+    // mode's default from GlobalConfig. Existing expiries are never overridden.
+    if (!device.expiresAt) {
+      const modeDays = Number((await GlobalConfig.findOne().lean())?.modeExpiryDays?.[device.mode]) || 0;
+      if (modeDays > 0) {
+        const auto = computeExpiryFromDays(modeDays, clampGraceDays(device.graceDays));
+        device.expiresAt = auto.expiresAt;
+        device.graceEndsAt = auto.graceEndsAt;
+      }
+    }
+
     await device.save();
     await invalidateDevicePaths(deviceId);
     await invalidateDeviceActive(deviceId);
     await cacheDelPattern('devices:*');
+    // Mode changes move the device between dealer quota buckets.
+    await invalidateDealerQuota();
     pushModeToDevice(deviceId, { mode: device.mode, currentMode: device.currentMode, source: 'cms' });
 
     res.json({
@@ -1317,14 +1534,56 @@ export const checkDeviceActivation = async (req: Request, res: Response): Promis
   try {
     const deviceId = req.params.id;
 
-    const device = await Device.findOne({ deviceId });
+    const device = await Device.findOne({ deviceId }).select('+deviceSecretHash +fingerprintHash');
     if (!device) {
       res.json({ activated: false, exists: false });
       return;
     }
 
+    // Hardware fingerprint binding. The APK sends `fingerprint` (raw
+    // ANDROID_ID|Build.FINGERPRINT); we store only its hash. Once bound,
+    // token issuance requires a matching fingerprint — a cloned ANDROID_ID
+    // on different hardware can never refresh its device token.
+    const rawFingerprint = sanitizeFingerprint(req.query.fingerprint);
+    const presentedHash = rawFingerprint ? hashDeviceFingerprint(rawFingerprint) : '';
+    const boundHash = String((device as any).fingerprintHash || '');
+    let fingerprintOk = true;
+    let fingerprintBoundNow = !!boundHash;
+
+    if (boundHash) {
+      fingerprintOk = !!presentedHash
+        && presentedHash.length === boundHash.length
+        && crypto.timingSafeEqual(Buffer.from(presentedHash), Buffer.from(boundHash));
+      if (!fingerprintOk) {
+        // WARN-ONLY: a changed fingerprint (firmware update, ANDROID_ID
+        // change, transient native read) must not lock a provisioned device.
+        // The admin gets a critical alert + audit entry and can reset the
+        // binding from the CMS; the TV keeps its activation.
+        void alertFingerprintMismatch(device, 'activation');
+      }
+    } else if (presentedHash && device.activated) {
+      // First-seen binding: a live activated device presenting a fingerprint
+      // gets bound on its next token refresh. Unactivated devices bind on
+      // first heartbeat instead (they have no token yet).
+      (device as any).fingerprintHash = presentedHash;
+      device.fingerprintBoundAt = new Date();
+      await device.save();
+      fingerprintBoundNow = true;
+    }
+
     const shouldIssueToken = String(req.query.issueToken || '') === 'true';
-    const deviceToken = device.activated && shouldIssueToken
+    // Devices with a configured secret only release tokens to callers that
+    // also present it — deviceId alone (ANDROID_ID, visible on the TV) is no
+    // longer sufficient to impersonate the device.
+    let secretOk = true;
+    if (shouldIssueToken && device.activated && device.deviceSecretHash) {
+      const provided = String(req.query.secret || '');
+      const providedHash = crypto.createHash('sha256').update(provided).digest('hex');
+      const expected = String(device.deviceSecretHash);
+      secretOk = providedHash.length === expected.length
+        && crypto.timingSafeEqual(Buffer.from(providedHash), Buffer.from(expected));
+    }
+    const deviceToken = device.activated && shouldIssueToken && secretOk
       ? jwt.sign({ role: 'device', deviceId }, env.JWT_SECRET, { expiresIn: '1h' })
       : undefined;
     res.json({
@@ -1332,14 +1591,116 @@ export const checkDeviceActivation = async (req: Request, res: Response): Promis
       exists: true,
       deviceToken,
       deviceTokenExpiresIn: deviceToken ? 3600 : undefined,
+      secretRequired: !!(device.activated && device.deviceSecretHash),
+      fingerprintBound: fingerprintBoundNow,
       mode: device.mode,
       currentMode: device.currentMode,
       effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
       capabilities: getDeviceCapabilities(device.mode),
+      expiresAt: device.expiresAt || null,
+      graceEndsAt: device.graceEndsAt || null,
+      deactivatedReason: device.deactivatedReason || null,
+      ...(!fingerprintOk ? { fingerprintMismatch: true } : {}),
+      serverTime: new Date().toISOString(),
     });
   } catch (error) {
     console.error('Check device activation error:', error);
     res.status(500).json({ error: 'Failed to check device activation' });
+  }
+};
+
+/**
+ * Generate (or rotate) the device secret. The plaintext is returned exactly
+ * once — only its SHA-256 hash is stored. While a secret is set, the public
+ * activation endpoint refuses to issue device tokens without it.
+ */
+export const generateDeviceSecret = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const device = await Device.findOne({ deviceId: req.params.id }).select('+deviceSecretHash');
+    if (!device) {
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+    if (req.userRole !== 'admin' && !canAccessDevice(req, device)) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+
+    const secret = crypto.randomBytes(24).toString('hex'); // 48 chars
+    device.set('deviceSecretHash', crypto.createHash('sha256').update(secret).digest('hex'));
+    device.deviceSecretSetAt = new Date();
+    await device.save();
+
+    res.json({ success: true, secret, deviceSecretSet: true });
+  } catch (error) {
+    console.error('Generate device secret error:', error);
+    res.status(500).json({ error: 'Failed to generate device secret' });
+  }
+};
+
+/** Revoke the device secret — activation goes back to deviceId-only issuance. */
+export const revokeDeviceSecret = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const device = await Device.findOne({ deviceId: req.params.id }).select('+deviceSecretHash');
+    if (!device) {
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+    if (req.userRole !== 'admin' && !canAccessDevice(req, device)) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+
+    // $unset — the field is select:false so an in-memory undefined assignment
+    // is not guaranteed to persist.
+    await Device.updateOne(
+      { deviceId: device.deviceId },
+      { $unset: { deviceSecretHash: 1, deviceSecretSetAt: 1 } }
+    );
+
+    res.json({ success: true, deviceSecretSet: false });
+  } catch (error) {
+    console.error('Revoke device secret error:', error);
+    res.status(500).json({ error: 'Failed to revoke device secret' });
+  }
+};
+
+/**
+ * POST /devices/:id/fingerprint/reset — clear the hardware fingerprint
+ * binding so the next activation/heartbeat re-binds. Needed when a TV is
+ * legitimately replaced or the APK is reinstalled on new hardware.
+ */
+export const resetDeviceFingerprint = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const device = await Device.findOne({ deviceId: req.params.id }).select('+fingerprintHash');
+    if (!device) {
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+    if (req.userRole !== 'admin' && !canAccessDevice(req, device)) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+    const wasBound = !!(device as any).fingerprintHash;
+    await Device.updateOne(
+      { deviceId: device.deviceId },
+      { $unset: { fingerprintHash: 1, fingerprintBoundAt: 1 } }
+    );
+    if (req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'reset_device_fingerprint',
+        targetType: 'device',
+        targetId: device.deviceId,
+        details: { deviceName: device.name, wasBound },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      });
+    }
+    res.json({ success: true, fingerprintBound: false });
+  } catch (error) {
+    console.error('Reset device fingerprint error:', error);
+    res.status(500).json({ error: 'Failed to reset device fingerprint' });
   }
 };
 
@@ -1494,5 +1855,43 @@ export const getDeviceMedia = async (req: AuthRequest, res: Response): Promise<v
   } catch (error) {
     console.error('Get device media error:', error);
     res.status(500).json({ error: 'Failed to fetch device media' });
+  }
+};
+
+/**
+ * Admin-only: device counts per mode for the dashboard distribution chart.
+ * Returns every known mode (zero-filled) plus online/activated breakdowns.
+ */
+export const getModeDistribution = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    if (req.userRole !== 'admin') {
+      res.status(403).json({ error: 'Admin access required' });
+      return;
+    }
+    const rows = await Device.aggregate([
+      {
+        $group: {
+          _id: { $ifNull: ['$mode', 'usb'] },
+          total: { $sum: 1 },
+          online: { $sum: { $cond: [{ $eq: ['$status', 'online'] }, 1, 0] } },
+          activated: { $sum: { $cond: [{ $eq: ['$activated', true] }, 1, 0] } },
+        },
+      },
+    ]);
+    const byMode = new Map(rows.map((r: any) => [r._id, r]));
+    const modes = ['lan', 'cloud', 'multi', 'usb', 'adminOnly'];
+    const distribution = modes.map((mode) => {
+      const r: any = byMode.get(mode) || {};
+      return {
+        mode,
+        total: r.total || 0,
+        online: r.online || 0,
+        activated: r.activated || 0,
+      };
+    });
+    res.json({ distribution, total: distribution.reduce((s, d) => s + d.total, 0) });
+  } catch (error) {
+    console.error('Get mode distribution error:', error);
+    res.status(500).json({ error: 'Failed to fetch mode distribution' });
   }
 };

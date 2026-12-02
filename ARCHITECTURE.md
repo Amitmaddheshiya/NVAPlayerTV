@@ -74,7 +74,14 @@ Three deployables + two data stores:
 - **Background jobs**: upload-session cleanup, index `autoIndex` on boot,
   offline-device detection (60s check, **8 min** no-heartbeat threshold —
   tolerates one missed 180s heartbeat), archived-media purge (daily), storage
-  reconciliation (`storageUsed` vs `Media.size` sum, monthly).
+  reconciliation (`storageUsed` vs `Media.size` sum, monthly), expiry sweep
+  (hourly + once after boot — deactivates devices past `graceEndsAt`,
+  revokes sockets, writes `device_expired` audit log).
+- **Device expiry**: `expiryPlan`/`expiresAt`/`graceEndsAt`/`graceDays` on
+  Device; dates computed server-side only. Heartbeat + activation responses
+  carry `serverTime` + expiry fields so the TV badge never trusts the device
+  clock. Deactivated devices fail `deviceAuth` (activated:true) → activation
+  screen.
 
 ## Cloud CMS (`cloud-frontend/`)
 

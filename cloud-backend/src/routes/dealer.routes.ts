@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { auth, dealerOnly } from '../middleware/auth.middleware';
 import {
   getDealerDashboard,
+  getDealerUsage,
   getDealerCustomers,
   getDealerUsers,
   getDealerUser,
@@ -28,6 +29,7 @@ const router = Router();
 router.use(auth, dealerOnly);
 
 router.get('/dashboard', getDealerDashboard);
+router.get('/usage', getDealerUsage);
 
 // Tree users (customers + their sub-users) — admin-parity list/detail
 router.get('/users', getDealerUsers);

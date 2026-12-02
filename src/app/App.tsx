@@ -25,6 +25,7 @@ import CloudPlayerScreen from "../player/CloudPlayerScreen";
 import ModeSelectionScreen from "../setup/ModeSelectionScreen";
 import DeviceActivationScreen, { isDeviceActivated, setDeviceActivated } from "../setup/DeviceActivationScreen";
 import { UpdatePopup } from "../components/UpdatePopup";
+import ExpiryBadge from "../components/ExpiryBadge";
 import { loadConfig, reportCloudConfigSync } from "../services/configService";
 import { addCloudDeviceAccess } from "../services/cloudMediaUrl";
 import { writeConfig } from "../utils/fileSystem";
@@ -434,6 +435,11 @@ export default function App() {
   const cloudConfigApplyQueueRef = useRef<Promise<void>>(Promise.resolve());
   const cloudConfigQueuedVersionRef = useRef(0);
   const [deviceActivated, setDeviceActivatedState] = useState<boolean | null>(null);
+  // Why the lock page is showing — drives the reason-specific message so a
+  // customer in Mumbai never sees a confusing "activation required" screen
+  // for an expired/suspended device in Delhi.
+  const [deviceLockReason, setDeviceLockReason] = useState<string | null>(null);
+  const [deviceExpiryInfo, setDeviceExpiryInfo] = useState<{ expiresAt: string | null; graceEndsAt: string | null; serverTime: string } | null>(null);
   const [deviceModeInfo, setDeviceModeInfo] = useState<DeviceModeInfo | null>(null);
   const deviceModeInfoRef = useRef<DeviceModeInfo | null>(null);
   // USB-mode devices are storage-only: CMS slides never play and the
@@ -881,6 +887,7 @@ export default function App() {
       // Handle device not registered event from cloud service
       on('device:not_registered', () => {
         console.log('=== APP: Device not registered, showing activation screen ===');
+        setDeviceLockReason('not_registered');
         setDeviceActivatedState(false);
         // Mark the mode record unregistered too so every managed mode
         // (usb/lan/cloud/adminOnly) falls back to the lock page, not just
@@ -888,8 +895,9 @@ export default function App() {
         setDeviceModeInfo((prev) => (prev ? { ...prev, exists: false, activated: false } : prev));
       });
 
-      on('device:deactivated', async () => {
+      on('device:deactivated', async (payload: any) => {
         await setDeviceActivated(false);
+        setDeviceLockReason(String(payload?.deactivatedReason || 'deactivated'));
         setDeviceActivatedState(false);
         setDeviceModeInfo((prev) => (prev ? { ...prev, activated: false } : prev));
       });
@@ -948,6 +956,22 @@ export default function App() {
       on('emergency:alert:clear', () => {
         console.log('Emergency alert cleared remotely in App');
         clearEmergencyAlertState(false);
+      });
+
+      // Subscription expiry meta from heartbeat/activation responses. The TV
+      // badge uses serverTime so a wrong device clock cannot hide expiry.
+      on('device:expiry', (info: any) => {
+        setDeviceExpiryInfo(info || null);
+      });
+      on('device:reactivated', async () => {
+        // Renewal cleared the deactivated flag — restore playback immediately
+        // instead of leaving the lock page up until the next poll.
+        await setDeviceActivated(true);
+        setDeviceActivatedState(true);
+        setDeviceLockReason(null);
+        setDeviceModeInfo((prev) => (prev ? { ...prev, activated: true } : prev));
+        // Refresh expiry meta on next beat.
+        setDeviceExpiryInfo(cloudService.getExpiryInfo());
       });
     };
 
@@ -1240,7 +1264,10 @@ export default function App() {
           // Device is activated in cloud - save to local storage
           if (!effectActive) return;
           await setDeviceActivated(true);
-          if (effectActive) setDeviceActivatedState(true);
+          if (effectActive) {
+            setDeviceActivatedState(true);
+            setDeviceLockReason(null);
+          }
           console.log('=== Device activated, setting state to true ===');
         } else {
           if (!effectActive) return;
@@ -1248,12 +1275,27 @@ export default function App() {
           await AsyncStorage.removeItem('@signage_device_token_expiry');
           // Device not activated in cloud (admin may have deleted it) - clear local storage
           await setDeviceActivated(false);
-          if (effectActive) setDeviceActivatedState(false);
+          if (effectActive) {
+            setDeviceActivatedState(false);
+            setDeviceLockReason(String(data?.deactivatedReason || 'not_activated'));
+          }
           console.log('=== Device not activated, setting state to false ===');
         }
       } catch (error) {
         console.error('Failed to check device activation from cloud:', error);
-        // If cloud check fails, fall back to local storage (offline mode)
+        // If cloud check fails, fall back to local storage (offline mode).
+        // A provisioned device (cached mode record says activated) must NOT
+        // fall back to the legacy local flag — that flag is only written by
+        // the cloudMode path and is false for LAN/USB-managed devices, which
+        // produced false lock screens on offline boots.
+        const provisioned = deviceModeInfoRef.current?.exists === true && deviceModeInfoRef.current?.activated === true;
+        if (provisioned) {
+          if (effectActive) {
+            setDeviceActivatedState(true);
+            setDeviceLockReason(null);
+          }
+          return;
+        }
         const locallyActivated = await isDeviceActivated();
         if (effectActive) setDeviceActivatedState(locallyActivated);
       } finally {
@@ -1435,6 +1477,15 @@ export default function App() {
   };
 
   const handleTvBackAction = useCallback(() => {
+    // Update popup sits above everything — Back dismisses it first so the
+    // remote can cancel without needing to DPAD-focus the Cancel button.
+    if (updatePopup.visible) {
+      setUpdatePopup({ visible: false, latestVersion: '', apkUrl: '' });
+      setDownloading(false);
+      setDownloadProgress(0);
+      return true;
+    }
+
     if ((appMode === "cloudMode" && deviceActivated === false) ||
       (appMode === "tvMode" && licenseReady && !licensed)) {
       returnToModeSelection().catch(() => undefined);
@@ -1463,7 +1514,7 @@ export default function App() {
     // Show mode selection screen on back button press
     setShowModeSelection(true);
     return true;
-  }, [appMode, deviceActivated, licenseReady, licensed, returnToModeSelection, showAdmin, showUsbSettings, showModeSelection]);
+  }, [appMode, deviceActivated, licenseReady, licensed, returnToModeSelection, showAdmin, showUsbSettings, showModeSelection, updatePopup.visible]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", handleTvBackAction);
@@ -3681,20 +3732,20 @@ export default function App() {
   if (!appMode) {
     // No local mode picker anymore — the CMS owns the mode decision. An
     // unresolved device lands on the Device ID + support lock page.
-    return <DeviceActivationScreen />;
+    return <DeviceActivationScreen reason={deviceLockReason} />;
   }
 
   // Cloud-managed device that is unregistered or not yet activated → lock
   // page with Device ID and support info.
   if (deviceModeInfo && (!deviceModeInfo.exists || deviceModeInfo.activated === false)) {
-    return <DeviceActivationScreen />;
+    return <DeviceActivationScreen reason={deviceLockReason || (deviceModeInfo.exists ? 'deactivated' : 'not_registered')} />;
   }
 
   // Cloud mode - use CloudPlayerScreen (no embedded CMS, cloud only)
   if (appMode === "cloudMode") {
     // Show activation screen if device is not activated
     if (deviceActivated === false) {
-      return <DeviceActivationScreen />;
+      return <DeviceActivationScreen reason={deviceLockReason} />;
     }
 
     // Show loading while checking activation
@@ -3757,6 +3808,7 @@ export default function App() {
           reportRuntimeError={reportRuntimeError}
           onPlaybackError={reportCloudPlaybackError}
           onPlaybackSuccess={reportCloudPlaybackOk}
+          expiryInfo={deviceExpiryInfo}
           onClearEmergencyAlert={() => clearEmergencyAlertState(true)}
         />
         {showModeSelection && appMode && (
@@ -4050,6 +4102,10 @@ export default function App() {
             onClearEmergencyAlert={() => clearEmergencyAlertState(true)}
           />
         </PlayerErrorBoundary>
+        {/* Subscription expiry badge — LAN/USB/TV modes. Rendered inside the
+            rotated container so it follows screen orientation. USB-mode devices
+            are expected to use the 'never' plan, but the badge is harmless. */}
+        <ExpiryBadge expiryInfo={deviceExpiryInfo} />
         {!showAdmin && !showUsbSettings ? (
           <Pressable
             accessibilityRole="button"

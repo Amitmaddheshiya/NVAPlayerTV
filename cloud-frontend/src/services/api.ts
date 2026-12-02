@@ -78,6 +78,10 @@ export const deviceAPI = {
   triggerEmergency: (id: string, payload: { kind?: 'message' | 'media'; type?: string; title?: string; message?: string; mediaUrl?: string; mediaType?: string; sound?: boolean }) =>
     api.post(`/devices/${id}/emergency`, payload),
   clearEmergency: (id: string) => api.post(`/devices/${id}/emergency/clear`),
+  generateDeviceSecret: (id: string) => api.post(`/devices/${id}/device-secret`),
+  revokeDeviceSecret: (id: string) => api.delete(`/devices/${id}/device-secret`),
+  resetFingerprint: (id: string) => api.post(`/devices/${id}/fingerprint/reset`),
+  getModeDistribution: () => api.get('/devices/mode-distribution'),
 };
 
 // Media
@@ -268,12 +272,15 @@ export const userAPI = {
   getUser: (id: string) => api.get(`/users/${id}`),
   getMe: () => api.get('/users/me'),
   getUserStats: (id: string) => api.get(`/users/${id}/stats`),
+  getDealersUsage: () => api.get('/users/dealers/usage'),
   createUser: (data: any) => api.post('/users', data),
   updateUser: (id: string, data: any) => api.put(`/users/${id}`, data),
   updateProfile: (data: any) => api.put('/users/me', data),
   changePassword: (currentPassword: string, newPassword: string) =>
     api.post('/users/me/change-password', { currentPassword, newPassword }),
   deleteUser: (id: string) => api.delete(`/users/${id}`),
+  suspendUser: (id: string, reason?: string) => api.post(`/users/${id}/suspend`, { reason }),
+  unsuspendUser: (id: string) => api.post(`/users/${id}/unsuspend`),
   assignDevices: (id: string, deviceIds: string[]) =>
     api.post(`/users/${id}/devices`, { deviceIds }),
   getSubUsers: () => api.get('/users/me/sub-users'),
@@ -282,6 +289,22 @@ export const userAPI = {
   updateSubUser: (id: string, data: { email?: string; password?: string; permissions?: Record<string, boolean>; resourceAccess?: { devices: string[]; groups: string[] } }) =>
     api.put(`/users/me/sub-users/${id}`, data),
   deleteSubUser: (id: string) => api.delete(`/users/me/sub-users/${id}`),
+};
+
+// Plan templates (admin-only) — named dealer entitlement presets
+export const planAPI = {
+  getPlans: (params?: { includeInactive?: boolean }) => api.get('/plans', { params }),
+  createPlan: (data: any) => api.post('/plans', data),
+  updatePlan: (id: string, data: any) => api.put(`/plans/${id}`, data),
+  deletePlan: (id: string) => api.delete(`/plans/${id}`),
+  assignPlan: (planId: string, userId: string) => api.post(`/plans/${planId}/assign`, { userId }),
+  assignPlanBulk: (planId: string, userIds: string[]) => api.post(`/plans/${planId}/assign-bulk`, { userIds }),
+};
+
+// Audit logs (admin-only)
+export const auditAPI = {
+  getAuditLogs: (params?: { userId?: string; dealerId?: string; action?: string; targetType?: string; from?: string; to?: string; page?: number; limit?: number }) =>
+    api.get('/audit-logs', { params }),
 };
 
 // Global Config
@@ -317,6 +340,7 @@ export const brandingAPI = {
 // Dealer (sub-admin) — customers, scoped devices/media, own profile/logo
 export const dealerAPI = {
   getDashboard: () => api.get('/dealer/dashboard'),
+  getUsage: () => api.get('/dealer/usage'),
   getUsers: (params?: { page?: number; limit?: number; search?: string; role?: string; sortBy?: string; sortOrder?: string }) =>
     api.get('/dealer/users', { params }),
   getUser: (id: string) => api.get(`/dealer/users/${id}`),

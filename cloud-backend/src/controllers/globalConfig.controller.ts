@@ -14,7 +14,7 @@ export const getConfig = async (req: AuthRequest, res: Response): Promise<void> 
 
 export const updateConfig = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl } = req.body;
+    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, modeExpiryDays } = req.body;
 
     // Validate numeric quota fields: must be finite, non-negative numbers.
     const numericFields: Record<string, unknown> = {
@@ -43,6 +43,20 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       res.status(400).json({ error: 'apkUrl must be a string' });
       return;
     }
+    // Per-mode auto-expiry days: object of non-negative integers, 0 = disabled.
+    if (modeExpiryDays !== undefined) {
+      if (!modeExpiryDays || typeof modeExpiryDays !== 'object' || Array.isArray(modeExpiryDays)) {
+        res.status(400).json({ error: 'modeExpiryDays must be an object' });
+        return;
+      }
+      for (const [mode, days] of Object.entries(modeExpiryDays)) {
+        const num = Number(days);
+        if (!Number.isFinite(num) || num < 0 || !Number.isInteger(num)) {
+          res.status(400).json({ error: `modeExpiryDays.${mode} must be a non-negative integer (days)` });
+          return;
+        }
+      }
+    }
 
     const config = await (GlobalConfig as any).getConfig();
 
@@ -55,6 +69,15 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     if (archivedMediaRetentionDays !== undefined) config.archivedMediaRetentionDays = archivedMediaRetentionDays;
     if (apkVersion !== undefined) config.apkVersion = apkVersion;
     if (apkUrl !== undefined) config.apkUrl = apkUrl;
+    if (modeExpiryDays !== undefined) {
+      config.modeExpiryDays = {
+        lan: Number(modeExpiryDays.lan) || 0,
+        cloud: Number(modeExpiryDays.cloud) || 0,
+        multi: Number(modeExpiryDays.multi) || 0,
+        usb: Number(modeExpiryDays.usb) || 0,
+        adminOnly: Number(modeExpiryDays.adminOnly) || 0,
+      };
+    }
 
     await config.save();
 

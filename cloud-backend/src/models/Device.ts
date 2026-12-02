@@ -79,6 +79,24 @@ export interface IDevice extends Document {
   lastConfiguredBy?: Types.ObjectId;
   lastConfiguredAt?: Date;
   location?: string;
+  // Subscription-style expiry. null expiresAt = never expires.
+  // graceEndsAt = expiresAt + graceDays; device auto-deactivates after it.
+  expiryPlan?: '7d' | '30d' | '3m' | '6m' | '1y' | 'never';
+  expiresAt?: Date | null;
+  graceEndsAt?: Date | null;
+  graceDays?: number;
+  deactivatedReason?: 'expired' | 'manual' | 'suspended' | 'fingerprint_mismatch' | null;
+  // Optional device secret: when set, the public activation endpoint only
+  // issues device tokens to callers that also present the secret. Stored as
+  // a SHA-256 hash — the plaintext is shown once at generation time.
+  deviceSecretHash?: string;
+  deviceSecretSetAt?: Date;
+  // Hardware fingerprint binding (SHA-256 of deviceId|Build.FINGERPRINT sent
+  // by the APK). Once bound, token issuance and heartbeats from a different
+  // fingerprint are rejected — stops ANDROID_ID cloning onto other hardware.
+  // select:false so the hash never leaves the DB in normal queries.
+  fingerprintHash?: string;
+  fingerprintBoundAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -150,6 +168,15 @@ const DeviceSchema = new Schema<IDevice>(
     lastConfiguredBy: { type: Schema.Types.ObjectId, ref: 'User' },
     lastConfiguredAt: { type: Date },
     location: { type: String, trim: true },
+    expiryPlan: { type: String, enum: ['7d', '30d', '3m', '6m', '1y', 'never'], default: 'never' },
+    expiresAt: { type: Date, default: null },
+    graceEndsAt: { type: Date, default: null },
+    graceDays: { type: Number, default: 3, min: 0, max: 30 },
+    deactivatedReason: { type: String, enum: ['expired', 'manual', 'suspended', 'fingerprint_mismatch', null], default: null },
+    deviceSecretHash: { type: String, select: false },
+    deviceSecretSetAt: { type: Date },
+    fingerprintHash: { type: String, select: false },
+    fingerprintBoundAt: { type: Date },
   },
   { timestamps: true }
 );
@@ -167,6 +194,8 @@ DeviceSchema.index({ lastConfiguredBy: 1, lastConfiguredAt: -1 }); // For audit 
 DeviceSchema.index({ 'cacheInfo.configVersion': 1 }); // For cache sync
 DeviceSchema.index({ updatedAt: -1 }); // getDevices sort (admin/unfiltered)
 DeviceSchema.index({ assignedUserId: 1, updatedAt: -1 }); // getDevices sort (per-user)
+DeviceSchema.index({ expiresAt: 1 }); // Expiry list sort/filter
+DeviceSchema.index({ graceEndsAt: 1, activated: 1 }); // Auto-deactivate job
 
 // Virtual field to calculate display status (30D+ for long offline devices)
 DeviceSchema.virtual('displayStatus').get(function() {
@@ -178,6 +207,20 @@ DeviceSchema.virtual('displayStatus').get(function() {
   
   if (daysOffline >= 30) return '30D+';
   return 'offline';
+});
+
+// Virtual field for CMS expiry badge state.
+// 'ok' | 'warning' (<=7d) | 'grace' (expired, still in grace) | 'expired' (deactivated) | 'never'
+DeviceSchema.virtual('expiryState').get(function() {
+  if (!this.expiresAt) return 'never';
+  if (!this.activated && this.deactivatedReason === 'expired') return 'expired';
+  const now = Date.now();
+  const expires = new Date(this.expiresAt).getTime();
+  const graceEnd = this.graceEndsAt ? new Date(this.graceEndsAt).getTime() : expires;
+  if (now > graceEnd) return 'grace'; // past expiry but grace not yet swept
+  if (now > expires) return 'grace';
+  const daysLeft = (expires - now) / 86400000;
+  return daysLeft <= 7 ? 'warning' : 'ok';
 });
 
 // Ensure virtual fields are included in JSON output

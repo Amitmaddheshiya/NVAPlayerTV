@@ -137,7 +137,12 @@ export const fileAccessAuth = async (req: Request, res: Response, next: NextFunc
         return res.status(403).json({ error: 'Access denied - you do not have permission to access this file' });
       }
     } else {
-      const effectiveUserId = user.parentId ? String(user.parentId) : String(user._id);
+      // Only explicit sub-users share the parent's media scope — dealer
+      // customers (role 'user' + parentId) own their uploads themselves,
+      // matching auth.middleware's effectiveUserId rule.
+      const effectiveUserId = user.role === 'sub-user' && user.parentId
+        ? String(user.parentId)
+        : String(user._id);
       if (decoded.role !== 'admin' && mediaUploadedBy !== effectiveUserId) {
         return res.status(403).json({ error: 'Access denied - you do not have permission to access this file' });
       }

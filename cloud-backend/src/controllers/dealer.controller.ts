@@ -10,6 +10,9 @@ import { purgeUserAccount } from './user.controller';
 import { invalidateDealerScope } from '../utils/dealerScope';
 import { cacheDel, cacheDelPattern } from '../config/redis';
 import GlobalConfig from '../models/GlobalConfig';
+import { escapeRegExp } from '../utils/regex';
+import { getDealerModeUsage, invalidateDealerQuota } from '../utils/dealerModeQuota';
+import { DEVICE_MODES } from '../utils/deviceMode';
 
 /**
  * Dealer (sub-admin) endpoints. A dealer only ever sees and manages accounts
@@ -73,12 +76,54 @@ export const getDealerDashboard = async (req: AuthRequest, res: Response): Promi
   }
 };
 
+/**
+ * GET /dealer/usage — the dealer's own plan consumption, read-only.
+ * Per-mode device usage across the whole customer tree + customer/total
+ * device caps. Only ever scoped to req.userId — no cross-dealer data.
+ */
+export const getDealerUsage = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const ids = scopeIds(req);
+    const dealer = await User.findById(req.userId)
+      .select('deviceLimit userLimit modeLimits')
+      .lean();
+
+    const [modeUsage, customerCount, totalDevices] = await Promise.all([
+      getDealerModeUsage(String(req.userId), ids),
+      User.countDocuments({ parentId: req.userId, role: 'user' }),
+      Device.countDocuments({
+        $or: [
+          { assignedUserId: { $in: ids } },
+          { createdBy: new mongoose.Types.ObjectId(String(req.userId)), assignedUserId: { $in: [...ids, null] } },
+        ],
+      }),
+    ]);
+
+    const modes = DEVICE_MODES.map((mode) => ({
+      mode,
+      used: modeUsage[mode].used,
+      limit: modeUsage[mode].limit,
+    }));
+
+    res.json({
+      deviceLimit: Number((dealer as any)?.deviceLimit || 0),
+      userLimit: Number((dealer as any)?.userLimit || 0),
+      customers: { used: customerCount, limit: Number((dealer as any)?.userLimit || 0) },
+      devices: { used: totalDevices, limit: Number((dealer as any)?.deviceLimit || 0) },
+      modes,
+    });
+  } catch (error) {
+    console.error('Dealer usage error:', error);
+    res.status(500).json({ error: 'Failed to fetch dealer usage' });
+  }
+};
+
 export const getDealerCustomers = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { search, page = '1', limit = '20' } = req.query;
     const filter: any = { parentId: req.userId, role: 'user' };
     if (search) {
-      const regex = new RegExp(String(search), 'i');
+      const regex = new RegExp(escapeRegExp(String(search)), 'i');
       filter.$or = [{ email: regex }, { businessName: regex }, { phone: regex }];
     }
     const pageNum = Math.max(1, parseInt(page as string) || 1);
@@ -167,6 +212,7 @@ export const createDealerCustomer = async (req: AuthRequest, res: Response): Pro
     });
     await customer.save();
     await invalidateDealerScope(req.userId);
+    await invalidateDealerQuota(String(req.userId));
     await cacheDelPattern('users:*');
 
     if (req.userId) {
@@ -268,6 +314,7 @@ export const deleteDealerCustomer = async (req: AuthRequest, res: Response): Pro
 
     const totals = await purgeUserAccount(customer);
     await invalidateDealerScope(req.userId);
+    await invalidateDealerQuota(String(req.userId));
     await cacheDelPattern('users:*');
 
     if (req.userId) {
@@ -317,7 +364,7 @@ export const getDealerUsers = async (req: AuthRequest, res: Response): Promise<v
     const filter: any = { parentId: { $in: scopeObjectIds } };
 
     if (search) {
-      const searchRegex = new RegExp(String(search), 'i');
+      const searchRegex = new RegExp(escapeRegExp(String(search)), 'i');
       filter.$or = [{ email: searchRegex }, { businessName: searchRegex }, { phone: searchRegex }];
     }
     if (role === 'user') {

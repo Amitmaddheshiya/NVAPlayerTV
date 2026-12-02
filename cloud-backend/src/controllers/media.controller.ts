@@ -10,6 +10,7 @@ import Device from '../models/Device';
 import ScheduleTemplate from '../models/Schedule';
 import { getSocketInstance } from '../socket/socket';
 import { getMediaPathFromUrl, normalizeUserFolder } from '../utils/mediaUrl';
+import { escapeRegExp } from '../utils/regex';
 import { createHash } from 'crypto';
 import mongoose from 'mongoose';
 import { createReadStream } from 'fs';
@@ -18,8 +19,6 @@ import { invalidateMediaAuth } from '../utils/fileAccessCache';
 import { checkUploadQuota, recordUpload, checkAssignQuota, recordAssign } from '../utils/quota';
 import { canAccessOwnedResource, ownerScopeFilter } from '../middleware/auth.middleware';
 import env from '../config/env';
-
-const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Regex matching any stored config URL whose /api/media/file/ path equals the
@@ -180,13 +179,14 @@ export const getMedia = async (req: AuthRequest, res: Response): Promise<void> =
 
     // Search filter - search in filename
     if (search) {
-      const searchRegex = new RegExp(search as string, 'i');
+      const searchRegex = new RegExp(escapeRegExp(String(search)), 'i');
       filter.filename = searchRegex;
     }
 
-    // Type filter - image, video, etc.
+    // Type filter - image, video, audio, document. Media has no `type` field;
+    // match on the mimeType prefix so the filter actually returns results.
     if (type) {
-      filter.type = type;
+      filter.mimeType = new RegExp(`^${escapeRegExp(String(type))}/`, 'i');
     }
 
     // Non-admin users can only see their own uploaded media
@@ -228,7 +228,7 @@ export const getMedia = async (req: AuthRequest, res: Response): Promise<void> =
 
     // Whitelist sortable fields to prevent arbitrary field injection
     const SORTABLE_FIELDS: Record<string, 1 | -1> = {
-      filename: 1, type: 1, size: 1, createdAt: 1, updatedAt: 1, folder: 1,
+      filename: 1, mimeType: 1, size: 1, createdAt: 1, updatedAt: 1, folder: 1,
     };
     const sortField = (sortBy && SORTABLE_FIELDS[sortBy as string]) ? (sortBy as string) : 'createdAt';
     const sortDir = sortOrder === 'asc' ? 1 : -1;

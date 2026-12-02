@@ -367,14 +367,6 @@ export const AdminUsers = () => {
                 {formData.role === 'dealer' && (
                   <>
                     <Input
-                      label="Device Limit (whole tree, 0 = unlimited)"
-                      type="number"
-                      min={0}
-                      value={formData.deviceLimit}
-                      onChange={(e) => setFormData({ ...formData, deviceLimit: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                      className="text-xs sm:text-sm"
-                    />
-                    <Input
                       label="Customer Limit (0 = unlimited)"
                       type="number"
                       min={0}

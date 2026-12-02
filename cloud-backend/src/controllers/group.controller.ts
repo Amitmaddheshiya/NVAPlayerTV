@@ -15,6 +15,7 @@ import { processConfigForStorage, rewriteConfigMediaUrlsForDelivery } from '../u
 import { countConfiguredMedia, getConfiguredMediaBytes, getConfiguredMediaPaths } from '../utils/configMedia';
 import { invalidateDevicePaths } from '../utils/fileAccessCache';
 import { checkAssignQuota, recordAssign } from '../utils/quota';
+import { escapeRegExp } from '../utils/regex';
 
 /** Device ids assigned to any account in the dealer's tree (null for non-dealers). */
 const dealerScopeDeviceIds = async (req: AuthRequest): Promise<string[] | null> => {
@@ -64,7 +65,7 @@ export const getGroups = async (req: AuthRequest, res: Response): Promise<void> 
 
     // Search filter - search in group name
     if (search) {
-      const searchRegex = new RegExp(search as string, 'i');
+      const searchRegex = new RegExp(escapeRegExp(String(search)), 'i');
       filter.name = searchRegex;
     }
 

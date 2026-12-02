@@ -6,7 +6,10 @@ import {
   Pressable,
   Image,
   Dimensions,
+  NativeModules,
+  TextInput,
 } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { type AppMode } from "../services/setupService";
 import { getCmsAccessInfo } from "../services/embeddedCmsService";
 import { DEFAULT_TEST_CLOUD_API_URL } from "../services/cloudRuntimeConfig";
@@ -31,6 +34,9 @@ export default function ModeSelectionScreen({
 }) {
   const [cmsInfo] = useState(() => getCmsAccessInfo());
   const [cloudApiUrl, setCloudApiUrl] = useState<string | null>(null);
+  const [deviceId, setDeviceId] = useState<string>("");
+  const [deviceSecret, setDeviceSecret] = useState<string>("");
+  const [secretSaved, setSecretSaved] = useState<boolean | null>(null);
   const [cloudConnectionStatus, setCloudConnectionStatus] = useState<'checking' | 'connected' | 'offline'>('checking');
   const [focused, setFocused] = useState<"lan" | "cloud" | "admin" | "close" | null>(null);
   // USB-mode devices must not advertise the LAN CMS — show a USB panel
@@ -40,7 +46,30 @@ export default function ModeSelectionScreen({
   useEffect(() => {
     // Load cloud API URL when component mounts
     setCloudApiUrl(DEFAULT_TEST_CLOUD_API_URL);
+    // Device ID — same ANDROID_ID shown on the activation lock page, so the
+    // user can quote it to support from any mode (USB/LAN/Cloud).
+    (async () => {
+      let id = "";
+      try {
+        id = String((NativeModules as any)?.DeviceIdModule?.getDeviceId?.() || "").trim();
+      } catch { id = ""; }
+      if (!id) id = (await AsyncStorage.getItem("@signage_device_id")) || "";
+      setDeviceId(id);
+      const savedSecret = await AsyncStorage.getItem("@signage_device_secret");
+      setDeviceSecret(savedSecret || "");
+      setSecretSaved(!!savedSecret);
+    })();
   }, []);
+
+  const handleSaveSecret = async () => {
+    const trimmed = deviceSecret.trim();
+    if (trimmed) {
+      await AsyncStorage.setItem("@signage_device_secret", trimmed);
+    } else {
+      await AsyncStorage.removeItem("@signage_device_secret");
+    }
+    setSecretSaved(!!trimmed);
+  };
 
   useEffect(() => {
     if (currentMode !== 'cloudMode' || !cloudApiUrl) return;
@@ -219,6 +248,44 @@ export default function ModeSelectionScreen({
           </Pressable>}
         </View>
         )}
+
+        {/* Device ID — visible in every mode so support can identify the TV */}
+        {deviceId ? (
+          <View style={styles.deviceIdRow}>
+            <Text style={styles.deviceIdLabel}>Device ID</Text>
+            <Text style={styles.deviceIdValue} selectable>{deviceId}</Text>
+          </View>
+        ) : null}
+
+        {/* Device Secret — optional; required only when CMS → Device Security
+            has a secret generated for this device (cloud token issuance). */}
+        <View style={styles.secretBox}>
+          <Text style={styles.secretLabel}>
+            Device Secret {secretSaved ? "(set)" : "(optional)"}
+          </Text>
+          <View style={styles.secretRow}>
+            <TextInput
+              style={styles.secretInput}
+              value={deviceSecret}
+              onChangeText={(v) => { setDeviceSecret(v); setSecretSaved(null); }}
+              placeholder="Paste secret from CMS"
+              placeholderTextColor="#64748b"
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+            />
+            <Pressable
+              onPress={handleSaveSecret}
+              style={({ pressed }) => [styles.secretSaveBtn, pressed ? styles.buttonPressed : null]}
+              focusable
+            >
+              <Text style={styles.secretSaveText}>Save</Text>
+            </Pressable>
+          </View>
+          <Text style={styles.secretHint}>
+            Only needed if your admin generated a Device Secret in the CMS.
+          </Text>
+        </View>
 
         {/* Close Button */}
         <Pressable
@@ -427,6 +494,71 @@ const styles = StyleSheet.create({
   tipBold: {
     fontWeight: "bold",
     color: "#38bdf8",
+  },
+  deviceIdRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 6,
+  },
+  deviceIdLabel: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#64748b",
+    letterSpacing: 0.5,
+  },
+  deviceIdValue: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#e2e8f0",
+    letterSpacing: 1,
+  },
+  secretBox: {
+    backgroundColor: "#0f172a",
+    borderRadius: 10,
+    padding: 10,
+    gap: 6,
+  },
+  secretLabel: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#64748b",
+    letterSpacing: 0.5,
+    textTransform: "uppercase",
+  },
+  secretRow: {
+    flexDirection: "row",
+    gap: 8,
+    alignItems: "center",
+  },
+  secretInput: {
+    flex: 1,
+    backgroundColor: "#1e293b",
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: "#334155",
+    color: "#e2e8f0",
+    fontSize: 13,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  secretSaveBtn: {
+    backgroundColor: "#1d8fff",
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderWidth: 2,
+    borderColor: "rgba(29, 143, 255, 0.5)",
+  },
+  secretSaveText: {
+    color: "#fff",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  secretHint: {
+    fontSize: 10,
+    color: "#64748b",
   },
   closeButton: {
     backgroundColor: "#ef4444",

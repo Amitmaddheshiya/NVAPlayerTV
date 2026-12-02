@@ -12,6 +12,7 @@ import { SkeletonTable } from '../../components/ui/Skeleton';
 import { DeviceModeBadge, DEVICE_MODE_FILTER_OPTIONS } from '../../components/DeviceModeBadge';
 import { DeviceHealthChip } from '../../components/DeviceHealthChip';
 import { DeviceHealthSummary } from '../../components/DeviceHealthSummary';
+import { DeviceExpiryBadge } from '../../components/DeviceExpiryBadge';
 import { useToast } from '../../components/ui/Toast';
 import { areaBasePath, getUserArea, readStoredUser } from '../../utils/userArea';
 
@@ -33,6 +34,7 @@ const formatLastSeen = (lastSeen: string | Date): string => {
 export const UserDevices = () => {
   const queryClient = useQueryClient();
   const [searchTerm, setSearchTerm] = useState('');
+  const [searchInput, setSearchInput] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [modeFilter, setModeFilter] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
@@ -71,6 +73,18 @@ export const UserDevices = () => {
   const totalPages = devicesQuery.data?.totalPages || 0;
   const deviceSummary = devicesQuery.data?.summary || { onlineDevices: 0, offlineDevices: 0, groupedDevices: 0 };
   const healthSummary = devicesQuery.data?.healthSummary || null;
+
+  // Debounce search input (400ms) so every keystroke doesn't fire an API call.
+  useEffect(() => {
+    const timer = setTimeout(() => setSearchTerm(searchInput), 400);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // Reset to page 1 when filters change — otherwise a filtered result set can
+  // leave the user stranded on an out-of-range page showing "no devices".
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, statusFilter, modeFilter]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -159,8 +173,8 @@ export const UserDevices = () => {
             <Input
               label="Search"
               placeholder="Search devices..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
               className="text-[10px] sm:text-xs"
             />
             <Select
@@ -212,6 +226,7 @@ export const UserDevices = () => {
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Version</th>
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Last Seen</th>
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Mode</th>
+                      <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Expiry</th>
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Group</th>
                       <th className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 text-left text-[9px] sm:text-[10px] font-medium text-gray-500 uppercase tracking-wider">Actions</th>
                     </tr>
@@ -280,6 +295,7 @@ export const UserDevices = () => {
                               )}
                             </div>
                           </td>
+                          <td className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 whitespace-nowrap"><DeviceExpiryBadge device={device} /></td>
                           <td className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 whitespace-nowrap text-[10px] sm:text-xs text-gray-900">
                             {inGroup ? (
                               <span className="inline-flex items-center px-1.5 sm:px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-medium bg-orange-100 text-orange-800">

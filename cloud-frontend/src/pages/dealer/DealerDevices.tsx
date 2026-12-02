@@ -18,6 +18,7 @@ import { SortableTh } from '../../components/admin/SortableTh';
 import { DEVICE_MODE_OPTIONS, DEVICE_MODE_FILTER_OPTIONS, DeviceModeBadge } from '../../components/DeviceModeBadge';
 import { DeviceHealthChip } from '../../components/DeviceHealthChip';
 import { DeviceHealthSummary } from '../../components/DeviceHealthSummary';
+import { DeviceExpiryBadge, EXPIRY_PLAN_OPTIONS } from '../../components/DeviceExpiryBadge';
 
 export const DealerDevices = () => {
   const navigate = useNavigate();
@@ -92,6 +93,7 @@ export const DealerDevices = () => {
     assignedUserId: '',
     activated: false,
     mode: 'usb' as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
+    expiryPlan: 'never',
   });
 
   // Debounce search input -> URL param (400ms)
@@ -149,7 +151,7 @@ export const DealerDevices = () => {
     try {
       await deviceAPI.createDevice({ ...formData, deviceId: trimmedId, name: trimmedName });
       setShowForm(false);
-      setFormData({ deviceId: '', name: '', location: '', assignedUserId: '', activated: false, mode: 'cloud' });
+      setFormData({ deviceId: '', name: '', location: '', assignedUserId: '', activated: false, mode: 'cloud', expiryPlan: 'never' });
       loadDevices();
       success('Device created successfully');
     } catch (error: any) {
@@ -418,6 +420,12 @@ export const DealerDevices = () => {
                   value={formData.mode}
                   onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly' })}
                 />
+                <Select
+                  label="Expiry"
+                  options={EXPIRY_PLAN_OPTIONS}
+                  value={formData.expiryPlan}
+                  onChange={(e) => setFormData({ ...formData, expiryPlan: e.target.value })}
+                />
               </div>
               <div className="flex gap-2">
                 <Button type="submit" className="text-xs sm:text-sm" disabled={limitReached}>Create</Button>
@@ -522,6 +530,7 @@ export const DealerDevices = () => {
                   <div className="truncate"><span className="text-gray-500">Assigned:</span> {getUserName(device.assignedUserId)}</div>
                   <div><span className="text-gray-500">Version:</span> {device.appVersion || '—'}</div>
                   <div className="truncate"><span className="text-gray-500">Last Seen:</span> {device.lastSeen ? new Date(device.lastSeen).toLocaleString() : '—'}</div>
+                  <div><span className="text-gray-500">Expiry:</span> <DeviceExpiryBadge device={device} showDate={false} /></div>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   {renderActivationButton(device)}
@@ -536,14 +545,15 @@ export const DealerDevices = () => {
             <table className="w-full table-fixed text-[11px]">
               <colgroup>
                 <col className="w-[4%]" />
-                <col className="w-[19%]" />
-                <col className="w-[10%]" />
-                <col className="w-[12%]" />
+                <col className="w-[18%]" />
+                <col className="w-[9%]" />
+                <col className="w-[11%]" />
+                <col className="w-[13%]" />
                 <col className="w-[14%]" />
-                <col className="w-[16%]" />
                 <col className="w-[8%]" />
-                <col className="w-[12%]" />
-                <col className="w-[8%]" />
+                <col className="w-[9%]" />
+                <col className="w-[9%]" />
+                <col className="w-[5%]" />
               </colgroup>
               <thead className="bg-gray-50 border-b">
                 <tr>
@@ -562,6 +572,7 @@ export const DealerDevices = () => {
                   <th className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider">Assigned To</th>
                   <th className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider">Version</th>
                   <SortableTh label="Last Seen" field="lastSeen" sortBy={sortBy} sortOrder={sortOrder} onSort={toggleSort} className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider" />
+                  <SortableTh label="Expiry" field="expiresAt" sortBy={sortBy} sortOrder={sortOrder} onSort={toggleSort} className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider" />
                   <th className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider">Actions</th>
                 </tr>
               </thead>
@@ -591,6 +602,7 @@ export const DealerDevices = () => {
                     <td className="px-2 py-2 whitespace-nowrap text-gray-500 truncate" title={device.lastSeen ? new Date(device.lastSeen).toLocaleString() : ''}>
                       {device.lastSeen ? new Date(device.lastSeen).toLocaleString() : '—'}
                     </td>
+                    <td className="px-2 py-2 whitespace-nowrap"><DeviceExpiryBadge device={device} /></td>
                     <td className="px-1.5 py-1.5 whitespace-nowrap font-medium">
                       {renderDeviceActions(device)}
                     </td>

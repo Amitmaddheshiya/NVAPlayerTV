@@ -20,6 +20,7 @@ jest.mock('@react-native-async-storage/async-storage', () => ({
     setItem: jest.fn(async (key: string, value: string) => { mockStore.set(key, value); }),
     removeItem: jest.fn(async (key: string) => { mockStore.delete(key); }),
     multiSet: jest.fn(async (pairs: [string, string][]) => { pairs.forEach(([k, v]) => mockStore.set(k, v)); }),
+    multiRemove: jest.fn(async (keys: string[]) => { keys.forEach((k) => mockStore.delete(k)); }),
   },
 }));
 
@@ -51,11 +52,12 @@ jest.mock('../utils/EventEmitter', () => ({
 }));
 
 import cloudService from './cloudService';
+import { DEFAULT_TEST_CLOUD_API_URL } from './cloudRuntimeConfig';
 import RNFS from 'react-native-fs';
 
 (global as any).fetch = jest.fn();
 
-const API = 'http://cloud.test:3000';
+const API = DEFAULT_TEST_CLOUD_API_URL.replace(/\/+$/, '');
 const DEVICE_ID = 'test-device-unique-id';
 
 const jsonResponse = (body: any, status = 200) => ({
@@ -84,8 +86,7 @@ beforeEach(async () => {
 });
 
 describe('cloudService.initialize', () => {
-  it('enables cloud mode from appMode and normalizes the API URL', async () => {
-    mockStore.set('@signage_cloud_api_url', `${API}///`);
+  it('enables cloud mode from appMode and uses the compiled-in API URL', async () => {
     mockStore.set('@signage_device_id', DEVICE_ID);
     await cloudService.initialize();
     expect(cloudService.isEnabled()).toBe(true);
@@ -121,7 +122,7 @@ describe('ensureDeviceAuthToken', () => {
     await expect(cloudService.ensureDeviceAuthToken()).resolves.toBe('fresh-token');
     expect(mockStore.get('@signage_device_token')).toBe('fresh-token');
     expect((global.fetch as jest.Mock).mock.calls[0][0]).toBe(
-      `${API}/api/devices/${DEVICE_ID}/activation?issueToken=true`
+      `${API}/api/devices/${DEVICE_ID}/activation?issueToken=true&fingerprint=${DEVICE_ID}`
     );
   });
 

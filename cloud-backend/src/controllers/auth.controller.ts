@@ -66,6 +66,11 @@ export const login = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    if ((user as any).suspended) {
+      res.status(403).json({ error: 'This account has been suspended. Contact your administrator.' });
+      return;
+    }
+
     const token = jwt.sign(
       { userId: user._id.toString(), role: user.role },
       env.JWT_SECRET,

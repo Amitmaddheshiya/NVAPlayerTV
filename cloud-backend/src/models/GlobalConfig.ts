@@ -12,6 +12,8 @@ export interface IGlobalConfig extends Document {
   apkUrl?: string;
   /** Global CMS logo filename served via /api/branding/:file (fallback when no dealer logo). */
   logoUrl?: string;
+  /** Auto-expiry defaults per device mode (days; 0 = no auto-expiry). Applied on device create/mode change when no manual expiry is set. */
+  modeExpiryDays: { lan: number; cloud: number; multi: number; usb: number; adminOnly: number };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -28,6 +30,13 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
     apkVersion: { type: String, default: '1.0.0' },
     apkUrl: { type: String },
     logoUrl: { type: String, trim: true },
+    modeExpiryDays: {
+      lan: { type: Number, default: 0, min: 0 },
+      cloud: { type: Number, default: 0, min: 0 },
+      multi: { type: Number, default: 0, min: 0 },
+      usb: { type: Number, default: 0, min: 0 },
+      adminOnly: { type: Number, default: 0, min: 0 },
+    },
   },
   { timestamps: true }
 );

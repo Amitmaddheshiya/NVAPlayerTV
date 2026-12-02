@@ -1,9 +1,26 @@
-import { type ReactNode, useState } from 'react';
+import { useEffect, type ReactNode, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Library, Monitor, Users, LogOut, Cog, Menu, X, Store } from 'lucide-react';
-import { ToastProvider } from './ui/Toast';
+import { LayoutDashboard, Library, Monitor, Users, LogOut, Cog, Menu, X, Store, Layers } from 'lucide-react';
+import { ToastProvider, useToast } from './ui/Toast';
 import { authAPI } from '../services/api';
+import { connectSocket } from '../services/socket';
 import { BrandLogo } from './BrandLogo';
+
+/** Real-time admin alerts (suspicious dealer activity, fingerprint mismatch). */
+const AdminAlertListener = () => {
+  const { toast } = useToast();
+  useEffect(() => {
+    const sock = connectSocket();
+    const handler = (alert: any) => {
+      const message = alert?.message || alert?.title || 'Admin alert';
+      if (alert?.severity === 'critical') toast('error', message);
+      else toast('info', message);
+    };
+    sock.on('admin:alert', handler);
+    return () => { sock.off('admin:alert', handler); };
+  }, [toast]);
+  return null;
+};
 
 interface AdminLayoutProps {
   children: ReactNode;
@@ -20,6 +37,7 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
     { path: '/admin/library', icon: Library, label: 'Media Library' },
     { path: '/admin/users', icon: Users, label: 'Users' },
     { path: '/admin/dealers', icon: Store, label: 'Dealers' },
+    { path: '/admin/plans', icon: Layers, label: 'Plans' },
     { path: '/admin/config', icon: Cog, label: 'Config' },
   ];
 
@@ -34,6 +52,7 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
 
   return (
     <ToastProvider>
+    <AdminAlertListener />
     <div className="min-h-screen bg-gray-100 flex flex-col">
       {/* Mobile Top Navbar */}
       <header className="lg:hidden bg-gray-900 text-white p-4 sticky top-0 z-50">
