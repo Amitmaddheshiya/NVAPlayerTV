@@ -701,6 +701,7 @@ export const assignDevices = async (req: AuthRequest, res: Response): Promise<vo
       const treeLimit = Number((dealer as any)?.deviceLimit || 0);
       if (treeLimit > 0) {
         const currentTreeCount = await Device.countDocuments({
+          graceEndsAt: { $not: { $lt: new Date() } },
           $or: [
             { assignedUserId: { $in: scopeIds } },
             { createdBy: new mongoose.Types.ObjectId(req.userId!), assignedUserId: { $in: [...scopeIds, null] } },

@@ -81,7 +81,17 @@ Three deployables + two data stores:
   Device; dates computed server-side only. Heartbeat + activation responses
   carry `serverTime` + expiry fields so the TV badge never trusts the device
   clock. Deactivated devices fail `deviceAuth` (activated:true) → activation
-  screen.
+  screen. Per-mode defaults live in `GlobalConfig.modeExpiryDays` and apply
+  automatically at device creation / mode switch when no manual expiry is
+  set.
+- **Roles & device permissions**: admin = full control (expiry, mode,
+  delete, reactivate). Dealer = provisioning only — create devices
+  (expiry auto from mode default), assign/unassign to own customers,
+  activate/deactivate. `PUT /api/devices/:id` whitelists dealers to
+  `assignedUserId`+`activated`; `expiryPlan`/`graceDays`/`mode`/delete are
+  admin-only; dealers cannot reactivate expired devices. Mode quotas
+  (`User.modeLimits`) count only unexpired devices, so expired devices free
+  their slot automatically — no delete needed.
 
 ## Cloud CMS (`cloud-frontend/`)
 

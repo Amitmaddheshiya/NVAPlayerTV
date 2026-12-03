@@ -43,6 +43,13 @@
   `SlideRenderer` hides QR/IP on empty sections via
   `config.__cmsAccessLocked`. Mode flips apply instantly — no reboot.
   Legacy/unknown-mode devices stay unlocked (CMS works as before).
+- **Dealer lockdown (2026-12-03)**: dealers are provisioning-only — create
+  devices (expiry auto from `modeExpiryDays`, client expiry/grace ignored),
+  assign/unassign to own customers, activate/deactivate. `PUT
+  /api/devices/:id` whitelists dealers to `assignedUserId`+`activated`;
+  `expiryPlan`/`graceDays`/`mode`/delete are admin-only; expired-device
+  reactivation is admin-only. Mode quotas count only unexpired devices so
+  expired slots free automatically. Dealer edit page removed.
 
 ---
 
@@ -57,7 +64,7 @@ Mode selection **APK se hata kar cloud CMS se centralized** ho jayega. Admin dev
 | Role | Devices page access | Mode control |
 |---|---|---|
 | **Admin** | `/admin/devices` — full CRUD | Mode assign at create + edit |
-| **Dealer** | `/dealer/devices` — scoped to own customers | Mode assign for own devices |
+| **Dealer** | `/dealer/devices` — scoped to own customers; add/assign/activate only (no edit/delete) | Mode set at creation only (admin can change later) |
 | **User** | `/user/devices` (or equivalent) — own devices | Toggle LAN⇄Cloud **only for multi-mode devices** |
 | **Sub-user** | Inherits parent scope | Read-only (parent controls) |
 

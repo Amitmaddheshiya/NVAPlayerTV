@@ -6,7 +6,7 @@ Base URL: `SERVER_URL` (e.g. `http://192.168.1.9:3000`). All routes under
 ## Auth types
 
 - **User JWT** — CMS login (`/api/auth/login`); carries `userId`, `role`
-  (`admin`/`user`), permissions, resourceAccess.
+  (`admin`/`dealer`/`user`/`sub-user`), permissions, resourceAccess.
 - **Device JWT** — issued at activation/refresh; `deviceAuth` middleware;
   1h TTL, auto-refreshed by APK.
 - **Media file auth** — `/api/media/file/*` accepts user bearer OR
@@ -31,7 +31,7 @@ Base URL: `SERVER_URL` (e.g. `http://192.168.1.9:3000`). All routes under
 | GET | `/:id/config-history` | user + perm | Config rollback history |
 | GET | `/:id/activation` | public | Check activation status |
 | GET | `/:id/cloud-config` | device | Device-facing config fetch |
-| POST | `/` | user | Create/register device |
+| POST | `/` | admin/dealer | Create device. Dealers get expiry automatically from the per-mode `modeExpiryDays` default — client-sent `expiryPlan`/`graceDays` are ignored for dealers |
 | POST | `/:id/heartbeat` | device | Heartbeat → returns configVersion, emergencyAlert, config if stale |
 | POST | `/:id/health` | device | Health report |
 | POST | `/:id/sync-status` | device | Config apply status (pending/ready/failed + media counts) |
@@ -40,8 +40,9 @@ Base URL: `SERVER_URL` (e.g. `http://192.168.1.9:3000`). All routes under
 | POST | `/:id/emergency/clear` | user + perm | Clear emergency alert |
 | POST | `/:id/retry-cloud-sync` | user + perm | Force cloud sync |
 | POST | `/:id/command` | user + perm | Send command (restart/sync/clear-cache) |
-| PUT | `/:id` | admin | Update device |
-| DELETE | `/:id` | admin | Delete device |
+| PUT | `/:id` | admin (full) / dealer (whitelist) | Update device. Dealers may ONLY send `assignedUserId` + `activated` — any other field → 403. `expiryPlan`/`graceDays`/`mode` are admin-only. Dealers cannot reactivate expired devices |
+| PATCH | `/:id/mode` | admin (`mode`) / scoped user (`currentMode` on multi) | Playback-mode change is admin-only; `currentMode` LAN⇄Cloud toggle allowed for in-scope users on multi-mode devices |
+| DELETE | `/:id` | admin | Delete device (dealers → 403; they deactivate instead — expired devices free quota automatically) |
 
 ### Media — `/api/media`
 | Method | Path | Auth | Description |
@@ -99,6 +100,20 @@ Base URL: `SERVER_URL` (e.g. `http://192.168.1.9:3000`). All routes under
 | PUT | `/:id` | admin | Update user |
 | DELETE | `/:id` | admin | Delete user |
 | POST | `/:id/devices` | admin | Assign devices — rejected with `400` when the FINAL assigned count would exceed `maxDevicesPerUser` (devices not in the list are unassigned, so swaps within the limit are allowed) |
+
+### Dealer — `/api/dealer` (role: dealer, scope = own customers)
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/dashboard` | dealer | Dealer dashboard (mode-wise usage, limits) |
+| GET | `/customers` | dealer | Own customer accounts |
+| POST | `/customers` | dealer | Create customer (enforces `userLimit`) |
+| PUT | `/customers/:id` | dealer | Update own customer |
+| DELETE | `/customers/:id` | dealer | Delete own customer |
+| POST | `/customers/:id/devices` | dealer | Assign devices to own customer (scope + `deviceLimit` + per-mode quota enforced) |
+
+Dealer device permissions (enforced server-side, see Devices table):
+create + assign/unassign + activate/deactivate only. No edit, no delete,
+no expiry/mode/grace changes, no expired-device reactivation.
 
 ### Global config — `/api/config`
 | Method | Path | Auth | Description |

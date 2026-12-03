@@ -25,7 +25,6 @@ import UserSchedules from './pages/user/UserSchedules';
 import { DealerLayout } from './components/DealerLayout';
 import { DealerDashboard } from './pages/dealer/DealerDashboard';
 import { DealerDevices } from './pages/dealer/DealerDevices';
-import { DealerDeviceEdit } from './pages/dealer/DealerDeviceEdit';
 import { DealerMediaLibrary } from './pages/dealer/DealerMediaLibrary';
 import { DealerUserMediaDetail } from './pages/dealer/DealerUserMediaDetail';
 import { DealerUserDevices } from './pages/dealer/DealerUserDevices';
@@ -114,7 +113,7 @@ const LegacyDeviceRedirect = () => {
   if (!token) return <Navigate to="/login" replace />;
   let to: string;
   if (user.role === 'admin') to = `/admin/devices/${deviceId}/edit`;
-  else if (user.role === 'dealer') to = `/dealer/devices/${deviceId}/edit`;
+  else if (user.role === 'dealer') to = `/dealer/devices`;
   else to = `${areaBasePath(getUserArea(user))}/devices/${deviceId}`;
   return <Navigate to={to} replace />;
 };
@@ -205,10 +204,6 @@ function App() {
         <Route
           path="/dealer/devices"
           element={<ProtectedRoute requiredRole="dealer"><DealerLayout><DealerDevices /></DealerLayout></ProtectedRoute>}
-        />
-        <Route
-          path="/dealer/devices/:deviceId/edit"
-          element={<ProtectedRoute requiredRole="dealer"><DealerLayout><DealerDeviceEdit /></DealerLayout></ProtectedRoute>}
         />
         <Route
           path="/dealer/library"

@@ -891,6 +891,14 @@ export const deleteDevice = async (req: AuthRequest, res: Response): Promise<voi
       return;
     }
 
+    // Dealers cannot delete devices — only admins manage device lifecycle
+    // removal. Dealers deactivate instead; expired devices free their quota
+    // slot automatically.
+    if (req.userRole === 'dealer') {
+      res.status(403).json({ error: 'Dealers cannot delete devices. Contact your administrator.' });
+      return;
+    }
+
     // Non-admin users can only delete their assigned devices
     if (req.userRole !== 'admin' && !canAccessDevice(req, device)) {
       res.status(403).json({ error: 'Access denied' });
@@ -953,7 +961,7 @@ export const deleteDevice = async (req: AuthRequest, res: Response): Promise<voi
 
 export const createDevice = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { deviceId, name, group, location, activated, assignedUserId, mode, expiryPlan, graceDays } = req.body;
+    const { deviceId, name, group, location, contactName, mobileNo, activated, assignedUserId, mode, expiryPlan, graceDays } = req.body;
 
     // Admins and dealers can create devices; everyone else is rejected.
     if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
@@ -1034,8 +1042,10 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
     // Create new device. Expiry dates are computed server-side from the
     // selected plan; 'never' (or omitted) falls back to the per-mode
     // auto-expiry default from GlobalConfig (0 days = never expires).
-    const plan: any = isExpiryPlan(expiryPlan) ? expiryPlan : 'never';
-    const grace = clampGraceDays(graceDays);
+    // Dealers cannot pick expiry/grace — they always get the mode default.
+    const isDealer = req.userRole === 'dealer';
+    const plan: any = !isDealer && isExpiryPlan(expiryPlan) ? expiryPlan : 'never';
+    const grace = isDealer ? clampGraceDays(undefined) : clampGraceDays(graceDays);
     let { expiresAt, graceEndsAt } = computeExpiryDates(plan, grace);
     if (!expiresAt) {
       const modeDays = Number((await GlobalConfig.findOne().lean())?.modeExpiryDays?.[isDeviceMode(mode) ? mode : 'usb']) || 0;
@@ -1048,6 +1058,8 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
       name: name || deviceId,
       group: group || '',
       location: location || '',
+      contactName: String(contactName || '').trim().slice(0, 120) || undefined,
+      mobileNo: String(mobileNo || '').trim().slice(0, 20) || undefined,
       activated: activated || false,
       mode: isDeviceMode(mode) ? mode : 'usb',
       currentMode: 'cloud',
@@ -1136,6 +1148,19 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       return;
     }
 
+    // Dealers may only assign/unassign devices and toggle activation.
+    // Every other field (name, location, contact info, mode, expiry, grace,
+    // storage, appVersion...) is admin-managed — reject the whole request
+    // if a dealer sends anything outside this whitelist.
+    if (req.userRole === 'dealer') {
+      const dealerAllowedKeys = new Set(['assignedUserId', 'activated']);
+      const extraKeys = Object.keys(updates || {}).filter((k) => !dealerAllowedKeys.has(k));
+      if (extraKeys.length > 0) {
+        res.status(403).json({ error: 'Dealers can only assign devices or toggle activation. Contact your administrator for other changes.' });
+        return;
+      }
+    }
+
     // Validate assignedUserId if being updated (skip if empty string for unassigned)
     if (updates.assignedUserId !== undefined && updates.assignedUserId !== null && updates.assignedUserId !== '') {
       const user = await User.findById(updates.assignedUserId);
@@ -1173,6 +1198,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
           || String(device.createdBy || '') === String(req.userId);
         if (treeLimit > 0 && req.scopeUserIds?.length && currentAssignee !== targetUserId) {
           const currentTreeCount = await Device.countDocuments({
+            graceEndsAt: { $not: { $lt: new Date() } },
             $or: [
               { assignedUserId: { $in: scopeIds } },
               { createdBy: new mongoose.Types.ObjectId(req.userId!), assignedUserId: { $in: [...scopeIds, null] } },
@@ -1248,9 +1274,20 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       }
     }
     if (updates.location) device.location = updates.location;
+    if (updates.contactName !== undefined) device.contactName = String(updates.contactName || '').trim().slice(0, 120) || undefined;
+    if (updates.mobileNo !== undefined) device.mobileNo = String(updates.mobileNo || '').trim().slice(0, 20) || undefined;
     if (updates.storage) device.storage = updates.storage;
     if (updates.appVersion) device.appVersion = updates.appVersion;
     if (updates.activated !== undefined) {
+      // Dealers cannot reactivate an expired device — only an admin can
+      // (e.g. after a renewal). Prevents expiry bypass via deactivate/activate.
+      if (req.userRole === 'dealer' && updates.activated === true && !device.activated) {
+        const graceEnd = device.graceEndsAt ? new Date(device.graceEndsAt).getTime() : null;
+        if (graceEnd !== null && graceEnd < Date.now()) {
+          res.status(403).json({ error: 'This device has expired. Contact your administrator to renew it.' });
+          return;
+        }
+      }
       device.activated = updates.activated;
       // Manual re-activation clears the auto-expiry reason; manual
       // deactivation is recorded so audit/UI can distinguish it.
@@ -1261,11 +1298,11 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       }
     }
 
-    // Expiry plan change (renewal or new plan). Only admin/dealer may set it;
-    // dates are recomputed server-side from now. 'never' clears expiry.
+    // Expiry plan change (renewal or new plan). Admin-only — dealers get
+    // expiry automatically from the per-mode default at creation.
     if (updates.expiryPlan !== undefined) {
-      if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
-        res.status(403).json({ error: 'Only admins and dealers can change the expiry plan' });
+      if (req.userRole !== 'admin') {
+        res.status(403).json({ error: 'Only admins can change the expiry plan' });
         return;
       }
       if (!isExpiryPlan(updates.expiryPlan)) {
@@ -1285,8 +1322,8 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       }
     } else if (updates.graceDays !== undefined) {
       // Grace-only change: recompute graceEndsAt from existing expiresAt.
-      if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
-        res.status(403).json({ error: 'Only admins and dealers can change grace days' });
+      if (req.userRole !== 'admin') {
+        res.status(403).json({ error: 'Only admins can change grace days' });
         return;
       }
       const grace = clampGraceDays(updates.graceDays);
@@ -1302,7 +1339,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
     // the assigned user but only while the device is in 'multi' mode.
     let modeChanged = false;
     if (updates.mode !== undefined) {
-      if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
+      if (req.userRole !== 'admin') {
         res.status(403).json({ error: 'Only admins and dealers can change the device mode' });
         return;
       }
@@ -1428,7 +1465,6 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
       return;
     }
 
-    const isPrivileged = req.userRole === 'admin' || req.userRole === 'dealer';
     // Everyone — including dealers — must pass the device scope check.
     // (Previously dealers bypassed it entirely, letting any dealer change
     // any device's mode.)
@@ -1440,8 +1476,10 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
     let changed = false;
 
     if (mode !== undefined) {
-      if (!isPrivileged) {
-        res.status(403).json({ error: 'Only admins and dealers can change the device mode' });
+      // Playback-mode assignment is admin-only — dealers cannot move devices
+      // between mode buckets (prevents quota/expiry bypass).
+      if (req.userRole !== 'admin') {
+        res.status(403).json({ error: 'Only admins can change the device mode' });
         return;
       }
       if (!isDeviceMode(mode)) {
@@ -1449,21 +1487,6 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
         return;
       }
       if (device.mode !== mode) {
-        // Dealer per-mode quota: switching INTO a mode consumes that mode's
-        // allowance. The device leaves its old mode bucket automatically
-        // (live count), so only the target mode needs checking. Admins are
-        // exempt — they own the limits.
-        if (req.userRole === 'dealer') {
-          const dealer = await User.findById(req.userId).select('modeLimits').lean();
-          const scopeIds = req.scopeUserIds || [];
-          // The device moves buckets: it leaves its old mode count and joins
-          // the target mode, so only the target mode needs a +1 check.
-          const modeQuota = await checkDealerModeQuota(dealer, String(req.userId), scopeIds, mode, 1);
-          if (!modeQuota.ok) {
-            res.status(400).json({ error: modeQuota.error });
-            return;
-          }
-        }
         device.mode = mode;
         if (mode === 'multi' && !isDeviceCurrentMode(device.currentMode)) {
           device.currentMode = 'cloud';

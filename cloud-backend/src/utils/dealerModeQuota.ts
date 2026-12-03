@@ -76,13 +76,24 @@ export const countDealerModeDevices = async (
     if (Number.isFinite(n)) return n;
   }
   const scopeIds = scopeUserIds.map(String);
+  // Quota counts only UNEXPIRED devices: once graceEndsAt passes the device
+  // is auto-deactivated by the sweep and its slot frees automatically —
+  // dealers never need delete rights to reclaim quota. Deactivated-but-
+  // unexpired devices still count, so deactivate→add→reactivate cannot
+  // exceed the plan limit.
+  const now = new Date();
   const count = await Device.countDocuments({
     mode,
-    $or: [
-      { assignedUserId: { $in: scopeUserIds } },
+    $and: [
+      { $or: [{ graceEndsAt: null }, { graceEndsAt: { $gt: now } }] },
       {
-        createdBy: new mongoose.Types.ObjectId(dealerId),
-        assignedUserId: { $in: [...scopeIds, null] },
+        $or: [
+          { assignedUserId: { $in: scopeUserIds } },
+          {
+            createdBy: new mongoose.Types.ObjectId(dealerId),
+            assignedUserId: { $in: [...scopeIds, null] },
+          },
+        ],
       },
     ],
   });

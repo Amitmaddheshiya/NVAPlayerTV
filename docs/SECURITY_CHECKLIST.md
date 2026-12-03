@@ -12,6 +12,7 @@ Status as of fixes-first track completion. Verify each item at deploy time.
 - [x] Deactivated/unregistered devices get 404 → APK shows activation screen
 - [x] Passwords bcrypt-hashed (cost 10 user auth, 12 test admin)
 - [x] Public signup cannot grant admin role
+- [x] Dealer device lockdown — update whitelisted to assign/activate only; delete, expiry, mode, grace admin-only; expired reactivation admin-only; quota counts unexpired devices only (2026-12-03)
 - [ ] JWT secret rotation procedure documented (see RUNBOOK)
 - [ ] Token revocation on password change / device unassign (verify behavior)
 

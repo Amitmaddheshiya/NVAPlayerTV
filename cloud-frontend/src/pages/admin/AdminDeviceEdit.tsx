@@ -22,8 +22,7 @@ export const AdminDeviceEdit = () => {
 
   const [formData, setFormData] = useState({
     name: '',
-    username: '',
-    city: '',
+    contactName: '',
     mobileNo: '',
     assignedUserId: '',
     location: '',
@@ -69,8 +68,7 @@ export const AdminDeviceEdit = () => {
     if (device) {
       setFormData({
         name: device.name,
-        username: device.username || '',
-        city: device.city || '',
+        contactName: device.contactName || '',
         mobileNo: device.mobileNo || '',
         assignedUserId: device.assignedUserId || '',
         location: device.location || '',
@@ -201,18 +199,10 @@ export const AdminDeviceEdit = () => {
               />
             </div>
             <div>
-              <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Username</label>
+              <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Customer Business Name</label>
               <Input
-                value={formData.username}
-                onChange={(e) => setFormData({ ...formData, username: e.target.value })}
-                className="text-xs sm:text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">City</label>
-              <Input
-                value={formData.city}
-                onChange={(e) => setFormData({ ...formData, city: e.target.value })}
+                value={formData.contactName}
+                onChange={(e) => setFormData({ ...formData, contactName: e.target.value })}
                 className="text-xs sm:text-sm"
               />
             </div>

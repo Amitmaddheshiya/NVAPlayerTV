@@ -79,6 +79,9 @@ export interface IDevice extends Document {
   lastConfiguredBy?: Types.ObjectId;
   lastConfiguredAt?: Date;
   location?: string;
+  // Customer contact info shown in CMS (not used by the TV itself).
+  contactName?: string;
+  mobileNo?: string;
   // Subscription-style expiry. null expiresAt = never expires.
   // graceEndsAt = expiresAt + graceDays; device auto-deactivates after it.
   expiryPlan?: '7d' | '30d' | '3m' | '6m' | '1y' | 'never';
@@ -168,6 +171,8 @@ const DeviceSchema = new Schema<IDevice>(
     lastConfiguredBy: { type: Schema.Types.ObjectId, ref: 'User' },
     lastConfiguredAt: { type: Date },
     location: { type: String, trim: true },
+    contactName: { type: String, trim: true, maxlength: 120 },
+    mobileNo: { type: String, trim: true, maxlength: 20 },
     expiryPlan: { type: String, enum: ['7d', '30d', '3m', '6m', '1y', 'never'], default: 'never' },
     expiresAt: { type: Date, default: null },
     graceEndsAt: { type: Date, default: null },

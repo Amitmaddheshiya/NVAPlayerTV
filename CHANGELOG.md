@@ -2,7 +2,59 @@
 
 Important code changes, bug fixes and features. Newest first.
 
-## 2026-12-02 (latest) — Zero-touch activation hardening + APK update fix
+## 2026-12-03 (latest) — Dealer lockdown: add/assign/activate only
+
+- **Dealer device permissions locked down** — dealers can now only:
+  - Create devices (add form: ID, name, customer business name, mobile,
+    location, assign-at-creation, playback mode — expiry is auto from the
+    per-mode default, dealers cannot pick it)
+  - Assign/unassign devices to their own customers (Users → Devices page +
+    bulk assign)
+  - Activate/deactivate devices
+- **Backend enforcement (UI bypass-proof):**
+  - `updateDevice` — dealer requests are whitelisted to `assignedUserId` +
+    `activated` only; any other field → 403
+  - `deleteDevice` — dealer → 403 (admin-only)
+  - `expiryPlan` / `graceDays` / `mode` changes — admin-only (was admin+dealer)
+  - `PATCH /devices/:id/mode` — playback `mode` admin-only; `currentMode`
+    screen toggle on multi devices unchanged
+  - Dealer `createDevice` ignores client-sent `expiryPlan`/`graceDays`
+  - Dealer cannot reactivate an expired device (`graceEndsAt` past → 403);
+    only admin can (e.g. after renewal)
+- **Quota counts unexpired devices only** — `countDealerModeDevices` and the
+  dealer tree `deviceLimit` counts now exclude devices past `graceEndsAt`,
+  so expired devices free their slot automatically (no delete needed).
+  Deactivated-but-unexpired devices still count → deactivate→add→reactivate
+  cannot exceed plan limits.
+- **Dealer UI cleanup** — Edit/Delete icons, bulk-delete, delete dialogs,
+  and the expiry dropdown removed from the dealer devices page;
+  `DealerDeviceEdit` page + route deleted; legacy device redirect for
+  dealers now lands on the devices list.
+
+## 2026-12-02 — Device contact fields + form parity + deviceLimit UI removal
+
+- **Device contact fields wired end-to-end** — new `contactName` (Customer
+  Business Name) + `mobileNo` fields on the Device schema, accepted by
+  `createDevice`/`updateDevice` (sanitized, maxlength-capped). Previously the
+  edit forms sent `username`/`city`/`mobileNo` which the schema silently
+  dropped — dead inputs that never persisted.
+- **Edit forms (Admin + Dealer)** — "Username" renamed to "Customer Business
+  Name" (`contactName`), dead "City" field removed (`location` already covers
+  it), Mobile Number kept.
+- **Add-device forms (Admin + Dealer)** — now have full parity with edit:
+  Device ID, Device Name, Customer Business Name, Mobile Number, Location,
+  Assign to User/Customer, Playback Mode, Expiry.
+- **Device lists** — contact name + mobile shown under the device name in
+  both mobile card and desktop table views (Admin + Dealer devices pages).
+- **deviceLimit removed from UI** — AdminDealers, AdminPlans, AdminUsers no
+  longer show/edit the legacy flat device limit; mode-wise `modeLimits` is the
+  real enforcement. Backend field kept (harmless, plan-assign compatible).
+- **AdminDealers plan auto-fill** — selecting a Plan Template auto-fills the
+  Mode Device Limits fields so admins see exactly what will be applied.
+- **AdminDealers logo column** — list now shows "Own logo" / "Not set
+  (global)" text badge instead of the logo image.
+
+## 2026-12-02 — Zero-touch activation hardening + APK update fix
 
 - **APK update check fixed** — `cloudService.checkForUpdate()` now calls
   `GET /api/config/public` (was `/api/config`, which requires admin auth and

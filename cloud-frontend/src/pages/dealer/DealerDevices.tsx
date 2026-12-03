@@ -1,16 +1,14 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { deviceAPI, dealerAPI } from '../../services/api';
 import { Card, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
-import { Plus, Edit, Trash2, Search, CheckCircle, XCircle } from 'lucide-react';
+import { Plus, Search, CheckCircle, XCircle } from 'lucide-react';
 import { subscribeToDeviceUpdates } from '../../services/socket';
 import { DeviceStatusBadge } from '../../components/admin/DeviceStatusBadge';
 import { Pagination } from '../../components/admin/Pagination';
-import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { useToast } from '../../components/ui/Toast';
 import { SkeletonTable } from '../../components/ui/Skeleton';
 import { useUrlParam, useUrlNumberParam, useSortParam } from '../../hooks/useUrlParam';
@@ -18,10 +16,9 @@ import { SortableTh } from '../../components/admin/SortableTh';
 import { DEVICE_MODE_OPTIONS, DEVICE_MODE_FILTER_OPTIONS, DeviceModeBadge } from '../../components/DeviceModeBadge';
 import { DeviceHealthChip } from '../../components/DeviceHealthChip';
 import { DeviceHealthSummary } from '../../components/DeviceHealthSummary';
-import { DeviceExpiryBadge, EXPIRY_PLAN_OPTIONS } from '../../components/DeviceExpiryBadge';
+import { DeviceExpiryBadge } from '../../components/DeviceExpiryBadge';
 
 export const DealerDevices = () => {
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showForm, setShowForm] = useState(false);
   const [searchTerm, setSearchTerm] = useUrlParam('q');
@@ -29,10 +26,8 @@ export const DealerDevices = () => {
   const [statusFilter, setStatusFilter] = useUrlParam('status', 'all');
   const [modeFilter, setModeFilter] = useUrlParam('mode', 'all');
   const [userFilter, setUserFilter] = useUrlParam('user', 'all');
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkAssignUser, setBulkAssignUser] = useState('');
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
   const { success, error: toastError } = useToast();
   const [currentPage, setCurrentPage] = useUrlNumberParam('page', 1);
@@ -89,11 +84,12 @@ export const DealerDevices = () => {
   const [formData, setFormData] = useState({
     deviceId: '',
     name: '',
+    contactName: '',
+    mobileNo: '',
     location: '',
     assignedUserId: '',
     activated: false,
     mode: 'usb' as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
-    expiryPlan: 'never',
   });
 
   // Debounce search input -> URL param (400ms)
@@ -151,7 +147,7 @@ export const DealerDevices = () => {
     try {
       await deviceAPI.createDevice({ ...formData, deviceId: trimmedId, name: trimmedName });
       setShowForm(false);
-      setFormData({ deviceId: '', name: '', location: '', assignedUserId: '', activated: false, mode: 'cloud', expiryPlan: 'never' });
+      setFormData({ deviceId: '', name: '', contactName: '', mobileNo: '', location: '', assignedUserId: '', activated: false, mode: 'cloud' });
       loadDevices();
       success('Device created successfully');
     } catch (error: any) {
@@ -188,29 +184,6 @@ export const DealerDevices = () => {
     });
   };
 
-  const handleBulkDelete = async () => {
-    if (selectedIds.size === 0) return;
-    setBulkBusy(true);
-    let ok = 0;
-    let fail = 0;
-    await Promise.all(
-      Array.from(selectedIds).map(async (id) => {
-        try {
-          await deviceAPI.deleteDevice(id);
-          ok++;
-        } catch {
-          fail++;
-        }
-      })
-    );
-    setBulkBusy(false);
-    setBulkDeleteOpen(false);
-    setSelectedIds(new Set());
-    loadDevices();
-    if (fail === 0) success(`${ok} device(s) deleted`);
-    else toastError(`Deleted ${ok}, failed ${fail}`);
-  };
-
   const handleBulkAssign = async () => {
     if (selectedIds.size === 0 || !bulkAssignUser) return;
     setBulkBusy(true);
@@ -233,18 +206,6 @@ export const DealerDevices = () => {
     loadDevices();
     if (failures.length === 0) success(`${ok} device(s) assigned`);
     else toastError(`Assigned ${ok}, failed ${failures.length}. ${failures.slice(0, 3).join(' | ')}`);
-  };
-
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    try {
-      await deviceAPI.deleteDevice(deleteTarget);
-      setDeleteTarget(null);
-      loadDevices();
-      success('Device deleted successfully');
-    } catch (error) {
-      toastError('Failed to delete device');
-    }
   };
 
   const toggleActivation = async (deviceId: string, currentStatus: boolean) => {
@@ -288,27 +249,6 @@ export const DealerDevices = () => {
         </>
       )}
     </Button>
-  );
-
-  const renderDeviceActions = (device: any) => (
-    <div className="flex gap-0.5">
-      <Button
-        size="sm"
-        variant="secondary"
-        onClick={() => navigate(`/dealer/devices/${device.deviceId}/edit`)}
-        className="px-2 py-1 text-xs"
-      >
-        <Edit className="w-3 h-3" />
-      </Button>
-      <Button
-        size="sm"
-        variant="danger"
-        onClick={() => setDeleteTarget(device.deviceId)}
-        className="px-2 py-1 text-xs"
-      >
-        <Trash2 className="w-3 h-3" />
-      </Button>
-    </div>
   );
 
   if (loading) {
@@ -400,6 +340,18 @@ export const DealerDevices = () => {
                   className="text-xs sm:text-sm"
                 />
                 <Input
+                  label="Customer Business Name"
+                  value={formData.contactName}
+                  onChange={(e) => setFormData({ ...formData, contactName: e.target.value })}
+                  className="text-xs sm:text-sm"
+                />
+                <Input
+                  label="Mobile Number"
+                  value={formData.mobileNo}
+                  onChange={(e) => setFormData({ ...formData, mobileNo: e.target.value })}
+                  className="text-xs sm:text-sm"
+                />
+                <Input
                   label="Location"
                   value={formData.location}
                   onChange={(e) => setFormData({ ...formData, location: e.target.value })}
@@ -419,12 +371,6 @@ export const DealerDevices = () => {
                   options={DEVICE_MODE_OPTIONS.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
                   value={formData.mode}
                   onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly' })}
-                />
-                <Select
-                  label="Expiry"
-                  options={EXPIRY_PLAN_OPTIONS}
-                  value={formData.expiryPlan}
-                  onChange={(e) => setFormData({ ...formData, expiryPlan: e.target.value })}
                 />
               </div>
               <div className="flex gap-2">
@@ -472,16 +418,6 @@ export const DealerDevices = () => {
             </Button>
             <Button
               size="sm"
-              variant="danger"
-              onClick={() => setBulkDeleteOpen(true)}
-              disabled={bulkBusy}
-              className="text-xs sm:text-sm"
-            >
-              <Trash2 className="w-3 h-3 mr-1" />
-              Delete
-            </Button>
-            <Button
-              size="sm"
               variant="secondary"
               onClick={() => setSelectedIds(new Set())}
               disabled={bulkBusy}
@@ -521,6 +457,11 @@ export const DealerDevices = () => {
                         {device.deviceId}
                         <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
                       </div>
+                      {(device.contactName || device.mobileNo) && (
+                        <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
+                          {[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
                     </div>
                   </div>
                   {renderStatusBadge(device)}
@@ -534,7 +475,6 @@ export const DealerDevices = () => {
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   {renderActivationButton(device)}
-                  {renderDeviceActions(device)}
                 </div>
               </div>
             ))}
@@ -553,7 +493,6 @@ export const DealerDevices = () => {
                 <col className="w-[8%]" />
                 <col className="w-[9%]" />
                 <col className="w-[9%]" />
-                <col className="w-[5%]" />
               </colgroup>
               <thead className="bg-gray-50 border-b">
                 <tr>
@@ -573,7 +512,6 @@ export const DealerDevices = () => {
                   <th className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider">Version</th>
                   <SortableTh label="Last Seen" field="lastSeen" sortBy={sortBy} sortOrder={sortOrder} onSort={toggleSort} className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider" />
                   <SortableTh label="Expiry" field="expiresAt" sortBy={sortBy} sortOrder={sortOrder} onSort={toggleSort} className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider" />
-                  <th className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider">Actions</th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
@@ -593,6 +531,11 @@ export const DealerDevices = () => {
                         {device.deviceId}
                         <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
                       </div>
+                      {(device.contactName || device.mobileNo) && (
+                        <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
+                          {[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap">{renderStatusBadge(device)}</td>
                     <td className="px-2 py-2 whitespace-nowrap">{renderActivationButton(device)}</td>
@@ -603,9 +546,6 @@ export const DealerDevices = () => {
                       {device.lastSeen ? new Date(device.lastSeen).toLocaleString() : '—'}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap"><DeviceExpiryBadge device={device} /></td>
-                    <td className="px-1.5 py-1.5 whitespace-nowrap font-medium">
-                      {renderDeviceActions(device)}
-                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -627,25 +567,6 @@ export const DealerDevices = () => {
         </CardContent>
       </Card>
 
-      <ConfirmDialog
-        open={!!deleteTarget}
-        title="Delete Device"
-        message="Are you sure you want to delete this device? This cannot be undone."
-        confirmLabel="Delete"
-        danger
-        onConfirm={handleDelete}
-        onCancel={() => setDeleteTarget(null)}
-      />
-
-      <ConfirmDialog
-        open={bulkDeleteOpen}
-        title="Delete Selected Devices"
-        message={`Delete ${selectedIds.size} selected device(s)? This cannot be undone.`}
-        confirmLabel={bulkBusy ? 'Deleting...' : 'Delete'}
-        danger
-        onConfirm={handleBulkDelete}
-        onCancel={() => setBulkDeleteOpen(false)}
-      />
     </div>
   );
 };

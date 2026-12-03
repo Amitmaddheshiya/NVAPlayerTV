@@ -21,6 +21,13 @@
 - `fileAccessAuth` on `/api/media/file`: device tokens verified against
   activation + configured-media membership (incl. schedule profiles,
   emergency media); user bearer verified via ownership. Redis-cached.
+- **Dealers are provisioning-only** (2026-12-03): `PUT /api/devices/:id`
+  whitelists dealer payloads to `assignedUserId` + `activated` (any other
+  field → 403); `DELETE /api/devices/:id`, `expiryPlan`, `graceDays`, `mode`
+  changes, and expired-device reactivation are admin-only. Dealer
+  `createDevice` ignores client `expiryPlan`/`graceDays` — expiry always
+  comes from `GlobalConfig.modeExpiryDays`. Mode quotas count only
+  unexpired devices so expired slots free automatically.
 
 ## Upload security
 

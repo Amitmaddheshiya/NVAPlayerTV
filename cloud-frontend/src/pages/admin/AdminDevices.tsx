@@ -75,6 +75,8 @@ export const AdminDevices = () => {
   const [formData, setFormData] = useState({
     deviceId: '',
     name: '',
+    contactName: '',
+    mobileNo: '',
     location: '',
     assignedUserId: '',
     activated: false,
@@ -137,6 +139,8 @@ export const AdminDevices = () => {
       setFormData({
         deviceId: '',
         name: '',
+        contactName: '',
+        mobileNo: '',
         location: '',
         assignedUserId: '',
         activated: false,
@@ -389,6 +393,18 @@ export const AdminDevices = () => {
                   className="text-xs sm:text-sm"
                 />
                 <Input
+                  label="Customer Business Name"
+                  value={formData.contactName}
+                  onChange={(e) => setFormData({ ...formData, contactName: e.target.value })}
+                  className="text-xs sm:text-sm"
+                />
+                <Input
+                  label="Mobile Number"
+                  value={formData.mobileNo}
+                  onChange={(e) => setFormData({ ...formData, mobileNo: e.target.value })}
+                  className="text-xs sm:text-sm"
+                />
+                <Input
                   label="Location"
                   value={formData.location}
                   onChange={(e) => setFormData({ ...formData, location: e.target.value })}
@@ -507,6 +523,11 @@ export const AdminDevices = () => {
                         {device.deviceId}
                         <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
                       </div>
+                      {(device.contactName || device.mobileNo) && (
+                        <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
+                          {[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
                     </div>
                   </div>
                   {renderStatusBadge(device)}
@@ -579,6 +600,11 @@ export const AdminDevices = () => {
                         {device.deviceId}
                         <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
                       </div>
+                      {(device.contactName || device.mobileNo) && (
+                        <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
+                          {[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap">{renderStatusBadge(device)}</td>
                     <td className="px-2 py-2 whitespace-nowrap">{renderActivationButton(device)}</td>

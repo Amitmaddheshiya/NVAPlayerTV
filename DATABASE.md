@@ -40,6 +40,8 @@ TV devices. Key fields:
   media counts, storage bytes)
 - `status`, `lastSeen`, `appVersion`, `storage`, `location`,
   `emergencyAlert`, `activation` fields
+- `contactName` / `mobileNo` — optional customer contact info shown in CMS
+  (admin + dealer device forms; not used by the TV)
 
 Indexes: `{updatedAt:-1}`, `{assignedUserId:1,updatedAt:-1}`,
 `Group.devices` multikey (see groups).
