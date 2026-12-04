@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { NativeModules } from "react-native";
 import { DEFAULT_TEST_CLOUD_API_URL } from "./cloudRuntimeConfig";
 
-export type DeviceMode = "lan" | "cloud" | "multi" | "usb" | "adminOnly";
+export type DeviceMode = "lan" | "cloud" | "cloudByos" | "usb" | "adminOnly";
 export type DeviceCurrentMode = "lan" | "cloud";
 export type AppModeTarget = "tvMode" | "cloudMode" | "adminOnlyMode";
 
@@ -10,8 +10,9 @@ export interface DeviceModeInfo {
   activated: boolean;
   exists: boolean;
   mode: DeviceMode;
-  currentMode: DeviceCurrentMode;
   effectiveMode: DeviceCurrentMode;
+  /** BYOS devices: customer's own server URL (null for managed cloud). */
+  cloudServerUrl?: string | null;
   capabilities: {
     lanPlayer: boolean;
     cloudPlayer: boolean;
@@ -26,27 +27,25 @@ const MODE_KEY = "@device_mode_info_v1";
 const MODE_UPDATED_AT_KEY = "@device_mode_updated_at";
 
 const isDeviceMode = (v: unknown): v is DeviceMode =>
-  v === "lan" || v === "cloud" || v === "multi" || v === "usb" || v === "adminOnly";
+  v === "lan" || v === "cloud" || v === "cloudByos" || v === "usb" || v === "adminOnly";
 const isCurrentMode = (v: unknown): v is DeviceCurrentMode => v === "lan" || v === "cloud";
+const isCloudFamilyMode = (v: unknown): boolean => v === "cloud" || v === "cloudByos";
 
 const normalize = (raw: any): DeviceModeInfo | null => {
   if (!raw || typeof raw !== "object") return null;
   const mode = isDeviceMode(raw.mode) ? raw.mode : "usb";
-  const currentMode = isCurrentMode(raw.currentMode) ? raw.currentMode : "cloud";
   const effectiveMode = isCurrentMode(raw.effectiveMode)
     ? raw.effectiveMode
-    : mode === "multi"
-      ? currentMode
-      : mode === "cloud"
-        ? "cloud"
-        : "lan";
+    : isCloudFamilyMode(mode)
+      ? "cloud"
+      : "lan";
   const caps = raw.capabilities && typeof raw.capabilities === "object" ? raw.capabilities : {};
   return {
     activated: !!raw.activated,
     exists: raw.exists !== false,
     mode,
-    currentMode,
     effectiveMode,
+    cloudServerUrl: typeof raw.cloudServerUrl === "string" && raw.cloudServerUrl ? raw.cloudServerUrl : null,
     capabilities: {
       lanPlayer: !!caps.lanPlayer,
       cloudPlayer: !!caps.cloudPlayer,
@@ -125,35 +124,26 @@ export async function fetchDeviceModeInfo(timeoutMs = 8000): Promise<DeviceModeI
 export async function applyDeviceModePayload(payload: any): Promise<DeviceModeInfo | null> {
   if (!payload || typeof payload !== "object") return null;
   const mode = isDeviceMode(payload.mode) ? payload.mode : undefined;
-  const currentMode = isCurrentMode(payload.currentMode) ? payload.currentMode : undefined;
-  if (!mode && !currentMode) return null;
+  if (!mode) return null;
   const cached = await getCachedDeviceModeInfo();
   const next: DeviceModeInfo = {
     activated: cached?.activated ?? true,
     exists: cached?.exists ?? true,
-    mode: mode || cached?.mode || "usb",
-    currentMode: currentMode || cached?.currentMode || "cloud",
-    effectiveMode: "cloud",
-    capabilities: cached?.capabilities || {
-      lanPlayer: false,
-      cloudPlayer: false,
-      usbStorage: false,
-      embeddedCms: false,
-      adminOnly: false,
+    mode,
+    effectiveMode: isCloudFamilyMode(mode) ? "cloud" : "lan",
+    cloudServerUrl: typeof payload.cloudServerUrl === "string" && payload.cloudServerUrl
+      ? payload.cloudServerUrl
+      : cached?.cloudServerUrl ?? null,
+    capabilities: {
+      lanPlayer: mode === "lan" || mode === "usb",
+      cloudPlayer: isCloudFamilyMode(mode),
+      // nvsign playback: usb always; lan as local-hybrid priority.
+      // The embedded LAN CMS is served by lan devices only.
+      usbStorage: mode === "usb" || mode === "lan",
+      embeddedCms: mode === "lan",
+      adminOnly: mode === "adminOnly",
       userCanSwitchMode: false,
     },
-  };
-  next.effectiveMode =
-    next.mode === "multi" ? next.currentMode : next.mode === "cloud" ? "cloud" : "lan";
-  next.capabilities = {
-    lanPlayer: next.mode === "lan" || next.mode === "usb" || next.mode === "multi",
-    cloudPlayer: next.mode === "cloud" || next.mode === "multi",
-    // nvsign playback: usb always; lan as local-hybrid priority; multi only
-    // on the LAN screen. The embedded LAN CMS is served by lan/multi devices.
-    usbStorage: next.mode === "usb" || next.mode === "lan" || next.mode === "multi",
-    embeddedCms: next.mode === "lan" || next.mode === "multi",
-    adminOnly: next.mode === "adminOnly",
-    userCanSwitchMode: next.mode === "multi",
   };
   // Heartbeats carry the mode fields every minute — skip the state update
   // (and the AsyncStorage write) when nothing actually changed, otherwise
@@ -161,8 +151,8 @@ export async function applyDeviceModePayload(payload: any): Promise<DeviceModeIn
   if (
     cached &&
     cached.mode === next.mode &&
-    cached.currentMode === next.currentMode &&
     cached.effectiveMode === next.effectiveMode &&
+    cached.cloudServerUrl === next.cloudServerUrl &&
     cached.activated === next.activated &&
     cached.exists === next.exists
   ) {
@@ -188,27 +178,24 @@ export function isUsbModeDevice(info: DeviceModeInfo | null | undefined): boolea
  * - usb:      USB only — always allowed.
  * - lan:      local hybrid — USB/storage plays with priority, LAN CMS is the
  *             fallback (and the cmsOnly toggle can force CMS-only).
- * - multi:    allowed only while the TV is on the LAN screen
- *             (currentMode === 'lan'); the cloud screen is cloud-only.
- * - cloud / adminOnly: never.
+ * - cloud / cloudByos / adminOnly: never.
  * - legacy (null info or exists === false): unmanaged device — keep the
  *   historical combined USB+CMS behaviour.
  */
 export function isUsbPlaybackAllowed(info: DeviceModeInfo | null | undefined): boolean {
   if (!info || info.exists === false) return true;
   if (info.mode === "usb" || info.mode === "lan") return true;
-  if (info.mode === "multi") return info.currentMode === "lan";
   return false;
 }
 
 /**
- * Whether the device may serve the embedded LAN CMS. Only lan/multi modes
- * expose it; usb/cloud/adminOnly devices keep it locked. Legacy devices
+ * Whether the device may serve the embedded LAN CMS. Only lan-mode devices
+ * expose it; usb/cloud/cloudByos/adminOnly keep it locked. Legacy devices
  * (no CMS record) are unmanaged and keep CMS access.
  */
 export function isEmbeddedCmsAllowed(info: DeviceModeInfo | null | undefined): boolean {
   if (!info || info.exists === false) return true;
-  return info.mode === "lan" || info.mode === "multi";
+  return info.mode === "lan";
 }
 
 /** Map the cloud effective mode onto the APK's local AppMode. */
@@ -219,22 +206,10 @@ export function effectiveModeToAppMode(effective: DeviceCurrentMode | undefined)
 /**
  * Full mapping from the device mode record to the APK screen. 'adminOnly'
  * devices open the admin CMS surface; 'usb'/'lan' open the LAN player;
- * 'cloud' opens the cloud player; 'multi' follows currentMode.
+ * 'cloud'/'cloudByos' open the cloud player.
  */
 export function deviceModeInfoToAppMode(info: DeviceModeInfo): AppModeTarget {
   if (info.mode === "adminOnly") return "adminOnlyMode";
   return effectiveModeToAppMode(info.effectiveMode);
 }
 
-/** Current screen the TV is running, reported back to the cloud on heartbeat. */
-export async function getReportedCurrentMode(): Promise<DeviceCurrentMode | null> {
-  try {
-    const { getAppMode } = await import("./setupService");
-    const appMode = await getAppMode();
-    if (appMode === "tvMode") return "lan";
-    if (appMode === "cloudMode") return "cloud";
-    return null;
-  } catch {
-    return null;
-  }
-}

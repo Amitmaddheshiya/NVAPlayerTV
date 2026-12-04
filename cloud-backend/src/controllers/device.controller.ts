@@ -20,13 +20,18 @@ import { countConfiguredMedia, getConfiguredMediaBytes, getConfiguredMediaPaths 
 import { invalidateDevicePaths, invalidateDeviceActive } from '../utils/fileAccessCache';
 import { checkDeviceLimit, checkAssignQuota, recordAssign } from '../utils/quota';
 import { canAccessOwnedResource, ownerScopeFilter } from '../middleware/auth.middleware';
-import { getDeviceCapabilities, isDeviceCurrentMode, isDeviceMode, resolveEffectiveMode } from '../utils/deviceMode';
+import { getDeviceCapabilities, isDeviceMode, resolveEffectiveMode } from '../utils/deviceMode';
 import { computeDeviceHealth, summarizeDeviceHealth } from '../utils/deviceHealth';
 import { clampGraceDays, computeExpiryDates, computeExpiryFromDays, isExpiryPlan, summarizeDeviceExpiry } from '../utils/expiry';
 import { escapeRegExp } from '../utils/regex';
 import { checkDealerModeQuota, getModeLimit, invalidateDealerQuota } from '../utils/dealerModeQuota';
 import { hashDeviceFingerprint, sanitizeFingerprint } from '../utils/deviceFingerprint';
 import { trackDealerDeviceActivity } from '../utils/suspiciousActivity';
+import { claimLicense, renewDeviceLicense, releaseMismatchedLicense, issueCompLicense, revokeCompLicense } from '../services/license.service';
+import { refreshDealerTier } from '../services/pricing.service';
+import License from '../models/License';
+import Product, { SELLABLE_PRODUCT_FILTER } from '../models/Product';
+import { getDealerScopeUserIds } from '../utils/dealerScope';
 
 /**
  * Fingerprint mismatch alert — clone/fraud signal. Emits a real-time admin
@@ -112,7 +117,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
     const { status, group, includeUnassigned, assignedUserId, excludeAssignedUserId, search, page = '1', limit = '10', sortBy, sortOrder, mode } = req.query;
     const filter: any = {};
 
-    // Mode filter (usb | lan | cloud | multi | adminOnly)
+    // Mode filter (usb | lan | cloud | cloudByos | adminOnly)
     if (mode && isDeviceMode(mode)) {
       filter.mode = mode;
     }
@@ -421,7 +426,7 @@ export const retryCloudSync = async (req: AuthRequest, res: Response): Promise<v
 export const heartbeat = async (req: Request, res: Response): Promise<void> => {
   try {
     const deviceId = req.params.id;
-    const { status, storage, appVersion, location, configVersion: clientConfigVersion, currentMode: reportedCurrentMode, fingerprint } = req.body;
+    const { status, storage, appVersion, location, configVersion: clientConfigVersion, fingerprint } = req.body;
 
     const now = new Date();
     const update: Record<string, unknown> = {
@@ -436,7 +441,7 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       { deviceId },
       { $set: update },
       { new: true, runValidators: true }
-    ).select('deviceId name assignedUserId createdBy status lastSeen appVersion storage cacheInfo.configVersion config emergencyAlert mode currentMode expiresAt graceEndsAt deactivatedReason +fingerprintHash');
+    ).select('deviceId name assignedUserId createdBy status lastSeen appVersion storage cacheInfo.configVersion config emergencyAlert mode cloudServerUrl expiresAt graceEndsAt deactivatedReason licenseId licenseSource +fingerprintHash');
 
     if (!device) {
       // Device not found - reject connection for security
@@ -474,13 +479,6 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
     // mutations (config, assignment, delete, group ops) invalidate explicitly.
     pushDeviceHeartbeat(device);
 
-    // Multi-mode devices report the screen the user switched to on the TV so
-    // the CMS toggle stays in sync. Only 'multi' devices may self-report.
-    if (device.mode === 'multi' && isDeviceCurrentMode(reportedCurrentMode) && reportedCurrentMode !== device.currentMode) {
-      device.currentMode = reportedCurrentMode;
-      await device.save();
-    }
-
     // Send the full configuration only when the player's persisted version is stale.
     const configVersion = Number(device.cacheInfo?.configVersion || 0);
     const hasNewConfig = Number(clientConfigVersion) !== configVersion;
@@ -489,9 +487,9 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       configVersion,
       emergencyAlert: device.emergencyAlert || null,
       mode: device.mode,
-      currentMode: device.currentMode,
-      effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
+      effectiveMode: resolveEffectiveMode(device.mode),
       capabilities: getDeviceCapabilities(device.mode),
+      cloudServerUrl: device.mode === 'cloudByos' ? device.cloudServerUrl || null : null,
       // Expiry meta — APK uses serverTime (not local clock) to compute the
       // warning badge, so device clock tampering cannot hide expiry.
       serverTime: now.toISOString(),
@@ -921,6 +919,30 @@ export const deleteDevice = async (req: AuthRequest, res: Response): Promise<voi
 
     // Remove schedule templates targeting this device before deleting it
     await ScheduleTemplate.deleteMany({ targetType: 'device', targetId: deviceId });
+
+    // Release the bound license back to the owner's pool so it can be
+    // claimed on another device. Without this an active/lifetime license
+    // would stay 'active' forever — inflating the owner's tier count and
+    // permanently leaking the paid slot.
+    if (device.licenseId) {
+      const boundLicense = await License.findById(device.licenseId);
+      if (boundLicense && boundLicense.status === 'active') {
+        if (boundLicense.licenseSource === 'comp') {
+          // Comp licenses are per-device admin grants — never return to a pool.
+          boundLicense.status = 'revoked';
+          boundLicense.revokedReason = 'device-deleted';
+        } else {
+          boundLicense.status = 'unused';
+          boundLicense.boundDeviceId = undefined;
+          boundLicense.startsAt = null;
+          boundLicense.expiresAt = null;
+          boundLicense.graceEndsAt = null;
+        }
+        await boundLicense.save();
+        await refreshDealerTier(boundLicense.ownerId);
+      }
+    }
+
     await Device.findOneAndDelete({ deviceId });
     revokeDeviceSockets(deviceId);
     await invalidateDevicePaths(deviceId);
@@ -961,7 +983,7 @@ export const deleteDevice = async (req: AuthRequest, res: Response): Promise<voi
 
 export const createDevice = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { deviceId, name, group, location, contactName, mobileNo, activated, assignedUserId, mode, expiryPlan, graceDays } = req.body;
+    const { deviceId, name, group, location, contactName, mobileNo, activated, assignedUserId, mode, expiryPlan, graceDays, licenseKey, planSku } = req.body;
 
     // Admins and dealers can create devices; everyone else is rejected.
     if (req.userRole !== 'admin' && req.userRole !== 'dealer') {
@@ -970,12 +992,35 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
     }
 
     if (mode !== undefined && !isDeviceMode(mode)) {
-      res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, multi, usb, adminOnly' });
+      res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, cloudByos, usb, adminOnly' });
       return;
     }
 
     if (expiryPlan !== undefined && !isExpiryPlan(expiryPlan)) {
       res.status(400).json({ error: 'Invalid expiryPlan. Allowed values: 7d, 30d, 3m, 6m, 1y, never' });
+      return;
+    }
+
+    // License-mandatory activation: a device may only be created already
+    // active when a license source is supplied — a pool licenseKey (dealer
+    // or admin) or, for admins only, a product planSku that auto-issues a
+    // comp license. adminOnly devices have no player screen — exempt.
+    const targetMode = isDeviceMode(mode) ? mode : 'usb';
+    // Normalize truthy variants ('true', 1) so the license gate can't be
+    // bypassed by a non-boolean activated flag.
+    const wantsActivated = activated === true || activated === 'true' || activated === 1 || activated === '1';
+    const hasPlanSku = typeof planSku === 'string' && planSku.trim().length > 0;
+    if (wantsActivated && targetMode !== 'adminOnly') {
+      const hasLicenseKey = typeof licenseKey === 'string' && licenseKey.trim().length > 0;
+      const adminPlanOk = req.userRole === 'admin' && hasPlanSku;
+      if (!hasLicenseKey && !adminPlanOk) {
+        res.status(400).json({ error: 'A license is required to activate a device. Provide a license key or (admin) a product plan.' });
+        return;
+      }
+    }
+    // planSku is admin-only — dealers must use pool license keys.
+    if (hasPlanSku && req.userRole !== 'admin') {
+      res.status(403).json({ error: 'Only admins can assign a product plan directly' });
       return;
     }
 
@@ -1060,9 +1105,8 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
       location: location || '',
       contactName: String(contactName || '').trim().slice(0, 120) || undefined,
       mobileNo: String(mobileNo || '').trim().slice(0, 20) || undefined,
-      activated: activated || false,
+      activated: wantsActivated,
       mode: isDeviceMode(mode) ? mode : 'usb',
-      currentMode: 'cloud',
       expiryPlan: plan,
       expiresAt,
       graceEndsAt,
@@ -1097,6 +1141,51 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
         { $addToSet: { assignedDevices: deviceId } }
       );
     }
+
+    // Optional license claim at creation — binds the key and auto-activates
+    // the device (claimLicense sets activated=true for fresh devices).
+    let licenseError: string | undefined;
+    if (typeof licenseKey === 'string' && licenseKey.trim()) {
+      let scopeUserIds: string[] | undefined;
+      if (req.userRole === 'dealer') {
+        scopeUserIds = await getDealerScopeUserIds(req.userId!);
+      }
+      const claim = await claimLicense(licenseKey, device, scopeUserIds);
+      if (!claim.ok) licenseError = claim.error;
+    }
+
+    // Admin plan-based activation: issue a comp license straight onto the
+    // device. Only when the device is activated, has no license yet, and the
+    // mode is licensable (adminOnly needs none).
+    if (req.userRole === 'admin' && wantsActivated && device.mode !== 'adminOnly' && !device.licenseId && hasPlanSku) {
+      const product = await Product.findOne({
+        ...SELLABLE_PRODUCT_FILTER,
+        sku: String(planSku).trim().toUpperCase(),
+        isActive: true,
+      });
+      if (!product) {
+        licenseError = 'Invalid or unavailable product plan';
+      } else {
+        const comp = await issueCompLicense({
+          device,
+          product,
+          ownerId: device.assignedUserId || req.userId!,
+        });
+        if (!comp.ok) licenseError = comp.error;
+        else {
+          await AuditLog.create({
+            userId: req.userId,
+            action: 'issue_comp_license',
+            targetType: 'device',
+            targetId: deviceId,
+            details: { deviceName: device.name, productSku: product.sku, licenseKey: comp.license!.licenseKey },
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent'),
+          });
+        }
+      }
+    }
+
     await cacheDelPattern('devices:*');
     await cacheDelPattern('users:*');
     await invalidateDealerQuota();
@@ -1124,7 +1213,7 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
     }
 
     console.log(`Device created: ${deviceId} by admin ${req.userId}, assigned to user: ${assignedUserId || 'none'}`);
-    res.status(201).json({ success: true, device });
+    res.status(201).json({ success: true, device, ...(licenseError ? { licenseError } : {}) });
   } catch (error) {
     console.error('Create device error:', error);
     res.status(500).json({ error: 'Failed to create device' });
@@ -1135,6 +1224,12 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
   try {
     const deviceId = req.params.id;
     const updates = req.body;
+
+    // Normalize activated to a real boolean — 'true'/1 must not slip past
+    // the license-mandatory check below via mongoose's lenient casting.
+    if (updates && updates.activated !== undefined) {
+      updates.activated = updates.activated === true || updates.activated === 'true' || updates.activated === 1 || updates.activated === '1';
+    }
 
     const device = await Device.findOne({ deviceId });
     if (!device) {
@@ -1279,6 +1374,19 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
     if (updates.storage) device.storage = updates.storage;
     if (updates.appVersion) device.appVersion = updates.appVersion;
     if (updates.activated !== undefined) {
+      // License mandatory: (re)activation requires a bound license — or, for
+      // admins, a planSku in the same request that auto-issues a comp
+      // license below. Devices whose license was released (mode
+      // change/expiry) must claim a new key or plan first. adminOnly
+      // devices have no player screen — exempt. Mode is evaluated as the
+      // POST-update mode so a same-request mode+activate works.
+      const effectiveMode = isDeviceMode(updates.mode) ? updates.mode : device.mode;
+      const adminPlanPending = req.userRole === 'admin'
+        && typeof updates.planSku === 'string' && updates.planSku.trim().length > 0;
+      if (updates.activated === true && !device.activated && effectiveMode !== 'adminOnly' && !device.licenseId && !adminPlanPending) {
+        res.status(400).json({ error: 'A license is required to activate this device. Claim a license or (admin) assign a product plan first.' });
+        return;
+      }
       // Dealers cannot reactivate an expired device — only an admin can
       // (e.g. after a renewal). Prevents expiry bypass via deactivate/activate.
       if (req.userRole === 'dealer' && updates.activated === true && !device.activated) {
@@ -1300,6 +1408,12 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
 
     // Expiry plan change (renewal or new plan). Admin-only — dealers get
     // expiry automatically from the per-mode default at creation.
+    // Licensed devices are exempt: their expiry is owned by the license
+    // (validityDays/graceDays) and can only change via claim/renew/plan.
+    if ((updates.expiryPlan !== undefined || updates.graceDays !== undefined) && device.licenseId) {
+      res.status(400).json({ error: 'This device has a license — expiry is managed by the license. Renew it with a license key or change the plan instead.' });
+      return;
+    }
     if (updates.expiryPlan !== undefined) {
       if (req.userRole !== 'admin') {
         res.status(403).json({ error: 'Only admins can change the expiry plan' });
@@ -1335,8 +1449,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       }
     }
 
-    // Mode assignment is admin/dealer only. currentMode toggling is allowed for
-    // the assigned user but only while the device is in 'multi' mode.
+    // Mode assignment is admin/dealer only.
     let modeChanged = false;
     if (updates.mode !== undefined) {
       if (req.userRole !== 'admin') {
@@ -1344,35 +1457,87 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
         return;
       }
       if (!isDeviceMode(updates.mode)) {
-        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, multi, usb, adminOnly' });
+        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, cloudByos, usb, adminOnly' });
         return;
       }
       if (device.mode !== updates.mode) {
         device.mode = updates.mode;
-        // Switching into multi defaults the screen to cloud; switching out of
-        // multi keeps the last selection for a possible future re-enable.
-        if (updates.mode === 'multi' && !isDeviceCurrentMode(device.currentMode)) {
-          device.currentMode = 'cloud';
-        }
         modeChanged = true;
       }
     }
-    if (updates.currentMode !== undefined) {
-      if (!isDeviceCurrentMode(updates.currentMode)) {
-        res.status(400).json({ error: 'Invalid currentMode. Allowed values: lan, cloud' });
-        return;
+    // BYOS server URL — only meaningful for cloudByos devices; cleared when
+    // the mode moves away from cloudByos.
+    if (updates.cloudServerUrl !== undefined || (modeChanged && device.mode !== 'cloudByos')) {
+      if (device.mode === 'cloudByos' && updates.cloudServerUrl !== undefined) {
+        const url = String(updates.cloudServerUrl || '').trim().replace(/\/+$/, '');
+        if (url && !/^https?:\/\//i.test(url)) {
+          res.status(400).json({ error: 'cloudServerUrl must start with http:// or https://' });
+          return;
+        }
+        device.cloudServerUrl = url || undefined;
+      } else if (device.mode !== 'cloudByos') {
+        device.cloudServerUrl = undefined;
       }
-      const effectiveMode = device.mode === 'multi' ? 'multi' : device.mode;
-      const canToggle = effectiveMode === 'multi'
-        ? (req.userRole === 'admin' || req.userRole === 'dealer' || canAccessDevice(req, device))
-        : (req.userRole === 'admin' || req.userRole === 'dealer');
-      if (!canToggle) {
-        res.status(403).json({ error: 'Mode switching is only available for multi-mode devices' });
-        return;
+    }
+
+    // Mode change invalidates a bound license whose product mode no longer
+    // matches — release it back to the owner's pool and deactivate.
+    if (modeChanged) await releaseMismatchedLicense(device);
+
+    // Admin plan management: assign/change the product plan on a device.
+    // Issues a comp license (or swaps an existing comp license for a new
+    // plan). Purchased/grant licenses are never touched — those devices
+    // renew via license keys instead.
+    let planError: string | undefined;
+    if (req.userRole === 'admin' && updates.planSku !== undefined) {
+      const sku = String(updates.planSku || '').trim().toUpperCase();
+      if (!sku) {
+        planError = 'planSku cannot be empty';
+      } else if (device.mode === 'adminOnly') {
+        planError = 'adminOnly devices do not require a product plan';
+      } else {
+        const product = await Product.findOne({ ...SELLABLE_PRODUCT_FILTER, sku, isActive: true });
+        if (!product) {
+          planError = 'Invalid or unavailable product plan';
+        } else if (product.mode !== device.mode) {
+          planError = `Plan "${product.name}" is for ${product.mode} mode, but the device is ${device.mode}`;
+        } else if (device.licenseId) {
+          const existing = await License.findById(device.licenseId);
+          if (existing && existing.licenseSource === 'comp') {
+            if (String(existing.productSku) !== sku) {
+              // Plan change — retire the old comp license, issue the new one.
+              await revokeCompLicense(existing._id);
+              device.licenseId = undefined;
+              device.licenseSource = undefined;
+            }
+            // Same plan re-sent → no-op below (licenseId still set).
+          } else {
+            planError = 'Device has a purchased/granted license — renew it with a license key instead of changing the plan';
+          }
+        }
+        if (!planError && !device.licenseId && product) {
+          const comp = await issueCompLicense({
+            device,
+            product,
+            ownerId: device.assignedUserId || req.userId!,
+          });
+          if (!comp.ok) planError = comp.error;
+          else {
+            await AuditLog.create({
+              userId: req.userId,
+              action: 'issue_comp_license',
+              targetType: 'device',
+              targetId: deviceId,
+              details: { deviceName: device.name, productSku: product.sku, licenseKey: comp.license!.licenseKey, planChange: true },
+              ipAddress: req.ip,
+              userAgent: req.get('user-agent'),
+            });
+          }
+        }
       }
-      if (device.currentMode !== updates.currentMode) {
-        device.currentMode = updates.currentMode;
-        modeChanged = true;
+      if (planError) {
+        res.status(400).json({ error: planError });
+        return;
       }
     }
 
@@ -1415,7 +1580,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
     if (updates.activated === false) revokeDeviceSockets(deviceId);
     if (assignmentChanged) getSocketInstance().to(`device:${deviceId}`).emit('config:update', { config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo?.configVersion || 0 });
     if (modeChanged) {
-      pushModeToDevice(deviceId, { mode: device.mode, currentMode: device.currentMode, source: 'cms' });
+      pushModeToDevice(deviceId, { mode: device.mode, source: 'cms' });
     }
 
     // Invalidate device cache on update
@@ -1451,19 +1616,20 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
 
 /**
  * PATCH /devices/:id/mode — dedicated endpoint for mode changes.
- * Unlike PUT /:id (admin/dealer only), the assigned user may toggle
- * currentMode on multi-mode devices from their CMS devices page.
+ * Playback-mode assignment is admin-only (dealers cannot move devices
+ * between mode buckets — prevents quota/expiry bypass).
  */
 export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const deviceId = req.params.id;
-    const { mode, currentMode } = req.body || {};
+    const { mode, cloudServerUrl } = req.body || {};
 
     const device = await Device.findOne({ deviceId });
     if (!device) {
       res.status(404).json({ error: 'Device not found' });
       return;
     }
+    const prevMode = device.mode;
 
     // Everyone — including dealers — must pass the device scope check.
     // (Previously dealers bypassed it entirely, letting any dealer change
@@ -1476,36 +1642,31 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
     let changed = false;
 
     if (mode !== undefined) {
-      // Playback-mode assignment is admin-only — dealers cannot move devices
-      // between mode buckets (prevents quota/expiry bypass).
       if (req.userRole !== 'admin') {
         res.status(403).json({ error: 'Only admins can change the device mode' });
         return;
       }
       if (!isDeviceMode(mode)) {
-        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, multi, usb, adminOnly' });
+        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, cloudByos, usb, adminOnly' });
         return;
       }
       if (device.mode !== mode) {
         device.mode = mode;
-        if (mode === 'multi' && !isDeviceCurrentMode(device.currentMode)) {
-          device.currentMode = 'cloud';
-        }
         changed = true;
       }
     }
 
-    if (currentMode !== undefined) {
-      if (!isDeviceCurrentMode(currentMode)) {
-        res.status(400).json({ error: 'Invalid currentMode. Allowed values: lan, cloud' });
-        return;
-      }
-      if (device.mode !== 'multi') {
-        res.status(403).json({ error: 'Mode switching is only available for multi-mode devices' });
-        return;
-      }
-      if (device.currentMode !== currentMode) {
-        device.currentMode = currentMode;
+    if (cloudServerUrl !== undefined || (changed && device.mode !== 'cloudByos')) {
+      if (device.mode === 'cloudByos' && cloudServerUrl !== undefined) {
+        const url = String(cloudServerUrl || '').trim().replace(/\/+$/, '');
+        if (url && !/^https?:\/\//i.test(url)) {
+          res.status(400).json({ error: 'cloudServerUrl must start with http:// or https://' });
+          return;
+        }
+        device.cloudServerUrl = url || undefined;
+        changed = true;
+      } else if (device.mode !== 'cloudByos' && device.cloudServerUrl) {
+        device.cloudServerUrl = undefined;
         changed = true;
       }
     }
@@ -1514,8 +1675,7 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
       res.json({
         success: true,
         mode: device.mode,
-        currentMode: device.currentMode,
-        effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
+        effectiveMode: resolveEffectiveMode(device.mode),
         capabilities: getDeviceCapabilities(device.mode),
       });
       return;
@@ -1532,19 +1692,22 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
       }
     }
 
+    // Mode switch releases a bound license whose product mode no longer
+    // matches — the device needs a license for the new mode to reactivate.
+    if (device.mode !== prevMode) await releaseMismatchedLicense(device);
+
     await device.save();
     await invalidateDevicePaths(deviceId);
     await invalidateDeviceActive(deviceId);
     await cacheDelPattern('devices:*');
     // Mode changes move the device between dealer quota buckets.
     await invalidateDealerQuota();
-    pushModeToDevice(deviceId, { mode: device.mode, currentMode: device.currentMode, source: 'cms' });
+    pushModeToDevice(deviceId, { mode: device.mode, source: 'cms' });
 
     res.json({
       success: true,
       mode: device.mode,
-      currentMode: device.currentMode,
-      effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
+      effectiveMode: resolveEffectiveMode(device.mode),
       capabilities: getDeviceCapabilities(device.mode),
     });
   } catch (error) {
@@ -1617,9 +1780,9 @@ export const checkDeviceActivation = async (req: Request, res: Response): Promis
       secretRequired: !!(device.activated && device.deviceSecretHash),
       fingerprintBound: fingerprintBoundNow,
       mode: device.mode,
-      currentMode: device.currentMode,
-      effectiveMode: resolveEffectiveMode(device.mode, device.currentMode),
+      effectiveMode: resolveEffectiveMode(device.mode),
       capabilities: getDeviceCapabilities(device.mode),
+      cloudServerUrl: device.mode === 'cloudByos' ? device.cloudServerUrl || null : null,
       expiresAt: device.expiresAt || null,
       graceEndsAt: device.graceEndsAt || null,
       deactivatedReason: device.deactivatedReason || null,
@@ -1685,6 +1848,178 @@ export const revokeDeviceSecret = async (req: AuthRequest, res: Response): Promi
   } catch (error) {
     console.error('Revoke device secret error:', error);
     res.status(500).json({ error: 'Failed to revoke device secret' });
+  }
+};
+
+/**
+ * POST /devices/:id/license — bind a purchased license key to this device.
+ * Auth: admin/dealer/user with device access. The license owner must be in
+ * the caller's scope (dealer tree or self).
+ */
+export const claimDeviceLicense = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const device = await Device.findOne({ deviceId: req.params.id });
+    if (!device) {
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+    if (req.userRole !== 'admin' && !canAccessDevice(req, device)) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+    const { licenseKey } = req.body || {};
+    if (!licenseKey || typeof licenseKey !== 'string') {
+      res.status(400).json({ error: 'licenseKey is required' });
+      return;
+    }
+
+    // Build the caller's scope for license-owner validation.
+    let scopeUserIds: string[] | undefined;
+    if (req.userRole === 'dealer') {
+      scopeUserIds = await getDealerScopeUserIds(req.userId!);
+    } else if (req.userRole === 'user') {
+      scopeUserIds = [req.userId!];
+    }
+
+    const result = await claimLicense(licenseKey, device, scopeUserIds);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+
+    await AuditLog.create({
+      userId: req.userId,
+      action: 'license_claim',
+      targetType: 'device',
+      targetId: device.deviceId,
+      details: { licenseKey: String(licenseKey).trim().toUpperCase(), productSku: result.license!.productSku },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+
+    res.json({
+      success: true,
+      license: {
+        licenseKey: result.license!.licenseKey,
+        productSku: result.license!.productSku,
+        status: result.license!.status,
+        expiresAt: result.license!.expiresAt,
+        graceEndsAt: result.license!.graceEndsAt,
+      },
+    });
+  } catch (error) {
+    console.error('Claim license error:', error);
+    res.status(500).json({ error: 'Failed to claim license' });
+  }
+};
+
+/**
+ * POST /devices/:id/license/renew — extend a device's license using a new
+ * unused key. Remaining validity carries forward (new window starts at
+ * max(now, current expiry)). Same access + owner-scope rules as claim.
+ */
+export const renewDeviceLicenseHandler = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const device = await Device.findOne({ deviceId: req.params.id });
+    if (!device) {
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+    if (req.userRole !== 'admin' && !canAccessDevice(req, device)) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+    const { licenseKey } = req.body || {};
+    if (!licenseKey || typeof licenseKey !== 'string') {
+      res.status(400).json({ error: 'licenseKey is required' });
+      return;
+    }
+
+    let scopeUserIds: string[] | undefined;
+    if (req.userRole === 'dealer') {
+      scopeUserIds = await getDealerScopeUserIds(req.userId!);
+    } else if (req.userRole === 'user') {
+      scopeUserIds = [req.userId!];
+    }
+
+    const result = await renewDeviceLicense(licenseKey, device, scopeUserIds);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+
+    await AuditLog.create({
+      userId: req.userId,
+      action: 'license_renew',
+      targetType: 'device',
+      targetId: device.deviceId,
+      details: {
+        licenseKey: String(licenseKey).trim().toUpperCase(),
+        productSku: result.license!.productSku,
+        renewedFromLicenseId: result.license!.renewedFromLicenseId,
+      },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+
+    res.json({
+      success: true,
+      license: {
+        licenseKey: result.license!.licenseKey,
+        productSku: result.license!.productSku,
+        status: result.license!.status,
+        expiresAt: result.license!.expiresAt,
+        graceEndsAt: result.license!.graceEndsAt,
+      },
+    });
+  } catch (error) {
+    console.error('Renew license error:', error);
+    res.status(500).json({ error: 'Failed to renew license' });
+  }
+};
+
+/**
+ * GET /devices/:id/license — details of the license currently bound to the
+ * device (key, product, status, source, order, validity window). Same
+ * access rules as claim/renew.
+ */
+export const getDeviceLicenseHandler = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const device = await Device.findOne({ deviceId: req.params.id });
+    if (!device) {
+      res.status(404).json({ error: 'Device not found' });
+      return;
+    }
+    if (req.userRole !== 'admin' && !canAccessDevice(req, device)) {
+      res.status(403).json({ error: 'Access denied' });
+      return;
+    }
+    if (!device.licenseId) {
+      res.json({ license: null });
+      return;
+    }
+    const license = await License.findById(device.licenseId).lean();
+    if (!license) {
+      res.json({ license: null });
+      return;
+    }
+    res.json({
+      license: {
+        licenseKey: license.licenseKey,
+        productSku: license.productSku,
+        status: license.status,
+        licenseSource: license.licenseSource,
+        orderId: license.orderId,
+        startsAt: license.startsAt,
+        expiresAt: license.expiresAt,
+        graceEndsAt: license.graceEndsAt,
+        renewedFromLicenseId: license.renewedFromLicenseId,
+        createdAt: license.createdAt,
+      },
+    });
+  } catch (error) {
+    console.error('Get device license error:', error);
+    res.status(500).json({ error: 'Failed to fetch license' });
   }
 };
 
@@ -1902,7 +2237,7 @@ export const getModeDistribution = async (req: AuthRequest, res: Response): Prom
       },
     ]);
     const byMode = new Map(rows.map((r: any) => [r._id, r]));
-    const modes = ['lan', 'cloud', 'multi', 'usb', 'adminOnly'];
+    const modes = ['lan', 'cloud', 'cloudByos', 'usb', 'adminOnly'];
     const distribution = modes.map((mode) => {
       const r: any = byMode.get(mode) || {};
       return {

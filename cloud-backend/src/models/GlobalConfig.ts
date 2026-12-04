@@ -13,7 +13,9 @@ export interface IGlobalConfig extends Document {
   /** Global CMS logo filename served via /api/branding/:file (fallback when no dealer logo). */
   logoUrl?: string;
   /** Auto-expiry defaults per device mode (days; 0 = no auto-expiry). Applied on device create/mode change when no manual expiry is set. */
-  modeExpiryDays: { lan: number; cloud: number; multi: number; usb: number; adminOnly: number };
+  modeExpiryDays: { lan: number; cloud: number; cloudByos: number; usb: number; adminOnly: number };
+  /** Dealer tier thresholds — min valid purchased licenses for silver/gold/platinum. */
+  tierThresholds: { silver: number; gold: number; platinum: number };
   createdAt: Date;
   updatedAt: Date;
 }
@@ -33,9 +35,14 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
     modeExpiryDays: {
       lan: { type: Number, default: 0, min: 0 },
       cloud: { type: Number, default: 0, min: 0 },
-      multi: { type: Number, default: 0, min: 0 },
+      cloudByos: { type: Number, default: 0, min: 0 },
       usb: { type: Number, default: 0, min: 0 },
       adminOnly: { type: Number, default: 0, min: 0 },
+    },
+    tierThresholds: {
+      silver: { type: Number, default: 10, min: 0 },
+      gold: { type: Number, default: 25, min: 0 },
+      platinum: { type: Number, default: 50, min: 0 },
     },
   },
   { timestamps: true }

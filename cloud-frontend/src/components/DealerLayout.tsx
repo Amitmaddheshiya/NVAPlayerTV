@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Monitor, Library, Users, Settings, LogOut, Menu, X } from 'lucide-react';
+import { LayoutDashboard, Monitor, Library, Users, Settings, LogOut, Menu, X, ShoppingCart, ClipboardList } from 'lucide-react';
 import { authAPI } from '../services/api';
 import { BrandLogo } from './BrandLogo';
 import { ToastProvider } from './ui/Toast';
@@ -21,6 +21,8 @@ export const DealerLayout = ({ children }: DealerLayoutProps) => {
     { path: '/dealer/devices', icon: Monitor, label: 'Devices' },
     { path: '/dealer/library', icon: Library, label: 'Media Library' },
     { path: '/dealer/users', icon: Users, label: 'Users' },
+    { path: '/dealer/buy-licenses', icon: ShoppingCart, label: 'Buy Licenses' },
+    { path: '/dealer/orders', icon: ClipboardList, label: 'Orders' },
     { path: '/dealer/settings', icon: Settings, label: 'Settings' },
   ];
 

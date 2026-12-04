@@ -73,7 +73,7 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       config.modeExpiryDays = {
         lan: Number(modeExpiryDays.lan) || 0,
         cloud: Number(modeExpiryDays.cloud) || 0,
-        multi: Number(modeExpiryDays.multi) || 0,
+        cloudByos: Number(modeExpiryDays.cloudByos) || 0,
         usb: Number(modeExpiryDays.usb) || 0,
         adminOnly: Number(modeExpiryDays.adminOnly) || 0,
       };

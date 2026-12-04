@@ -27,7 +27,7 @@ export const AdminConfig = () => {
     apkVersion: '1.0.0',
     apkUrl: '',
     logoUrl: '',
-    modeExpiryDays: { lan: 0, cloud: 0, multi: 0, usb: 0, adminOnly: 0 },
+    modeExpiryDays: { lan: 0, cloud: 0, cloudByos: 0, usb: 0, adminOnly: 0 },
   });
   const [alertState, setAlertState] = useState<{
     isOpen: boolean;
@@ -356,9 +356,9 @@ export const AdminConfig = () => {
                   Device Auto-Expiry (days per mode, 0 = never)
                 </label>
                 <div className="grid grid-cols-5 gap-2">
-                  {(['lan', 'cloud', 'multi', 'usb', 'adminOnly'] as const).map((m) => (
+                  {(['lan', 'cloud', 'cloudByos', 'usb', 'adminOnly'] as const).map((m) => (
                     <div key={m}>
-                      <label className="block text-[10px] text-gray-500 mb-0.5 capitalize">{m === 'adminOnly' ? 'Admin Only' : m}</label>
+                      <label className="block text-[10px] text-gray-500 mb-0.5 capitalize">{m === 'adminOnly' ? 'Admin Only' : m === 'cloudByos' ? 'Cloud BYOS' : m}</label>
                       <Input
                         type="number"
                         min={0}
@@ -366,7 +366,7 @@ export const AdminConfig = () => {
                         onChange={(e) =>
                           setConfig({
                             ...config,
-                            modeExpiryDays: { ...(config.modeExpiryDays || { lan: 0, cloud: 0, multi: 0, usb: 0, adminOnly: 0 }), [m]: parseInt(e.target.value) || 0 },
+                            modeExpiryDays: { ...(config.modeExpiryDays || { lan: 0, cloud: 0, cloudByos: 0, usb: 0, adminOnly: 0 }), [m]: parseInt(e.target.value) || 0 },
                           })
                         }
                         className="text-xs sm:text-sm"

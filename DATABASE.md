@@ -69,6 +69,28 @@ auto-delete. `action` values: `upload_media`, `delete_media`,
 `delete_user`, `create_group`, `update_group`, `delete_group`,
 `device_expired` (auto-expiry sweep; `ipAddress='system'`).
 
+### `products`
+License catalog (admin-managed). Key fields: `sku` (unique), `name`, `mode`
+(usb/lan/cloud/cloudByos), `billingType` (one_time/annual/yearly), `mrp`,
+`dealerDiscounts` {silver,gold,platinum} %, `graceDays`, `validityDays`
+(0=lifetime), `sortOrder`, `isActive`.
+
+### `licenses`
+Purchased/issued license keys. Key fields: `licenseKey` (unique),
+`productSku`, `ownerId` (dealer/user), `orderId`, `source`
+(purchase/grant/comp), `status` (unused/active/expired/revoked),
+`boundDeviceId`, `expiresAt`, `graceEndsAt`, `claimedAt`, `revokedAt`.
+Indexes: `{licenseKey:1}` unique, `{ownerId:1,status:1}`,
+`{productSku:1,status:1}`, `{status:1,expiresAt:1}`.
+
+### `orders`
+License purchase orders (manual payment). Key fields: `orderNo` (unique),
+`buyerId`, `items[]` {productSku,qty,unitPrice,discountPct,lineTotal},
+`totalAmount`, `status` (pending/paid/refunded/cancelled), `paymentRef`,
+`paidAt`, `refundedAt`, `refundReason`, `confirmedBy`.
+Indexes: `{orderNo:1}` unique, `{buyerId:1,createdAt:-1}`,
+`{status:1,createdAt:-1}`.
+
 ### `globalconfigs`
 Singleton app config: upload limits, APK version/url, feature flags.
 Quota fields (all admin-tunable via `PUT /api/config`):
@@ -80,6 +102,11 @@ Quota fields (all admin-tunable via `PUT /api/config`):
 - `maxDevicesPerUser` — TVs per account (default 4)
 - `archivedMediaRetentionDays` — days before archived media is purged
   (default 30; in-use files are never purged)
+- `modeExpiryDays` — per-mode auto-expiry days on device create/mode change
+  (lan/cloud/cloudByos/usb/adminOnly; 0 = no auto-expiry)
+- `tierThresholds` — dealer tier license-count thresholds
+  `{silver, gold, platinum}` (defaults 10/25/50; admin-editable via
+  `PUT /api/admin/tier-thresholds`)
 
 ## Indexes (auto-created on backend restart)
 

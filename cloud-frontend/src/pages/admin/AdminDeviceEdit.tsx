@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { deviceAPI, userAPI, mediaAPI } from '../../services/api';
+import { deviceAPI, userAPI, mediaAPI, adminLicenseAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { useToast } from '../../components/ui/Toast';
 import { SkeletonCard } from '../../components/ui/Skeleton';
@@ -10,8 +10,9 @@ import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
 import { ArrowLeft, Save, Wifi, WifiOff, Monitor } from 'lucide-react';
 import { DEVICE_MODE_OPTIONS } from '../../components/DeviceModeBadge';
-import { DeviceExpiryBadge, EXPIRY_PLAN_OPTIONS } from '../../components/DeviceExpiryBadge';
+import { DeviceExpiryBadge } from '../../components/DeviceExpiryBadge';
 import { DeviceSecretCard } from '../../components/DeviceSecretCard';
+import { DeviceLicenseCard } from '../../components/DeviceLicenseCard';
 
 export const AdminDeviceEdit = () => {
   const { deviceId } = useParams<{ deviceId: string }>();
@@ -26,8 +27,10 @@ export const AdminDeviceEdit = () => {
     mobileNo: '',
     assignedUserId: '',
     location: '',
-    mode: 'usb' as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
-    expiryPlan: 'never',
+    mode: 'usb' as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly',
+    cloudServerUrl: '',
+    planSku: '',
+    activated: false,
   });
 
   const deviceQuery = useQuery({
@@ -58,6 +61,22 @@ export const AdminDeviceEdit = () => {
     enabled: !!deviceId,
   });
 
+  // Product catalog drives mode options + the comp-plan select.
+  const productsQuery = useQuery({
+    queryKey: ['admin-products-catalog'],
+    queryFn: async () => (await adminLicenseAPI.getProducts()).data.products || [],
+    staleTime: 60 * 1000,
+  });
+  const catalogProducts: any[] = productsQuery.data || [];
+  const catalogModes = new Set(catalogProducts.map((p: any) => p.mode));
+  const modeOptions = DEVICE_MODE_OPTIONS.filter((o) => catalogModes.size === 0 || catalogModes.has(o.value));
+  const planOptions = catalogProducts
+    .filter((p: any) => p.mode === formData.mode && p.mode !== 'adminOnly')
+    .map((p: any) => ({
+      value: p.sku,
+      label: `${p.name} — ${Number(p.validityDays) > 0 ? `${p.validityDays} days` : 'Lifetime'}`,
+    }));
+
   const device = deviceQuery.data;
   const users = usersQuery.data || [];
   const mediaList = mediaQuery.data || [];
@@ -72,8 +91,10 @@ export const AdminDeviceEdit = () => {
         mobileNo: device.mobileNo || '',
         assignedUserId: device.assignedUserId || '',
         location: device.location || '',
-        mode: (device.mode === 'lan' || device.mode === 'cloud' || device.mode === 'multi' || device.mode === 'usb' || device.mode === 'adminOnly' ? device.mode : 'usb') as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
-        expiryPlan: device.expiryPlan || 'never',
+        mode: (device.mode === 'lan' || device.mode === 'cloud' || device.mode === 'cloudByos' || device.mode === 'usb' || device.mode === 'adminOnly' ? device.mode : 'usb') as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly',
+        cloudServerUrl: device.cloudServerUrl || '',
+        planSku: '',
+        activated: !!device.activated,
       });
     }
   }, [device]);
@@ -95,13 +116,10 @@ export const AdminDeviceEdit = () => {
 
     setSaving(true);
     try {
-      // Only send expiryPlan when it actually changed — the backend recomputes
-      // expiresAt from "now" on every expiryPlan update, so resending the same
-      // plan would silently reset the expiry clock on each save.
+      // planSku is only sent when the admin explicitly picked a plan —
+      // empty means "keep the current license/plan untouched".
       const payload: any = { ...formData, name: trimmedName };
-      if (formData.expiryPlan === (device?.expiryPlan || 'never')) {
-        delete payload.expiryPlan;
-      }
+      if (!formData.planSku) delete payload.planSku;
       await deviceAPI.updateDevice(deviceId, payload);
       success('Device updated successfully');
       loadDevice();
@@ -225,15 +243,15 @@ export const AdminDeviceEdit = () => {
             <div>
               <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Playback Mode</label>
               <Select
-                options={DEVICE_MODE_OPTIONS.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
+                options={modeOptions.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
                 value={formData.mode}
-                onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly' })}
+                onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly', planSku: '' })}
               />
               <p className="mt-1 text-[11px] text-gray-500">
-                {formData.mode === 'multi'
-                  ? 'User can switch between LAN and Cloud from their CMS devices page.'
-                  : formData.mode === 'cloud'
-                    ? 'TV plays cloud CMS content only.'
+                {formData.mode === 'cloud'
+                  ? 'TV plays managed cloud CMS content only.'
+                  : formData.mode === 'cloudByos'
+                    ? 'TV plays cloud content from the customer\'s own server (BYOS).'
                     : formData.mode === 'adminOnly'
                       ? 'TV opens the admin CMS surface only — no player screen.'
                       : formData.mode === 'usb'
@@ -241,21 +259,39 @@ export const AdminDeviceEdit = () => {
                         : 'TV plays the local hybrid player — USB/Storage priority with LAN CMS fallback.'}
               </p>
             </div>
-            <div>
-              <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Expiry Plan</label>
-              <Select
-                options={EXPIRY_PLAN_OPTIONS}
-                value={formData.expiryPlan}
-                onChange={(e) => setFormData({ ...formData, expiryPlan: e.target.value })}
-              />
-              <div className="mt-1 flex items-center gap-2">
-                <DeviceExpiryBadge device={device} />
-                {device?.expiresAt && <span className="text-[11px] text-gray-500">Expires {new Date(device.expiresAt).toLocaleDateString()}</span>}
+            {formData.mode === 'cloudByos' && (
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">BYOS Server URL</label>
+                <Input
+                  type="text"
+                  placeholder="https://customer-server.example.com"
+                  value={formData.cloudServerUrl}
+                  onChange={(e) => setFormData({ ...formData, cloudServerUrl: e.target.value })}
+                  className="text-xs sm:text-sm"
+                />
+                <p className="mt-1 text-[11px] text-gray-500">The customer's own CMS/cloud server. The TV routes all cloud traffic here.</p>
               </div>
-              <p className="mt-1 text-[11px] text-gray-500">
-                Changing the plan restarts the expiry clock from today. Choose "Never expires" to remove expiry.
-              </p>
-            </div>
+            )}
+            {formData.mode !== 'adminOnly' && (
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">License Plan</label>
+                <Select
+                  options={[
+                    { value: '', label: '— Keep current plan —' },
+                    ...planOptions,
+                  ]}
+                  value={formData.planSku}
+                  onChange={(e) => setFormData({ ...formData, planSku: e.target.value })}
+                />
+                <div className="mt-1 flex items-center gap-2">
+                  <DeviceExpiryBadge device={device} />
+                  {device?.expiresAt && <span className="text-[11px] text-gray-500">Expires {new Date(device.expiresAt).toLocaleDateString()}</span>}
+                </div>
+                <p className="mt-1 text-[11px] text-gray-500">
+                  Picking a plan issues a comp license with that plan's validity. Devices with a purchased/granted license must renew via license key instead.
+                </p>
+              </div>
+            )}
             <div>
               <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Assign to User</label>
               <Select
@@ -271,6 +307,17 @@ export const AdminDeviceEdit = () => {
                   This device is currently assigned to another user. It must be unassigned first before assigning to a different user.
                 </p>
               )}
+            </div>
+            <div className="flex items-end pb-1">
+              <label className="flex items-center gap-2 text-xs sm:text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={formData.activated}
+                  onChange={(e) => setFormData({ ...formData, activated: e.target.checked })}
+                  className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                />
+                Activated{formData.mode !== 'adminOnly' && !device?.licenseId ? ' (requires a plan)' : ''}
+              </label>
             </div>
           </div>
           <div className="flex justify-end mt-3 sm:mt-4">
@@ -289,6 +336,8 @@ export const AdminDeviceEdit = () => {
         fingerprintBound={!!(device as any)?.fingerprintBound}
         onChanged={loadDevice}
       />
+      {/* Purchased license claim — binds an NV-… key to this device */}
+      <DeviceLicenseCard deviceId={deviceId!} device={device} onChanged={loadDevice} />
 
       {/* Device Media */}
       <Card>

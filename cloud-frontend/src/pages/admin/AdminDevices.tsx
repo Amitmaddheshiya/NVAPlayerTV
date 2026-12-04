@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { deviceAPI, userAPI } from '../../services/api';
+import { deviceAPI, userAPI, adminLicenseAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
@@ -16,7 +16,7 @@ import { SkeletonTable } from '../../components/ui/Skeleton';
 import { DEVICE_MODE_OPTIONS, DEVICE_MODE_FILTER_OPTIONS, DeviceModeBadge } from '../../components/DeviceModeBadge';
 import { DeviceHealthChip } from '../../components/DeviceHealthChip';
 import { DeviceHealthSummary } from '../../components/DeviceHealthSummary';
-import { DeviceExpiryBadge, EXPIRY_PLAN_OPTIONS } from '../../components/DeviceExpiryBadge';
+import { DeviceExpiryBadge } from '../../components/DeviceExpiryBadge';
 import { useUrlParam, useUrlNumberParam, useSortParam } from '../../hooks/useUrlParam';
 import { SortableTh } from '../../components/admin/SortableTh';
 
@@ -79,10 +79,42 @@ export const AdminDevices = () => {
     mobileNo: '',
     location: '',
     assignedUserId: '',
-    activated: false,
-    mode: 'usb' as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
-    expiryPlan: 'never',
+    activated: true,
+    mode: 'usb' as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly',
+    planSku: '',
   });
+
+  // Product catalog drives BOTH the mode options and the plan select —
+  // nothing is hardcoded, so a mode/plan only appears when an active
+  // product exists for it.
+  const productsQuery = useQuery({
+    queryKey: ['admin-products-catalog'],
+    queryFn: async () => (await adminLicenseAPI.getProducts()).data.products || [],
+    enabled: showForm,
+    staleTime: 60 * 1000,
+  });
+  const catalogProducts: any[] = productsQuery.data || [];
+  const catalogModes = new Set(catalogProducts.map((p: any) => p.mode));
+  const modeOptions = DEVICE_MODE_OPTIONS.filter((o) => catalogModes.size === 0 || catalogModes.has(o.value));
+  const planOptions = catalogProducts
+    .filter((p: any) => p.mode === formData.mode && p.mode !== 'adminOnly')
+    .map((p: any) => ({
+      value: p.sku,
+      label: `${p.name} — ${Number(p.validityDays) > 0 ? `${p.validityDays} days` : 'Lifetime'}`,
+    }));
+
+  // Auto-pick the first plan for the selected mode so the admin doesn't
+  // have to choose manually. Runs whenever mode/catalog changes.
+  useEffect(() => {
+    if (formData.mode === 'adminOnly') {
+      if (formData.planSku) setFormData((f) => ({ ...f, planSku: '' }));
+      return;
+    }
+    if (planOptions.length > 0 && !planOptions.some((o) => o.value === formData.planSku)) {
+      setFormData((f) => ({ ...f, planSku: planOptions[0].value }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formData.mode, catalogProducts]);
 
   // Debounce search input -> URL param (400ms)
   useEffect(() => {
@@ -132,9 +164,18 @@ export const AdminDevices = () => {
       toastError('Device name is required');
       return;
     }
+    if (formData.activated && formData.mode !== 'adminOnly' && !formData.planSku) {
+      toastError('Select a License Plan to activate this device');
+      return;
+    }
 
     try {
-      await deviceAPI.createDevice({ ...formData, deviceId: trimmedId, name: trimmedName });
+      const res = await deviceAPI.createDevice({
+        ...formData,
+        deviceId: trimmedId,
+        name: trimmedName,
+        planSku: formData.planSku || undefined,
+      });
       setShowForm(false);
       setFormData({
         deviceId: '',
@@ -143,12 +184,16 @@ export const AdminDevices = () => {
         mobileNo: '',
         location: '',
         assignedUserId: '',
-        activated: false,
+        activated: true,
         mode: 'cloud',
-        expiryPlan: 'never',
+        planSku: '',
       });
       loadDevices();
-      success('Device created successfully');
+      if (res.data?.licenseError) {
+        toastError(`Device created, but license issue failed: ${res.data.licenseError}`);
+      } else {
+        success(formData.activated ? 'Device created and activated' : 'Device created successfully');
+      }
     } catch (error: any) {
       const errorMessage = error.response?.data?.error || 'Failed to create device';
       toastError(errorMessage);
@@ -421,18 +466,39 @@ export const AdminDevices = () => {
                 />
                 <Select
                   label="Playback Mode"
-                  options={DEVICE_MODE_OPTIONS.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
+                  options={modeOptions.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
                   value={formData.mode}
-                  onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly' })}
+                  onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly', planSku: '' })}
                 />
-                <Select
-                  label="Expiry"
-                  options={EXPIRY_PLAN_OPTIONS}
-                  value={formData.expiryPlan}
-                  onChange={(e) => setFormData({ ...formData, expiryPlan: e.target.value })}
-                />
+                {formData.mode !== 'adminOnly' && (
+                  <div>
+                    <Select
+                      label="License Plan"
+                      value={formData.planSku}
+                      onChange={(e) => setFormData({ ...formData, planSku: e.target.value })}
+                      options={planOptions}
+                    />
+                    <p className="mt-1 text-[11px] text-gray-500">
+                      {formData.activated
+                        ? 'Required — a license is auto-issued from this plan.'
+                        : 'Optional — pick a plan now or assign a license later.'}
+                    </p>
+                    {formData.activated && !formData.planSku && (
+                      <p className="mt-1 text-[11px] text-red-600 font-medium">Select a plan to activate this device.</p>
+                    )}
+                  </div>
+                )}
+                <label className="flex items-center gap-2 text-xs sm:text-sm text-gray-700 sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={formData.activated}
+                    onChange={(e) => setFormData({ ...formData, activated: e.target.checked })}
+                    className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  Activate immediately{formData.mode !== 'adminOnly' ? ' (requires a plan)' : ''}
+                </label>
               </div>
-              <div className="flex gap-2">
+              <div className="flex justify-end gap-2">
                 <Button type="submit" className="text-xs sm:text-sm">Create</Button>
                 <Button
                   type="button"
@@ -521,7 +587,7 @@ export const AdminDevices = () => {
                       <div className="text-sm font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
                       <div className="text-[11px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
                         {device.deviceId}
-                        <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
+                        <DeviceModeBadge mode={device.mode} />
                       </div>
                       {(device.contactName || device.mobileNo) && (
                         <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
@@ -598,7 +664,7 @@ export const AdminDevices = () => {
                       <div className="text-xs font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
                       <div className="text-[10px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
                         {device.deviceId}
-                        <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
+                        <DeviceModeBadge mode={device.mode} />
                       </div>
                       {(device.contactName || device.mobileNo) && (
                         <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>

@@ -7,10 +7,11 @@ import { AdminDevices } from './pages/admin/AdminDevices';
 import { AdminDeviceEdit } from './pages/admin/AdminDeviceEdit';
 import { AdminUsers } from './pages/admin/AdminUsers';
 import { AdminDealers } from './pages/admin/AdminDealers';
-import { AdminPlans } from './pages/admin/AdminPlans';
 import { AdminUserDevices } from './pages/admin/AdminUserDevices';
 import { AdminUserMediaDetail } from './pages/admin/AdminUserMediaDetail';
 import { AdminConfig } from './pages/admin/AdminConfig';
+import { AdminProducts } from './pages/admin/AdminProducts';
+import { AdminOrders } from './pages/admin/AdminOrders';
 import { AdminStorage } from './pages/admin/AdminStorage';
 import { UserLayout } from './components/UserLayout';
 import { UserDashboard } from './pages/user/UserDashboard';
@@ -28,6 +29,8 @@ import { DealerDevices } from './pages/dealer/DealerDevices';
 import { DealerMediaLibrary } from './pages/dealer/DealerMediaLibrary';
 import { DealerUserMediaDetail } from './pages/dealer/DealerUserMediaDetail';
 import { DealerUserDevices } from './pages/dealer/DealerUserDevices';
+import { DealerBuyLicenses } from './pages/dealer/DealerBuyLicenses';
+import { DealerOrders } from './pages/dealer/DealerOrders';
 import { DealerUsers } from './pages/dealer/DealerUsers';
 import { DealerSubUsers } from './pages/dealer/DealerSubUsers';
 import { DealerSettings } from './pages/dealer/DealerSettings';
@@ -169,8 +172,12 @@ function App() {
           element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminDealers /></AdminLayout></ProtectedRoute>}
         />
         <Route
-          path="/admin/plans"
-          element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminPlans /></AdminLayout></ProtectedRoute>}
+          path="/admin/products"
+          element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminProducts /></AdminLayout></ProtectedRoute>}
+        />
+        <Route
+          path="/admin/orders"
+          element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminOrders /></AdminLayout></ProtectedRoute>}
         />
         <Route
           path="/admin/config"
@@ -224,6 +231,14 @@ function App() {
         <Route
           path="/dealer/users/:customerId/sub-users"
           element={<ProtectedRoute requiredRole="dealer"><DealerLayout><DealerSubUsers /></DealerLayout></ProtectedRoute>}
+        />
+        <Route
+          path="/dealer/buy-licenses"
+          element={<ProtectedRoute requiredRole="dealer"><DealerLayout><DealerBuyLicenses /></DealerLayout></ProtectedRoute>}
+        />
+        <Route
+          path="/dealer/orders"
+          element={<ProtectedRoute requiredRole="dealer"><DealerLayout><DealerOrders /></DealerLayout></ProtectedRoute>}
         />
         <Route
           path="/dealer/settings"

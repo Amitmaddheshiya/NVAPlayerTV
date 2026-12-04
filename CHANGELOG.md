@@ -2,7 +2,308 @@
 
 Important code changes, bug fixes and features. Newest first.
 
-## 2026-12-03 (latest) — Dealer lockdown: add/assign/activate only
+## 2026-12-04 (Phase 10) — Dashboard gaps wired end-to-end
+
+- **Dealer dashboard** — new "Customer Accounts" card (`used/limit` from
+  `/dealer/usage`, license-derived 2×licenses) and "Unused License Keys"
+  card (per-mode claimable key counts).
+- **`GET /dealer/licenses`** now returns `unusedBySku` aggregation so the
+  dashboard shows key counts without shipping the whole pool.
+- **`GET /api/health`** — real DB-aware probe (mongoose readyState +
+  uptime, 503 when disconnected). Admin dashboard "System Health" card
+  now shows live API/DB status instead of hardcoded "Operational".
+- **Sub-user dashboard verified** — `getMe` already scopes quota/devices
+  to the parent account (`effectiveUserId`), which is correct since
+  sub-user usage accrues to the parent. No change needed.
+- Also fixed: `issue_comp_license` added to AuditLog action enum (was
+  causing 500 on admin device create with plan); admin add-device form
+  defaults Activate=ON + auto-picks mode's first plan; product
+  deactivate/delete split (Phase 9).
+
+## 2026-12-04 (Phase 9) — AdminProducts: separate Deactivate + permanent Delete
+
+- **Deactivate/Activate toggle** — new Power button flips `isActive` via
+  `updateProduct` (no confirm needed; reversible).
+- **`DELETE /admin/products/:id` is now a hard delete** — was soft-delete.
+  Guards: `FREE-*`/`isSystemGrant` products can never be deleted, and a
+  product with ANY license referencing its SKU is rejected ("deactivate
+  instead") because `claimLicense` resolves products by sku — deleting
+  would orphan live keys.
+- UI: trash button opens "Are you sure? permanently deleted" confirm;
+  mobile cards got Edit / Deactivate-Activate / Delete buttons.
+
+## 2026-12-04 (Phase 8) — Grants no longer create orders; single Apply UI
+
+- **`createAdminGrantOrder` deleted** — admin mode-slot grants now write
+  grant licenses directly (`grantModeLicenses`, `orderId` null) + one
+  `AuditLog` entry. No more fake ₹0 orders per mode — Orders page shows
+  real purchases only. `setDealerModeLimits` syncs all modes in one call
+  with direct license create/revoke (was up to 4 orders per click).
+- **AdminDealers entitlements modal** — "Grant Free Limit" section
+  removed; "Set Granted Slots" is now 4 mode inputs + one **Apply**
+  button (was per-mode onBlur auto-save firing separate API calls).
+- Legacy `isAdminGrant`/`grantNote` Order fields kept — old grant orders
+  still display their badge.
+
+## 2026-12-04 (Phase 7) — Manual customer limit removed; slots are license-derived
+
+- **`User.userLimit` no longer settable** — `createUser`/`updateUser` ignore
+  it (always 0); `AdminDealers` form lost the "Customer Limit" input and the
+  dealers table lost the "Customer Limit" column (desktop + mobile card).
+  `AdminUsers` dealer section shows an info note instead of the input.
+- **Customer slots = 2 × valid licenses** — `getEffectiveUserLimit` now
+  counts ALL valid licenses (unused+active, any mode/source) × 2; the old
+  "admin base + cloud-only bonus, 0 = unlimited" semantics are gone. A
+  dealer with 0 licenses can create 0 customer accounts (hard cap in
+  `createDealerCustomer`).
+- **UI cleanup** — `DealerDashboard` lost the Customer Limit card and
+  header text; dealer action buttons (suspend/limits/activity/edit/delete)
+  got descriptive `title` tooltips on desktop + mobile.
+- `User.userLimit` field kept in schema for legacy data only.
+
+## 2026-12-04 (Phase 6) — Licensing hardening: modeLimits leak closed, dead code removed
+
+- **`modeLimits` write path removed** — `createUser`/`updateUser` no longer
+  accept `modeLimits`; `AdminDealers` dealer form lost the per-mode number
+  inputs. Previously an admin could grant unlimited free device slots with
+  no order/license record. All free slots now go exclusively through the
+  audited grant endpoints (order-backed licenses).
+- **Quota is license-only** — `dealerModeQuota` effective limit = valid
+  licenses (purchased + grant + comp); `User.modeLimits` is never read for
+  quota anymore. New `getDealerModeLicenseBreakdown` returns per-source
+  counts (purchased/granted/comp) powering the entitlements table
+  (Free → Granted column).
+- **Licensed-device expiry lock** — `updateDevice` rejects `expiryPlan`/
+  `graceDays` changes when `device.licenseId` exists; expiry is owned by
+  the license (claim/renew/plan only). Closes the "set expiryPlan:never to
+  bypass license expiry" hole.
+- **Dead code deleted** — `consumeFreeSlot()`, `entitlement.service`
+  device-quota functions (`getDealerEntitlements`/`checkModeEntitlement`/
+  `getModeRemaining` — superseded by dealerModeQuota), `countDealerModeLicenses`.
+  `entitlement.service` now only handles the purchased-cloud customer-slot
+  bonus.
+- **AdminDealers UI** — grant-mode dropdown excludes `adminOnly`; "Set
+  Granted Slots" now shows/edits actual grant-license counts (was raw
+  modeLimits, always 0); stale "free modeLimits" copy removed.
+
+## 2026-12-04 (Phase 5) — Product-driven licensing: comp plans, order-backed grants, leak fixes
+
+- **Product catalog is the single source of truth** — `Product.mode` now
+  includes `adminOnly`; new `isSystemGrant` flag + `SELLABLE_PRODUCT_FILTER`
+  hide `FREE-*` grant products and `adminOnly` entries from every product
+  list, price quote and order path (previously a FREE SKU could be ordered
+  at ₹0). `ADMIN-ONLY` catalog product seeded; `seed-products.js` also
+  flags legacy `FREE-*` docs.
+- **Admin device activation = auto comp license** — `planSku` on
+  `POST/PUT /devices` issues a `comp` license (`issueCompLicense`) with the
+  product's validity/grace; expiry is derived from the license, never from
+  a manual expiry plan. Plan change revokes the old comp license
+  (`plan-changed`) and issues the new one; purchased/grant licenses are
+  rejected with a clear error. `activated` flag is normalized server-side
+  so `'true'`/`1` can't bypass the license gate.
+- **Comp-license leak fixes** — comp licenses are born `active`+bound and
+  can never return to the claimable pool: `claimLicense`/`renewDeviceLicense`
+  reject `licenseSource:'comp'`, `releaseMismatchedLicense` revokes them on
+  mode change, device delete revokes them (`device-deleted`).
+- **Admin grants are real orders** — `POST /admin/dealers/:id/grant` and
+  mode-limits sync now create paid ₹0 `isAdminGrant` orders
+  (`createAdminGrantOrder`) with `ADMIN-GRANT` payment ref; grant licenses
+  carry `orderId`. Admin + dealer Orders pages show an "Admin Granted"
+  badge; refunding a grant order revokes its licenses.
+- **Dynamic UI** — Add/Edit Device (admin) and Add Device (dealer) mode
+  dropdowns are filtered by the live product catalog; admin gets a Plan
+  select (`name — N days/Lifetime`) replacing the Expiry + License Key
+  inputs, plus an Activate checkbox. `AdminDeviceEdit` gained an Activated
+  checkbox + Product Plan select (empty = keep current). `AdminProducts`
+  mode list includes `adminOnly`.
+- **Migration** — `migrate-modelimits-to-licenses.js` now writes
+  order-backed grant licenses and flags `FREE-*` products.
+
+## 2026-12-04 (Phase 4) — Device-license migration script
+
+- **License picker → dropdown** — Add Device (admin + dealer) license key
+  field is now a `Select` listing only `unused` licenses matching the
+  selected playback mode; free-text entry removed so only valid unassigned
+  keys can be picked.
+
+- **`scripts/migrate-device-licenses.js`** — audits devices without a
+  bound license and (with `--grant`) issues a `grant` license per device
+  backed by the `FREE-<MODE>` product, then binds it
+  (`licenseId` + `licenseSource:'free'`). Owner resolution: device
+  `createdBy` dealer → assigned user's dealer (`parentId`) → admin.
+  Devices with no resolvable owner are reported and skipped. Flags:
+  `--dry-run` (default), `--grant`, `--all` (include inactive).
+  Ran on dev: 6 licenses bound; 40,499 owner-less test devices skipped.
+
+## 2026-12-04 (Phase 3) — License detail view, atomic claims, order verify, tests
+
+- **Atomic claim/renew** — `claimLicense`/`renewDeviceLicense` now flip
+  `status:'unused'→'active'` via `findOneAndUpdate` with a status guard;
+  concurrent claims of the same key can no longer double-bind.
+- **License detail endpoint** — `GET /devices/:id/license` returns the
+  bound license (key, product, status, source, order, validity window).
+  `DeviceLicenseCard` now shows key/product/source/dates/order.
+- **Dealer license pool UI** — Orders & Licenses page gained status filter
+  tabs (all/unused/active/expired/revoked), a Source column, grace-end
+  display and pagination.
+- **Order confirm verification** — `confirmOrder` counts generated
+  licenses vs `sum(items.qty)`; a shortfall logs an error, writes a
+  `suspicious_activity` audit entry and returns `licenseWarning` to the
+  admin (re-confirm tops up the deficit).
+- **Regression tests** — `tests/license.test.ts`: claim/renew/sweep/
+  grant/mode-release service tests + API tests for license-mandatory
+  activation.
+
+## 2026-12-04 — License-mandatory devices + grant-license system (Phase 2)
+
+- **License required to activate** — `updateDevice` rejects `activated:true`
+  without a bound `licenseId` (all modes except `adminOnly`, which has no
+  player screen). `createDevice` accepts `activated:true` only when a
+  `licenseKey` is supplied; the key is claimed immediately after insert.
+- **Claim = activate** — `claimLicense`/`renewDeviceLicense` now set
+  `device.activated=true` for fresh/expired-off devices (manual, suspended
+  and fingerprint deactivations stay off). `device.licenseSource` maps
+  from the license (`purchased`/`comp`/`grant`→`free`).
+- **Admin grants are real licenses** — `POST /admin/dealers/:id/grant` and
+  `PATCH /admin/dealers/:id/mode-limits` now issue `licenseSource='grant'`
+  License docs backed by hidden `FREE-<MODE>` products (lifetime, MRP 0)
+  instead of writing `User.modeLimits`. Grants appear in the dealer's
+  license pool, count toward mode quota, never toward tier.
+- **Mode-change license release** — switching a device's mode releases a
+  bound license whose product mode no longer matches back to the owner's
+  `unused` pool and deactivates the device until a matching license is
+  claimed (`releaseMismatchedLicense`, used by both PUT /devices/:id and
+  PATCH /devices/:id/mode).
+- **Quota counts all license sources** — `countDealerPurchasedLicenses`
+  no longer filters `licenseSource:'purchased'`; grant/comp licenses count
+  toward the effective mode limit. Tier pricing still counts purchased-only.
+- **Add-device license picker** — Dealer and Admin device forms show a
+  license-key input with a datalist of the caller's unused keys filtered
+  by the selected playback mode (manual entry still allowed).
+- **Migration script** — `scripts/migrate-modelimits-to-licenses.js`
+  converts existing `User.modeLimits` into grant licenses (idempotent,
+  `--dry-run` supported) and zeroes `modeLimits`.
+
+### Phase 1 critical fixes (same day)
+
+- **Sweep/re-claim race** — `claimLicense` stale-binding path now retires
+  the old license (`expired` + unbound) and `sweepExpiredLicenses` only
+  deactivates a device still bound to that exact license
+  (`licenseId` match in the update filter).
+- **Device delete license leak** — `deleteDevice` releases an active bound
+  license back to `unused` (dates reset) and refreshes the owner's tier.
+- **Suspended customer devices** — `suspendUser`/`unsuspendUser` now
+  deactivate/reactivate devices for regular `user` accounts too, not just
+  dealers (device tokens are independent of user auth).
+- **claimLicense reason wipe** — `deactivatedReason` is only cleared for
+  `'expired'` (with auto-reactivation); manual/suspended reasons preserved.
+
+## 2026-12-03 — Licensing hardening: claim UI, sweep, order guards, APK cleanup
+
+- **Legacy Vercel license flow retired in APK** — `App.tsx` no longer reads
+  `licenseService` (Vercel key check); activation is owned solely by the
+  cloud CMS device record (mode + activated flag). Old code commented out,
+  not deleted.
+- **License claim UI** — new `DeviceLicenseCard` component (key input +
+  claim via `POST /devices/:id/license`). Mounted on Admin Device Edit,
+  User Device Detail, and a Claim/License modal on Dealer Devices.
+- **License expiry sweep scheduled** — `sweepExpiredLicenses` now runs
+  hourly + once after boot in `index.ts`; expired licenses stop counting
+  toward dealer tier/quota and bound devices deactivate.
+- **Order quantity caps** — `createOrder` rejects >100 qty per item,
+  >500 total, >20 line items.
+- **Idempotent order confirm + license generation** — re-confirming a
+  paid order tops up missing licenses instead of erroring; license
+  generation fills only the per-SKU deficit so a crashed confirm can be
+  safely retried. Order items now snapshot `discountPct`/`tierAtPurchase`
+  onto each generated license.
+- **Double-claim guard** — `claimLicense` refuses only when the device has
+  an ACTIVE unexpired license; expired/revoked bindings are auto-released
+  so a renewed license can be claimed. Buying more licenses is never
+  blocked — they stay `unused` until claimed.
+- **Tier threshold validation** — `PUT /admin/tier-thresholds` requires
+  `1 ≤ Silver < Gold < Platinum`.
+- **Public registration disabled by default** — `POST /auth/register`
+  returns 403 unless `ALLOW_PUBLIC_REGISTER=true` in env; accounts are
+  created by admin/dealers only.
+
+## 2026-12-04 — Prospective tier pricing + licensing pages responsive
+
+- **Order-level tier upgrade** — `getPriceQuote` accepts `extraLicenses`;
+  `createOrder` passes cart qty so buying enough licenses in one order
+  unlocks the higher tier price immediately (e.g. 11 licenses → Silver
+  pricing on that order itself). Dealer Buy Licenses page mirrors this
+  client-side: product cards, tier strip highlight, and Order Summary
+  (MRP / % OFF / You Pay) all recalculate live as qty changes, with a
+  "This order unlocks X pricing" banner.
+- **Responsive pass** on licensing pages — Admin Dealers, Admin Products,
+  Admin Orders, Dealer Buy Licenses, Dealer Orders now use the same
+  mobile-first pattern as other pages (`p-1.5 sm:p-2 md:p-3`, stacked
+  headers, `flex-col sm:flex-row`, full-width buttons, `min-w-*` tables
+  inside `overflow-x-auto`, stacked modal form grids).
+- **Mobile card views** — all licensing tables now render as stacked
+  card lists below `md` breakpoint (dealers, products, admin orders,
+  dealer orders, license keys) instead of cramped horizontal-scroll
+  tables; tier-discount matrix on Buy Licenses becomes per-product
+  4-tier price cards on mobile; modals use `p-4 sm:p-6`.
+
+## 2026-12-04 — Tier thresholds admin-editable + dealer buy page redesign
+
+- **Admin-editable tier thresholds** — `GlobalConfig.tierThresholds`
+  (silver/gold/platinum license counts) replaces hardcoded values in
+  `pricing.service`. New admin endpoints `GET/PUT /api/admin/tier-thresholds`
+  + editor card on Admin → Products page.
+- **Dealer products API** now returns `thresholds` and per-product
+  `tierDiscounts` so the Buy Licenses page can render the full
+  tier-vs-discount matrix.
+- **Dealer Buy Licenses page redesigned** — colorful gradient mode cards
+  (USB=emerald, LAN=blue, Cloud=violet, BYOS=amber), per-card discount
+  badge + savings notice, and a tier-wise discount table showing % off and
+  final price per product for Standard/Silver/Gold/Platinum with the
+  dealer's current tier highlighted. Order summary shows total savings.
+- **Cloud customer bonus** — each purchased cloud/cloudByos license grants
+  2 extra customer slots on top of the admin-set `userLimit`
+  (`entitlement.service.getEffectiveUserLimit`), enforced in dealer
+  customer creation and shown in dealer/admin usage dashboards.
+- **Bug fixes** — `AuditLog` enums extended for licensing actions
+  (`confirm_order`, `refund_order`, `license_claim`, `dealer_limit_grant`,
+  `product_*`) and target types (`order`, `license`, `product`) — fixes 500
+  on order confirm; dealer entitlements 404 fixed (`role` missing from
+  select); orders list supports `search` (order no, buyer, payment ref).
+
+## 2026-12-04 — Dynamic licensing system + mode refactor
+
+- **`multi` mode removed everywhere** — replaced by `cloudByos` (Cloud BYOS)
+  across backend enums, APK `DeviceMode`, CMS dropdowns, badges, and quota
+  logic. `cloudServerUrl` field added to Device schema + edit forms.
+- **Plan system deleted** — `Plan` model, `plan.controller`, `plan.routes`,
+  `Plan.tsx` page, and all `planId`/`planLimits` references removed.
+  Migration script drops the `plans` collection.
+- **New licensing models** — `Product` (SKU catalog: MRP, per-tier dealer
+  discounts, graceDays, validityDays, billingType), `License` (key, owner,
+  bound device, status unused/active/expired/revoked, expiry+grace),
+  `Order` (pending→paid→refunded/cancelled, manual payment confirm).
+- **Pricing tiers** — standard/silver/gold/platinum by total purchased
+  license count; `pricing.service` computes unit price + progress-to-next-tier.
+- **Dealer quota = free + purchased** — `dealerModeQuota` now sums admin-
+  granted `modeLimits` with active/unused licenses per mode; purchased pool
+  is consumed only after free slots are full.
+- **APIs** — dealer: `GET /api/dealer/products|orders|licenses|entitlements`,
+  `POST /api/dealer/orders`; admin: full CRUD `/api/admin/products`,
+  order confirm/refund `/api/admin/orders/:id/*`, grant/set mode limits
+  `/api/admin/dealers/:id/*`, license list `/api/admin/licenses`;
+  device license claim `POST /api/devices/:id/license`.
+- **CMS pages** — dealer: Buy Licenses (cart + tier pricing), Orders &
+  Licenses; admin: Products (CRUD + pricing), Orders (confirm/refund),
+  Manage Limits drawer on Dealers page (entitlements table + grant +
+  direct modeLimits edit).
+- **Migration** — `scripts/migrate-modes-licenses.js`: multi→cloud,
+  modeLimits floor=usage, comp licenses for existing devices, drops plans.
+  `scripts/seed-products.js` seeds the 4-product catalog.
+- **Expiry sweep** — `license.service.sweepExpiredLicenses` marks expired
+  licenses + deactivates bound devices (grace-aware).
+
+## 2026-12-03 — Dealer lockdown: add/assign/activate only
 
 - **Dealer device permissions locked down** — dealers can now only:
   - Create devices (add form: ID, name, customer business name, mobile,

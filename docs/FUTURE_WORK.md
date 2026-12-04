@@ -1,0 +1,45 @@
+# Future Work — Licensing System
+
+Items intentionally deferred from the dynamic licensing implementation (2026-12-04).
+
+## 1. Online Payment Gateway
+
+**Current:** Orders are `pending` → admin manually confirms payment (UPI/bank ref) → licenses auto-generate. No money moves through the platform.
+
+**Future:** Integrate a payment gateway (Razorpay/Stripe/PayU) so dealers can pay online at order time.
+
+**What it needs:**
+- `POST /api/dealer/orders` → create Razorpay order, return checkout payload
+- Webhook endpoint `POST /api/payments/webhook` → verify signature → call `confirmOrderPayment` automatically
+- `paymentRef` stores gateway payment ID; `transactionRef` stores gateway order ID
+- Refund flow → call gateway refund API before `refundOrderPayment`
+- Env vars: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`
+- Frontend: Razorpay Checkout.js modal in `DealerBuyLicenses.tsx` instead of "Place Order" → pending
+
+**Why deferred:** Manual confirm is enough for launch; gateway adds PCI/compliance surface + webhook infra.
+
+## 2. BYOS Customer Server Setup Flow
+
+**Current:** `cloudByos` mode stores `cloudServerUrl` on the device; the APK connects to whatever URL is set. Admin/dealer sets it manually in CMS.
+
+**Future:** Self-serve BYOS onboarding — customer/dealer provisions their own signage server and the platform validates + registers it.
+
+**What it needs:**
+- BYOS server registration endpoint (customer runs a small agent/installer that calls `POST /api/byos/register` with a pairing code)
+- Server capability handshake (version, storage, media sync protocol version)
+- `cloudServerUrl` auto-populated from registration instead of manual entry
+- Health monitoring of BYOS servers (heartbeat → CMS status badge)
+- Possibly a separate `byosServers` collection (url, ownerId, status, lastSeen)
+
+**Why deferred:** BYOS customers are enterprise; manual URL entry is acceptable until volume justifies automation.
+
+## 3. License Key Entry in APK — NOT NEEDED (removed from scope)
+
+**Decision:** Devices are activated by admin/dealer manually in CMS (`activated: true`). The license system works at the **quota level** — purchased licenses increase the dealer's effective device limit per mode. No per-device key entry required.
+
+**How it works today:**
+- Dealer buys N cloud licenses → `effectiveLimit = free modeLimits + purchased` → dealer can activate N more cloud devices
+- `POST /api/devices/:id/license` exists for optional per-device binding (expiry tracking), but is **not required** for activation
+- Device expiry is controlled by `expiryPlan`/`graceDays` on the device itself, independent of license keys
+
+**If per-device license binding is ever needed:** Add a "License Key" field in the CMS device edit form (AdminDeviceEdit/DealerDevices) — not in the APK. The APK never sees license keys.

@@ -7,6 +7,7 @@ import { getRedisClient, cacheDelPattern } from './config/redis';
 import Device from './models/Device';
 import AuditLog from './models/AuditLog';
 import { syncDeviceSchedule } from './services/schedule.service';
+import { sweepExpiredLicenses } from './services/license.service';
 import { ensureTestAdmin } from './config/testAdmin';
 import { purgeArchivedMedia } from './controllers/media.controller';
 import { reconcileStorageUsage } from './services/storageReconcile.service';
@@ -150,6 +151,17 @@ setTimeout(() => {
   sweepExpiredDevices().catch((error) => console.error('[ExpirySweep] Boot run failed:', error));
 }, 90 * 1000);
 console.log('[ExpirySweep] Background job scheduled (hourly + once after boot)');
+
+// Hourly sweep: licenses past graceEndsAt → 'expired' + bound device off.
+// Without this, expired licenses keep counting toward dealer tier/quota.
+const LICENSE_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+setInterval(() => {
+  sweepExpiredLicenses().catch((error) => console.error('[LicenseSweep] Job failed:', error));
+}, LICENSE_SWEEP_INTERVAL_MS);
+setTimeout(() => {
+  sweepExpiredLicenses().catch((error) => console.error('[LicenseSweep] Boot run failed:', error));
+}, 2 * 60 * 1000);
+console.log('[LicenseSweep] Background job scheduled (hourly + once after boot)');
 
 // Daily purge of archived media past the retention window. Only removes files
 // no device config or schedule template still references (in-use files are

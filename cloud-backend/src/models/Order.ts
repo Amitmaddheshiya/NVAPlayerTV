@@ -1,0 +1,82 @@
+import mongoose, { Document, Schema, Types } from 'mongoose';
+
+/**
+ * Order — a dealer's (or future direct user's) license purchase request.
+ * Payment is manual: the buyer places the order, admin verifies the bank/UPI
+ * transfer and confirms; licenses are generated only on confirmation.
+ *
+ * priceSnapshot is embedded per line so later Product price edits never
+ * change what an old order was charged.
+ */
+export type OrderStatus = 'pending' | 'paid' | 'refunded' | 'cancelled';
+
+export interface IOrderItem {
+  productSku: string;
+  qty: number;
+  unitPrice: number;
+  mode: string;
+  discountPct?: number;
+  tierAtPurchase?: string;
+}
+
+export interface IOrder extends Document {
+  orderNo: string;
+  buyerId: Types.ObjectId;
+  buyerRole: 'dealer' | 'user' | 'admin';
+  items: IOrderItem[];
+  totalAmount: number;
+  currency: string;
+  status: OrderStatus;
+  paymentRef?: string;
+  paidAt?: Date | null;
+  paidBy?: Types.ObjectId;
+  refundReason?: string;
+  refundedAt?: Date | null;
+  refundedBy?: Types.ObjectId;
+  /** True for admin-issued comp grants — a paid ₹0 order record created on
+   *  behalf of a dealer so every license grant has an auditable order. */
+  isAdminGrant: boolean;
+  grantNote?: string;
+  createdBy: Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const OrderItemSchema = new Schema<IOrderItem>(
+  {
+    productSku: { type: String, required: true },
+    qty: { type: Number, required: true, min: 1 },
+    unitPrice: { type: Number, required: true, min: 0 },
+    mode: { type: String, required: true },
+    discountPct: { type: Number, default: 0 },
+    tierAtPurchase: { type: String },
+  },
+  { _id: false }
+);
+
+const OrderSchema = new Schema<IOrder>(
+  {
+    orderNo: { type: String, required: true, unique: true, index: true },
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    buyerRole: { type: String, enum: ['dealer', 'user', 'admin'], required: true },
+    items: { type: [OrderItemSchema], required: true },
+    totalAmount: { type: Number, required: true, min: 0 },
+    currency: { type: String, default: 'INR' },
+    status: { type: String, enum: ['pending', 'paid', 'refunded', 'cancelled'], default: 'pending', index: true },
+    paymentRef: { type: String, trim: true },
+    paidAt: { type: Date, default: null },
+    paidBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    refundReason: { type: String, trim: true },
+    refundedAt: { type: Date, default: null },
+    refundedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    isAdminGrant: { type: Boolean, default: false },
+    grantNote: { type: String, trim: true },
+    createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  },
+  { timestamps: true }
+);
+
+OrderSchema.index({ buyerId: 1, status: 1 });
+OrderSchema.index({ status: 1, createdAt: -1 });
+
+export default mongoose.model<IOrder>('Order', OrderSchema);

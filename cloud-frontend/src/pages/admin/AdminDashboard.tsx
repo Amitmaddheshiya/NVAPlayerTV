@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { deviceAPI, userAPI, mediaAPI } from '../../services/api';
+import api from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Users, Monitor, Wifi, HardDrive, Upload, TrendingUp, Store, BarChart3 } from 'lucide-react';
 import { subscribeToDeviceUpdates } from '../../services/socket';
@@ -60,6 +61,14 @@ export const AdminDashboard = () => {
     queryKey: ['admin-mode-distribution'],
     queryFn: async () => (await deviceAPI.getModeDistribution()).data,
     staleTime: 60 * 1000,
+  });
+
+  // Real API/DB health — replaces the old hardcoded "Operational" card.
+  const healthQuery = useQuery({
+    queryKey: ['admin-system-health'],
+    queryFn: async () => (await api.get('/health')).data,
+    refetchInterval: 60 * 1000,
+    retry: 1,
   });
 
   const stats = statsQuery.data || {
@@ -237,7 +246,7 @@ export const AdminDashboard = () => {
               const dist: any[] = modeDistQuery.data?.distribution || [];
               const maxTotal = Math.max(1, ...dist.map((d) => d.total));
               const MODE_COLORS: Record<string, string> = {
-                lan: 'bg-sky-500', cloud: 'bg-indigo-500', multi: 'bg-violet-500', usb: 'bg-amber-500', adminOnly: 'bg-rose-500',
+                lan: 'bg-sky-500', cloud: 'bg-indigo-500', cloudByos: 'bg-cyan-500', usb: 'bg-amber-500', adminOnly: 'bg-rose-500',
               };
               return dist.every((d) => d.total === 0) ? (
                 <div className="text-center py-4 text-gray-500 text-sm">No devices yet</div>
@@ -325,26 +334,33 @@ export const AdminDashboard = () => {
           </Card>
         )}
 
-        {/* System Health */}
+        {/* System Health — live /api/health probe (DB readyState), not hardcoded */}
         <Card>
           <CardHeader>
             <CardTitle className="text-sm sm:text-base">System Health</CardTitle>
           </CardHeader>
           <CardContent>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-              <div className="p-3 sm:p-4 bg-green-50 rounded-lg">
-                <div className="text-xs sm:text-sm text-green-800 font-medium">API Status</div>
-                <div className="text-green-600 text-[10px] sm:text-sm">Operational</div>
+              <div className={`p-3 sm:p-4 rounded-lg ${healthQuery.data?.status === 'ok' ? 'bg-green-50' : healthQuery.isError ? 'bg-red-50' : 'bg-gray-50'}`}>
+                <div className={`text-xs sm:text-sm font-medium ${healthQuery.data?.status === 'ok' ? 'text-green-800' : healthQuery.isError ? 'text-red-800' : 'text-gray-600'}`}>API Status</div>
+                <div className={`text-[10px] sm:text-sm ${healthQuery.data?.status === 'ok' ? 'text-green-600' : healthQuery.isError ? 'text-red-600' : 'text-gray-500'}`}>
+                  {healthQuery.isLoading ? 'Checking…' : healthQuery.isError ? 'Unreachable' : healthQuery.data?.status === 'ok' ? 'Operational' : 'Degraded'}
+                </div>
               </div>
-              <div className="p-3 sm:p-4 bg-green-50 rounded-lg">
-                <div className="text-xs sm:text-sm text-green-800 font-medium">Database</div>
-        <div className="text-green-600 text-[10px] sm:text-sm">Live API data loaded</div>
+              <div className={`p-3 sm:p-4 rounded-lg ${healthQuery.data?.db === 'connected' ? 'bg-green-50' : healthQuery.data ? 'bg-red-50' : 'bg-gray-50'}`}>
+                <div className={`text-xs sm:text-sm font-medium ${healthQuery.data?.db === 'connected' ? 'text-green-800' : healthQuery.data ? 'text-red-800' : 'text-gray-600'}`}>Database</div>
+                <div className={`text-[10px] sm:text-sm ${healthQuery.data?.db === 'connected' ? 'text-green-600' : healthQuery.data ? 'text-red-600' : 'text-gray-500'}`}>
+                  {healthQuery.isLoading ? 'Checking…' : healthQuery.data?.db === 'connected' ? 'Connected' : healthQuery.data ? 'Disconnected' : 'Unknown'}
+                </div>
               </div>
               <div className="p-3 sm:p-4 bg-green-50 rounded-lg">
                 <div className="text-xs sm:text-sm text-green-800 font-medium">Storage</div>
                 <div className="text-green-600 text-[10px] sm:text-sm">{formatBytes(stats.totalStorage)} Used</div>
               </div>
             </div>
+            {healthQuery.data?.uptimeSeconds != null && (
+              <p className="text-[10px] text-gray-400 mt-2">API uptime: {Math.floor(healthQuery.data.uptimeSeconds / 3600)}h {Math.floor((healthQuery.data.uptimeSeconds % 3600) / 60)}m</p>
+            )}
           </CardContent>
         </Card>
       </div>

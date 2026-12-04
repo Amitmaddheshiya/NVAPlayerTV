@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Library, Monitor, Users, LogOut, Cog, Menu, X, Store, Layers } from 'lucide-react';
+import { LayoutDashboard, Library, Monitor, Users, LogOut, Cog, Menu, X, Store, Package, ClipboardList } from 'lucide-react';
 import { ToastProvider, useToast } from './ui/Toast';
 import { authAPI } from '../services/api';
 import { connectSocket } from '../services/socket';
@@ -37,7 +37,8 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
     { path: '/admin/library', icon: Library, label: 'Media Library' },
     { path: '/admin/users', icon: Users, label: 'Users' },
     { path: '/admin/dealers', icon: Store, label: 'Dealers' },
-    { path: '/admin/plans', icon: Layers, label: 'Plans' },
+    { path: '/admin/products', icon: Package, label: 'Products' },
+    { path: '/admin/orders', icon: ClipboardList, label: 'Orders' },
     { path: '/admin/config', icon: Cog, label: 'Config' },
   ];
 

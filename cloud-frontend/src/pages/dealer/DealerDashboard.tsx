@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { dealerAPI, deviceAPI } from '../../services/api';
+import { dealerAPI, deviceAPI, adminLicenseAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
 import { Users, Monitor, Wifi, HardDrive, Upload, TrendingUp } from 'lucide-react';
 import { subscribeToDeviceUpdates } from '../../services/socket';
@@ -43,6 +43,37 @@ export const DealerDashboard = () => {
     staleTime: 60 * 1000,
   });
 
+  // Unused license keys per mode — aggregated server-side by SKU; the
+  // product catalog maps each SKU to its playback mode.
+  const licensesQuery = useQuery({
+    queryKey: ['dealer-license-pool'],
+    queryFn: async () => {
+      const [licRes, prodRes] = await Promise.all([
+        dealerAPI.getLicenses({ status: 'unused', limit: 1 }),
+        adminLicenseAPI.getProducts(),
+      ]);
+      return { unusedBySku: licRes.data?.unusedBySku || {}, products: prodRes.data?.products || [] };
+    },
+    staleTime: 60 * 1000,
+  });
+
+  const unusedKeysByMode = (() => {
+    const skuToMode = new Map<string, string>();
+    for (const p of licensesQuery.data?.products || []) skuToMode.set(String(p.sku).toUpperCase(), p.mode);
+    const counts: Record<string, number> = { lan: 0, cloud: 0, cloudByos: 0, usb: 0 };
+    for (const [sku, count] of Object.entries(licensesQuery.data?.unusedBySku || {})) {
+      const upper = String(sku).toUpperCase();
+      let mode = skuToMode.get(upper);
+      if (!mode && upper.startsWith('FREE-')) {
+        const m = upper.slice(5).toLowerCase();
+        mode = m === 'cloudbyos' ? 'cloudByos' : m;
+      }
+      if (mode && mode in counts) counts[mode] += Number(count) || 0;
+    }
+    return counts;
+  })();
+  const totalUnusedKeys = Object.values(unusedKeysByMode).reduce((a, b) => a + b, 0);
+
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = subscribeToDeviceUpdates(() => {
@@ -83,8 +114,6 @@ export const DealerDashboard = () => {
       <h1 className="text-lg sm:text-xl md:text-2xl font-bold text-gray-900 mb-1">Dealer Dashboard</h1>
       <p className="text-xs sm:text-sm text-gray-500 mb-2 sm:mb-3">
         {data?.dealer?.businessName || 'Your account'} — covers your customer accounts only.
-        {data?.dealer?.deviceLimit ? ` Device limit: ${stats.totalDevices}/${data.dealer.deviceLimit}.` : ''}
-        {data?.dealer?.userLimit ? ` Customer limit: ${data.users?.customers || 0}/${data.dealer.userLimit}.` : ''}
       </p>
 
       {/* Stats Cards */}
@@ -143,74 +172,31 @@ export const DealerDashboard = () => {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
-              <Monitor className="w-4 h-4 sm:w-5 sm:h-5" />
-              Device Limit
+              <Users className="w-4 h-4 sm:w-5 sm:h-5" />
+              Customer Accounts
             </CardTitle>
           </CardHeader>
           <CardContent>
             <div className="flex justify-between items-center text-xs sm:text-sm mb-2">
               <span className="text-gray-600">Used</span>
               <span className="font-bold">
-                {stats.totalDevices} / {data?.dealer?.deviceLimit ? data.dealer.deviceLimit : '∞'}
+                {usageQuery.data?.customers?.used ?? 0} / {usageQuery.data?.customers?.limit ?? 0}
               </span>
             </div>
-            {data?.dealer?.deviceLimit ? (
-              <>
-                <div className="w-full bg-gray-200 rounded-full h-1.5 sm:h-2">
-                  <div
-                    className={`h-1.5 sm:h-2 rounded-full ${stats.totalDevices >= data.dealer.deviceLimit ? 'bg-red-600' : stats.totalDevices >= data.dealer.deviceLimit * 0.8 ? 'bg-amber-500' : 'bg-blue-600'}`}
-                    style={{ width: `${Math.min(100, (stats.totalDevices / data.dealer.deviceLimit) * 100)}%` }}
-                  />
-                </div>
-                <p className={`text-[10px] sm:text-xs mt-1 ${stats.totalDevices >= data.dealer.deviceLimit ? 'text-red-600 font-medium' : stats.totalDevices >= data.dealer.deviceLimit * 0.8 ? 'text-amber-600 font-medium' : 'text-gray-500'}`}>
-                  {stats.totalDevices >= data.dealer.deviceLimit
-                    ? 'Device limit reached — remove a device or contact your administrator.'
-                    : stats.totalDevices >= data.dealer.deviceLimit * 0.8
-                      ? `Approaching device limit — ${data.dealer.deviceLimit - stats.totalDevices} remaining`
-                      : `${data.dealer.deviceLimit - stats.totalDevices} device(s) remaining`}
-                </p>
-              </>
-            ) : (
-              <p className="text-[10px] sm:text-xs text-gray-500">Unlimited devices</p>
-            )}
+            <div className="w-full bg-gray-200 rounded-full h-1.5 sm:h-2">
+              <div
+                className={`h-1.5 sm:h-2 rounded-full ${(usageQuery.data?.customers?.limit ?? 0) > 0 && (usageQuery.data?.customers?.used ?? 0) >= (usageQuery.data?.customers?.limit ?? 0) ? 'bg-red-600' : (usageQuery.data?.customers?.limit ?? 0) > 0 && (usageQuery.data?.customers?.used ?? 0) >= (usageQuery.data?.customers?.limit ?? 0) * 0.8 ? 'bg-amber-500' : 'bg-blue-600'}`}
+                style={{ width: `${(usageQuery.data?.customers?.limit ?? 0) > 0 ? Math.min(100, ((usageQuery.data?.customers?.used ?? 0) / (usageQuery.data?.customers?.limit ?? 1)) * 100) : 0}%` }}
+              />
+            </div>
+            <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
+              {(usageQuery.data?.customers?.limit ?? 0) === 0
+                ? 'No licenses yet — customer slots come from your licenses (2 per license).'
+                : `${Math.max(0, (usageQuery.data?.customers?.limit ?? 0) - (usageQuery.data?.customers?.used ?? 0))} slot(s) remaining — 2 per valid license.`}
+            </p>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
-              <Users className="w-4 h-4 sm:w-5 sm:h-5" />
-              Customer Limit
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="flex justify-between items-center text-xs sm:text-sm mb-2">
-              <span className="text-gray-600">Used</span>
-              <span className="font-bold">
-                {data?.users?.customers || 0} / {data?.dealer?.userLimit ? data.dealer.userLimit : '∞'}
-              </span>
-            </div>
-            {data?.dealer?.userLimit ? (
-              <>
-                <div className="w-full bg-gray-200 rounded-full h-1.5 sm:h-2">
-                  <div
-                    className={`h-1.5 sm:h-2 rounded-full ${(data?.users?.customers || 0) >= data.dealer.userLimit ? 'bg-red-600' : (data?.users?.customers || 0) >= data.dealer.userLimit * 0.8 ? 'bg-amber-500' : 'bg-blue-600'}`}
-                    style={{ width: `${Math.min(100, ((data?.users?.customers || 0) / data.dealer.userLimit) * 100)}%` }}
-                  />
-                </div>
-                <p className={`text-[10px] sm:text-xs mt-1 ${(data?.users?.customers || 0) >= data.dealer.userLimit ? 'text-red-600 font-medium' : (data?.users?.customers || 0) >= data.dealer.userLimit * 0.8 ? 'text-amber-600 font-medium' : 'text-gray-500'}`}>
-                  {(data?.users?.customers || 0) >= data.dealer.userLimit
-                    ? 'Customer limit reached — remove a customer or contact your administrator.'
-                    : (data?.users?.customers || 0) >= data.dealer.userLimit * 0.8
-                      ? `Approaching customer limit — ${data.dealer.userLimit - (data?.users?.customers || 0)} remaining`
-                      : `${data.dealer.userLimit - (data?.users?.customers || 0)} customer(s) remaining`}
-                </p>
-              </>
-            ) : (
-              <p className="text-[10px] sm:text-xs text-gray-500">Unlimited customers</p>
-            )}
-          </CardContent>
-        </Card>
       </div>
 
       {/* Mode-wise device limits */}
@@ -250,6 +236,38 @@ export const DealerDashboard = () => {
               })}
             </div>
             <p className="text-[10px] sm:text-xs text-gray-400 mt-2">Limits are set by your administrator. Contact them to change a mode allowance.</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Unused license keys ready to claim */}
+      {licensesQuery.data && (
+        <Card className="mb-3 sm:mb-4">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
+              <Upload className="w-4 h-4 sm:w-5 sm:h-5" />
+              Unused License Keys
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {totalUnusedKeys === 0 ? (
+              <p className="text-xs sm:text-sm text-gray-500">No unused keys — buy licenses or ask admin for grants.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {(['lan', 'cloud', 'cloudByos', 'usb'] as const).map((m) => (
+                  <span
+                    key={m}
+                    className={`px-2 py-1 rounded text-[10px] sm:text-xs font-medium ${unusedKeysByMode[m] > 0 ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-400'}`}
+                  >
+                    {m === 'cloudByos' ? 'BYOS' : m.toUpperCase()}: {unusedKeysByMode[m]}
+                  </span>
+                ))}
+                <span className="px-2 py-1 rounded text-[10px] sm:text-xs font-semibold bg-gray-800 text-white">
+                  Total: {totalUnusedKeys}
+                </span>
+              </div>
+            )}
+            <p className="text-[10px] sm:text-xs text-gray-400 mt-2">Keys ready to claim on devices — see Licenses page for details.</p>
           </CardContent>
         </Card>
       )}

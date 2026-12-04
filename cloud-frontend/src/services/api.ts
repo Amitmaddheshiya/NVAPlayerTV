@@ -72,7 +72,7 @@ export const deviceAPI = {
   deleteDevice: (id: string) => api.delete(`/devices/${id}`),
   createDevice: (data: any) => api.post('/devices', data),
   updateDevice: (id: string, data: any) => api.put(`/devices/${id}`, data),
-  updateDeviceMode: (id: string, data: { mode?: 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly'; currentMode?: 'lan' | 'cloud' }) =>
+  updateDeviceMode: (id: string, data: { mode?: 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly'; cloudServerUrl?: string }) =>
     api.patch(`/devices/${id}/mode`, data),
   checkActivation: (id: string) => api.get(`/devices/${id}/activation`),
   triggerEmergency: (id: string, payload: { kind?: 'message' | 'media'; type?: string; title?: string; message?: string; mediaUrl?: string; mediaType?: string; sound?: boolean }) =>
@@ -291,20 +291,56 @@ export const userAPI = {
   deleteSubUser: (id: string) => api.delete(`/users/me/sub-users/${id}`),
 };
 
-// Plan templates (admin-only) — named dealer entitlement presets
-export const planAPI = {
-  getPlans: (params?: { includeInactive?: boolean }) => api.get('/plans', { params }),
-  createPlan: (data: any) => api.post('/plans', data),
-  updatePlan: (id: string, data: any) => api.put(`/plans/${id}`, data),
-  deletePlan: (id: string) => api.delete(`/plans/${id}`),
-  assignPlan: (planId: string, userId: string) => api.post(`/plans/${planId}/assign`, { userId }),
-  assignPlanBulk: (planId: string, userIds: string[]) => api.post(`/plans/${planId}/assign-bulk`, { userIds }),
-};
-
 // Audit logs (admin-only)
 export const auditAPI = {
   getAuditLogs: (params?: { userId?: string; dealerId?: string; action?: string; targetType?: string; from?: string; to?: string; page?: number; limit?: number }) =>
     api.get('/audit-logs', { params }),
+};
+
+// ── Licensing: dealer-facing ─────────────────────────────────────────
+export const dealerLicenseAPI = {
+  getProducts: () => api.get('/dealer/products'),
+  createOrder: (items: { sku: string; qty: number }[], paymentRef?: string) =>
+    api.post('/dealer/orders', { items, paymentRef }),
+  getOrders: (params?: { status?: string; page?: number; limit?: number }) =>
+    api.get('/dealer/orders', { params }),
+  cancelOrder: (id: string) => api.post(`/dealer/orders/${id}/cancel`),
+  getLicenses: (params?: { status?: string; page?: number; limit?: number }) =>
+    api.get('/dealer/licenses', { params }),
+  getEntitlements: () => api.get('/dealer/entitlements'),
+};
+
+// ── Licensing: admin-facing ──────────────────────────────────────────
+export const adminLicenseAPI = {
+  getProducts: (params?: { includeInactive?: boolean }) => api.get('/admin/products', { params }),
+  createProduct: (data: any) => api.post('/admin/products', data),
+  updateProduct: (id: string, data: any) => api.put(`/admin/products/${id}`, data),
+  deleteProduct: (id: string) => api.delete(`/admin/products/${id}`),
+  getTierThresholds: () => api.get('/admin/tier-thresholds'),
+  updateTierThresholds: (data: { silver: number; gold: number; platinum: number }) =>
+    api.put('/admin/tier-thresholds', data),
+  getOrders: (params?: { status?: string; buyerId?: string; search?: string; page?: number; limit?: number }) =>
+    api.get('/admin/orders', { params }),
+  confirmOrder: (id: string, transactionRef?: string) =>
+    api.post(`/admin/orders/${id}/confirm`, { transactionRef }),
+  refundOrder: (id: string, reason?: string) =>
+    api.post(`/admin/orders/${id}/refund`, { reason }),
+  getDealerEntitlements: (dealerId: string) => api.get(`/admin/dealers/${dealerId}/entitlements`),
+  grantModeLimit: (dealerId: string, mode: string, qty: number, note?: string) =>
+    api.post(`/admin/dealers/${dealerId}/grant`, { mode, qty, note }),
+  setModeLimits: (dealerId: string, modeLimits: Record<string, number>) =>
+    api.patch(`/admin/dealers/${dealerId}/mode-limits`, { modeLimits }),
+  getLicenses: (params?: { ownerId?: string; status?: string; page?: number; limit?: number }) =>
+    api.get('/admin/licenses', { params }),
+};
+
+// Device license claim (any role with device access)
+export const deviceLicenseAPI = {
+  get: (deviceId: string) => api.get(`/devices/${deviceId}/license`),
+  claim: (deviceId: string, licenseKey: string) =>
+    api.post(`/devices/${deviceId}/license`, { licenseKey }),
+  renew: (deviceId: string, licenseKey: string) =>
+    api.post(`/devices/${deviceId}/license/renew`, { licenseKey }),
 };
 
 // Global Config

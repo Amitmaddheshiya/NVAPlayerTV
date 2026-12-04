@@ -17,9 +17,10 @@ import { cacheGet, cacheSet, cacheDel, cacheDelPattern } from '../config/redis';
 import { invalidateDevicePaths, invalidateMediaAuth } from '../utils/fileAccessCache';
 import { checkDeviceLimit } from '../utils/quota';
 import { escapeRegExp } from '../utils/regex';
-import { sanitizeModeLimits, getDealerModeUsage, invalidateDealerQuota } from '../utils/dealerModeQuota';
+import { getDealerModeUsage, invalidateDealerQuota } from '../utils/dealerModeQuota';
 import { getDealerScopeUserIds } from '../utils/dealerScope';
 import { DEVICE_MODES } from '../utils/deviceMode';
+import { getEffectiveUserLimit } from '../services/entitlement.service';
 import { revokeDeviceSockets } from '../socket/socket';
 import { invalidateDeviceActive } from '../utils/fileAccessCache';
 
@@ -300,7 +301,7 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
 
 export const createUser = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { email, password, phone, city, businessName, role, subUserLimit, deviceLimit, userLimit, logoUrl, modeLimits } = req.body;
+    const { email, password, phone, city, businessName, role, subUserLimit, deviceLimit, logoUrl } = req.body;
 
     // Validation
     if (!email || !password) {
@@ -342,16 +343,13 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
     };
     if (effectiveRole === 'dealer') {
       userData.deviceLimit = Math.max(0, parseInt(deviceLimit, 10) || 0);
-      userData.userLimit = Math.max(0, parseInt(userLimit, 10) || 0);
+      // No manual customer limit — customer slots come from cloud licenses (2×).
+      userData.userLimit = 0;
       if (logoUrl) userData.logoUrl = String(logoUrl).trim();
-      const sanitizedLimits = sanitizeModeLimits(modeLimits);
-      if (sanitizedLimits === null) {
-        res.status(400).json({ error: 'Invalid modeLimits. Each mode must be a non-negative integer.' });
-        return;
-      }
-      // Dealers always carry explicit per-mode caps — default all-zero when
-      // the admin did not provide them (no devices until limits are set).
-      userData.modeLimits = sanitizedLimits || { lan: 0, cloud: 0, multi: 0, usb: 0, adminOnly: 0 };
+      // Per-mode device caps are NOT set here — every free slot must go
+      // through the audited grant flow (adminLicense grant/mode-limits →
+      // order-backed grant licenses). modeLimits stays zeroed.
+      userData.modeLimits = { lan: 0, cloud: 0, cloudByos: 0, usb: 0, adminOnly: 0 };
     } else {
       userData.subUserLimit = effectiveRole === 'admin' ? 0 : Math.max(0, parseInt(subUserLimit, 10) || 0);
     }
@@ -387,7 +385,7 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
 
 export const updateUser = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { email, password, phone, city, businessName, role, subUserLimit, deviceLimit, userLimit, logoUrl, modeLimits } = req.body;
+    const { email, password, phone, city, businessName, role, subUserLimit, deviceLimit, logoUrl } = req.body;
     const existingUser = await User.findById(req.params.id);
     if (!existingUser) {
       res.status(404).json({ error: 'User not found' });
@@ -431,22 +429,12 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
     // Role-aware limit fields: dealers carry deviceLimit/userLimit/logoUrl,
     // regular accounts carry subUserLimit. Switching roles resets the other set.
     const effectiveRole = role || existingUser.role;
-    let modeLimitsChanged = false;
     if (effectiveRole === 'dealer') {
       if (deviceLimit !== undefined) updateData.deviceLimit = Math.max(0, parseInt(deviceLimit, 10) || 0);
-      if (userLimit !== undefined) updateData.userLimit = Math.max(0, parseInt(userLimit, 10) || 0);
+      // userLimit intentionally ignored — customer slots are license-derived.
       if (logoUrl !== undefined) updateData.logoUrl = logoUrl ? String(logoUrl).trim() : null;
-      if (modeLimits !== undefined) {
-        const sanitizedLimits = sanitizeModeLimits(modeLimits);
-        if (sanitizedLimits === null) {
-          res.status(400).json({ error: 'Invalid modeLimits. Each mode must be a non-negative integer.' });
-          return;
-        }
-        if (sanitizedLimits) {
-          updateData.modeLimits = sanitizedLimits;
-          modeLimitsChanged = true;
-        }
-      }
+      // modeLimits intentionally ignored here — free slots are granted only
+      // via the audited license-grant endpoints (order-backed).
       updateData.subUserLimit = 0;
     } else {
       if (subUserLimit !== undefined) updateData.subUserLimit = Math.max(0, parseInt(subUserLimit, 10) || 0);
@@ -485,10 +473,6 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
           email: user?.email,
           ...(roleChanged ? { previousRole: existingUser.role, newRole: role } : {}),
           ...(subUserLimit !== undefined ? { subUserLimit } : {}),
-          ...(modeLimitsChanged ? {
-            previousModeLimits: existingUser.modeLimits || null,
-            newModeLimits: updateData.modeLimits,
-          } : {}),
           fieldsUpdated: Object.keys(updateData).filter((k) => k !== 'password' && k !== '$unset'),
         },
         ipAddress: req.ip,
@@ -880,15 +864,16 @@ export const getUserStats = async (req: AuthRequest, res: Response): Promise<voi
 export const getDealersUsage = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const dealers = await User.find({ role: 'dealer' })
-      .select('email businessName deviceLimit userLimit modeLimits createdAt')
+      .select('email businessName deviceLimit modeLimits createdAt')
       .lean();
 
     const data = await Promise.all(dealers.map(async (dealer: any) => {
       const dealerId = String(dealer._id);
       const scope = await getDealerScopeUserIds(dealerId);
-      const [modeUsage, customerCount] = await Promise.all([
+      const [modeUsage, customerCount, effectiveUserLimit] = await Promise.all([
         getDealerModeUsage(dealerId, scope),
         User.countDocuments({ parentId: dealer._id, role: 'user' }),
+        getEffectiveUserLimit(dealerId),
       ]);
       const modes = DEVICE_MODES.map((mode) => ({
         mode,
@@ -901,8 +886,8 @@ export const getDealersUsage = async (req: AuthRequest, res: Response): Promise<
         email: dealer.email,
         businessName: dealer.businessName || '',
         deviceLimit: Number(dealer.deviceLimit || 0),
-        userLimit: Number(dealer.userLimit || 0),
-        customers: { used: customerCount, limit: Number(dealer.userLimit || 0) },
+        userLimit: effectiveUserLimit,
+        customers: { used: customerCount, limit: effectiveUserLimit },
         devices: { used: totalUsed, limit: Number(dealer.deviceLimit || 0) },
         modes,
         createdAt: dealer.createdAt,
@@ -955,6 +940,25 @@ export const suspendUser = async (req: AuthRequest, res: Response): Promise<void
           { assignedUserId: { $in: scope } },
           { createdBy: target._id, assignedUserId: { $in: [...scope, null] } },
         ],
+      }).select('deviceId');
+      if (devices.length) {
+        await Device.updateMany(
+          { deviceId: { $in: devices.map((d) => d.deviceId) } },
+          { $set: { activated: false, deactivatedReason: 'suspended' } }
+        );
+        for (const d of devices) {
+          revokeDeviceSockets(d.deviceId);
+          await invalidateDeviceActive(d.deviceId);
+        }
+        deactivatedDevices = devices.length;
+      }
+    } else if (target.role === 'user') {
+      // Regular customers: suspension must also stop their TVs — device
+      // tokens are independent of user auth, so without this the screens
+      // keep playing after the account is suspended (e.g. non-payment).
+      const devices = await Device.find({
+        activated: true,
+        assignedUserId: target._id,
       }).select('deviceId');
       if (devices.length) {
         await Device.updateMany(
@@ -1037,6 +1041,24 @@ export const unsuspendUser = async (req: AuthRequest, res: Response): Promise<vo
           { assignedUserId: { $in: scope } },
           { createdBy: target._id, assignedUserId: { $in: [...scope, null] } },
         ],
+      }).select('deviceId').limit(500);
+      for (const d of reactivated) await invalidateDeviceActive(d.deviceId);
+    } else if (target.role === 'user') {
+      // Reactivate only devices THIS suspension turned off — devices
+      // deactivated for other reasons (expired/manual) stay off.
+      const result = await Device.updateMany(
+        {
+          activated: false,
+          deactivatedReason: 'suspended',
+          assignedUserId: target._id,
+        },
+        { $set: { activated: true, deactivatedReason: null } }
+      );
+      reactivatedDevices = result.modifiedCount || 0;
+      const reactivated = await Device.find({
+        activated: true,
+        deactivatedReason: null,
+        assignedUserId: target._id,
       }).select('deviceId').limit(500);
       for (const d of reactivated) await invalidateDeviceActive(d.deviceId);
     }

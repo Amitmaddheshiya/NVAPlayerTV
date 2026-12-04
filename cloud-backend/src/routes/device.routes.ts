@@ -23,6 +23,9 @@ import {
   triggerEmergency,
   clearEmergency,
   getModeDistribution,
+  claimDeviceLicense,
+  renewDeviceLicenseHandler,
+  getDeviceLicenseHandler,
 } from '../controllers/device.controller';
 import { auth, adminOrDealer, deviceAuth } from '../middleware/auth.middleware';
 import { requirePermission } from '../middleware/permission.middleware';
@@ -49,7 +52,10 @@ router.post('/:id/emergency', auth, requirePermission('devices'), triggerEmergen
 router.post('/:id/emergency/clear', auth, requirePermission('devices'), clearEmergency);
 router.post('/:id/retry-cloud-sync', auth, requirePermission('devices'), retryCloudSync);
 router.post('/:id/command', auth, requirePermission('devices'), sendCommand);
+router.get('/:id/license', auth, getDeviceLicenseHandler);
 router.patch('/:id/mode', auth, updateDeviceMode);
+router.post('/:id/license', auth, claimDeviceLicense);
+router.post('/:id/license/renew', auth, renewDeviceLicenseHandler);
 router.put('/:id', auth, adminOrDealer, updateDevice);
 router.delete('/:id', auth, adminOrDealer, deleteDevice);
 

@@ -11,20 +11,20 @@ export interface IUser extends Document {
   subUserLimit: number;
   /** Dealer-only: max devices across the dealer's whole customer tree. 0 = unlimited. */
   deviceLimit: number;
-  /** Dealer-only: max customer accounts the dealer may create. 0 = unlimited. */
+  /** Dealer-only: LEGACY manual customer cap — no longer used; customer slots are license-derived (2 per valid license). */
   userLimit: number;
   /** Dealer-only: per-mode device caps across the customer tree. Missing/0 = none allowed. */
   modeLimits?: {
     lan: number;
     cloud: number;
-    multi: number;
+    cloudByos: number;
     usb: number;
     adminOnly: number;
   };
   /** Dealer branding logo filename (served via /api/branding/:file). Admins use GlobalConfig.logoUrl. */
   logoUrl?: string;
-  /** Dealer-only: plan template this account was assigned from (limits are copied onto the user doc). */
-  planId?: mongoose.Types.ObjectId;
+  /** Dealer tier auto-derived from active purchased license count (silver/gold/platinum). */
+  tier?: 'standard' | 'silver' | 'gold' | 'platinum';
   /** Admin suspension — blocks login + API access; dealers also get tree devices deactivated. */
   suspended?: boolean;
   suspendedAt?: Date;
@@ -66,12 +66,12 @@ const UserSchema = new Schema<IUser>(
     modeLimits: {
       lan: { type: Number, default: 0, min: 0 },
       cloud: { type: Number, default: 0, min: 0 },
-      multi: { type: Number, default: 0, min: 0 },
+      cloudByos: { type: Number, default: 0, min: 0 },
       usb: { type: Number, default: 0, min: 0 },
       adminOnly: { type: Number, default: 0, min: 0 },
     },
     logoUrl: { type: String, trim: true },
-    planId: { type: Schema.Types.ObjectId, ref: 'Plan' },
+    tier: { type: String, enum: ['standard', 'silver', 'gold', 'platinum'], default: 'standard' },
     suspended: { type: Boolean, default: false },
     suspendedAt: { type: Date },
     suspendedBy: { type: Schema.Types.ObjectId, ref: 'User' },

@@ -46,7 +46,6 @@ export const AdminUsers = () => {
     role: 'user',
     subUserLimit: 0,
     deviceLimit: 0,
-    userLimit: 0,
   });
   const logoInputRef = useRef<HTMLInputElement>(null);
 
@@ -126,7 +125,6 @@ export const AdminUsers = () => {
         role: 'user',
         subUserLimit: 0,
         deviceLimit: 0,
-        userLimit: 0,
       });
       loadUsers();
     } catch (error: any) {
@@ -149,7 +147,6 @@ export const AdminUsers = () => {
       role: isSubUser(user) ? 'sub-user' : user.role,
       subUserLimit: user.subUserLimit || 0,
       deviceLimit: user.deviceLimit || 0,
-      userLimit: user.userLimit || 0,
     });
     setShowForm(true);
   };
@@ -365,16 +362,7 @@ export const AdminUsers = () => {
                   />
                 )}
                 {formData.role === 'dealer' && (
-                  <>
-                    <Input
-                      label="Customer Limit (0 = unlimited)"
-                      type="number"
-                      min={0}
-                      value={formData.userLimit}
-                      onChange={(e) => setFormData({ ...formData, userLimit: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                      className="text-xs sm:text-sm"
-                    />
-                  </>
+                  <p className="text-xs text-gray-400 sm:col-span-2">Customer accounts are license-driven — 2 per valid license. No manual limit needed.</p>
                 )}
               </div>
               {formData.role === 'dealer' && editingUser && (

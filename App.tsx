@@ -1,3 +1,6 @@
+// [DEPRECATED — unused legacy stub]
+// The real app entry is src/app/App.tsx (registered in index.js). This file
+// is an old prototype kept for reference only — it is never imported.
 import React, { useState, useEffect } from 'react';
 import { Text, View, StyleSheet, Pressable, NativeModules } from 'react-native';
 

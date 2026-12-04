@@ -1,3 +1,8 @@
+// [DEPRECATED — legacy Vercel license flow, NOT the active system]
+// Activation is owned by the cloud CMS device record + cloud license claim
+// (POST /devices/:id/license and /license/renew in cloud-backend). This file
+// is kept for reference only and is not imported anywhere. Do not wire new
+// features to it.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const LICENSE_KEY_STORAGE_KEY = "license_key_v1";

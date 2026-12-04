@@ -1,0 +1,457 @@
+import { Response } from 'express';
+import mongoose from 'mongoose';
+import { AuthRequest } from '../middleware/auth.middleware';
+import Product from '../models/Product';
+import Order from '../models/Order';
+import License from '../models/License';
+import User from '../models/User';
+import AuditLog from '../models/AuditLog';
+import GlobalConfig from '../models/GlobalConfig';
+import { confirmOrder, refundOrder } from '../services/order.service';
+import { getDealerModeUsage, sanitizeModeLimits, getModeLimit, MODE_LIMIT_KEYS, invalidateDealerQuota } from '../utils/dealerModeQuota';
+import { DEVICE_MODES, DeviceMode, isDeviceMode } from '../utils/deviceMode';
+import { getDealerTier, getTierProgress, getTierThresholds } from '../services/pricing.service';
+import { getDealerScopeUserIds } from '../utils/dealerScope';
+import { revokeUnusedGrantLicenses, countGrantLicenses, grantModeLicenses } from '../services/license.service';
+
+// ── Products CRUD ────────────────────────────────────────────────────
+
+export const getProducts = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { includeInactive } = req.query;
+    // Hidden system-grant products (FREE-*) are never listed — they exist
+    // only as license-backing records. adminOnly catalog products ARE shown
+    // so admins can CRUD them.
+    const filter: any = {
+      isSystemGrant: { $ne: true },
+      sku: { $not: /^FREE-/ },
+      ...(includeInactive === 'true' ? {} : { isActive: true }),
+    };
+    const products = await Product.find(filter).sort({ sortOrder: 1, mrp: 1 }).lean();
+    res.json({ products });
+  } catch (error) {
+    console.error('Get products error:', error);
+    res.status(500).json({ error: 'Failed to fetch products' });
+  }
+};
+
+export const createProduct = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { sku, name, mode, billingType, mrp, dealerDiscounts, graceDays, validityDays, isActive, sortOrder } = req.body || {};
+    if (!sku || !name || !mode || !billingType || mrp === undefined) {
+      res.status(400).json({ error: 'sku, name, mode, billingType and mrp are required' });
+      return;
+    }
+    if (!isDeviceMode(mode)) {
+      res.status(400).json({ error: 'Invalid mode for a product' });
+      return;
+    }
+    if (!['one_time', 'annual', 'yearly'].includes(billingType)) {
+      res.status(400).json({ error: 'billingType must be one_time, annual or yearly' });
+      return;
+    }
+    const product = await Product.create({
+      sku: String(sku).trim().toUpperCase(),
+      name: String(name).trim(),
+      mode,
+      billingType,
+      mrp: Math.max(0, Math.round(Number(mrp) || 0)),
+      dealerDiscounts: {
+        silver: Math.min(100, Math.max(0, Number(dealerDiscounts?.silver) || 0)),
+        gold: Math.min(100, Math.max(0, Number(dealerDiscounts?.gold) || 0)),
+        platinum: Math.min(100, Math.max(0, Number(dealerDiscounts?.platinum) || 0)),
+      },
+      graceDays: Math.min(90, Math.max(0, Math.round(Number(graceDays) || 7))),
+      validityDays: Math.max(0, Math.round(Number(validityDays) || 0)),
+      isActive: isActive !== false,
+      sortOrder: Math.round(Number(sortOrder) || 0),
+    });
+    res.status(201).json({ product });
+  } catch (error: any) {
+    if (error?.code === 11000) {
+      res.status(409).json({ error: 'A product with this SKU already exists' });
+      return;
+    }
+    console.error('Create product error:', error);
+    res.status(500).json({ error: 'Failed to create product' });
+  }
+};
+
+export const updateProduct = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) {
+      res.status(404).json({ error: 'Product not found' });
+      return;
+    }
+    const { name, mode, billingType, mrp, dealerDiscounts, graceDays, validityDays, isActive, sortOrder } = req.body || {};
+    if (name !== undefined) product.name = String(name).trim();
+    if (mode !== undefined) {
+      if (!isDeviceMode(mode)) {
+        res.status(400).json({ error: 'Invalid mode for a product' });
+        return;
+      }
+      product.mode = mode;
+    }
+    if (billingType !== undefined) {
+      if (!['one_time', 'annual', 'yearly'].includes(billingType)) {
+        res.status(400).json({ error: 'billingType must be one_time, annual or yearly' });
+        return;
+      }
+      product.billingType = billingType;
+    }
+    if (mrp !== undefined) product.mrp = Math.max(0, Math.round(Number(mrp) || 0));
+    if (dealerDiscounts !== undefined) {
+      product.dealerDiscounts = {
+        silver: Math.min(100, Math.max(0, Number(dealerDiscounts.silver) || 0)),
+        gold: Math.min(100, Math.max(0, Number(dealerDiscounts.gold) || 0)),
+        platinum: Math.min(100, Math.max(0, Number(dealerDiscounts.platinum) || 0)),
+      };
+    }
+    if (graceDays !== undefined) product.graceDays = Math.min(90, Math.max(0, Math.round(Number(graceDays) || 0)));
+    if (validityDays !== undefined) product.validityDays = Math.max(0, Math.round(Number(validityDays) || 0));
+    if (isActive !== undefined) product.isActive = !!isActive;
+    if (sortOrder !== undefined) product.sortOrder = Math.round(Number(sortOrder) || 0);
+    await product.save();
+    res.json({ product });
+  } catch (error) {
+    console.error('Update product error:', error);
+    res.status(500).json({ error: 'Failed to update product' });
+  }
+};
+
+export const deleteProduct = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) {
+      res.status(404).json({ error: 'Product not found' });
+      return;
+    }
+    // System-grant products (FREE-*) back live grant licenses — never deletable.
+    if (product.isSystemGrant || String(product.sku).startsWith('FREE-')) {
+      res.status(400).json({ error: 'System grant products cannot be deleted' });
+      return;
+    }
+    // Hard delete is only safe when no license references this SKU — claim
+    // resolves the product by sku, so deleting it would orphan live keys.
+    const licenseCount = await License.countDocuments({ productSku: product.sku });
+    if (licenseCount > 0) {
+      res.status(400).json({
+        error: `Cannot delete — ${licenseCount} license(s) reference this product. Deactivate it instead.`,
+      });
+      return;
+    }
+    await Product.findByIdAndDelete(product._id);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Delete product error:', error);
+    res.status(500).json({ error: 'Failed to delete product' });
+  }
+};
+
+// ── Tier thresholds ──────────────────────────────────────────────────
+
+/** GET /admin/tier-thresholds — current silver/gold/platinum license-count thresholds. */
+export const getTierThresholdSettings = async (_req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    res.json({ thresholds: await getTierThresholds() });
+  } catch (error) {
+    console.error('Get tier thresholds error:', error);
+    res.status(500).json({ error: 'Failed to fetch tier thresholds' });
+  }
+};
+
+/** PUT /admin/tier-thresholds — update silver/gold/platinum thresholds. */
+export const updateTierThresholdSettings = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { silver, gold, platinum } = req.body || {};
+    const clean = (v: unknown, fallback: number) => {
+      const n = Math.trunc(Number(v));
+      return Number.isFinite(n) && n >= 0 ? n : fallback;
+    };
+    const current = await getTierThresholds();
+    const next = {
+      silver: clean(silver, current.silver),
+      gold: clean(gold, current.gold),
+      platinum: clean(platinum, current.platinum),
+    };
+    // Thresholds must be strictly increasing — silver=0 would make every
+    // dealer "silver" instantly, and inverted values break tier resolution.
+    if (!(next.silver >= 1 && next.silver < next.gold && next.gold < next.platinum)) {
+      res.status(400).json({
+        error: 'Thresholds must satisfy 1 ≤ Silver < Gold < Platinum (e.g. 10 / 25 / 50)',
+      });
+      return;
+    }
+    await GlobalConfig.findOneAndUpdate(
+      {},
+      { $set: { tierThresholds: next } },
+      { upsert: true, new: true }
+    );
+    await AuditLog.create({
+      userId: req.userId,
+      action: 'product_update',
+      targetType: 'product',
+      targetId: 'tier-thresholds',
+      details: { previous: current, next },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json({ thresholds: next });
+  } catch (error) {
+    console.error('Update tier thresholds error:', error);
+    res.status(500).json({ error: 'Failed to update tier thresholds' });
+  }
+};
+
+// ── Orders ───────────────────────────────────────────────────────────
+
+export const getOrders = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { status, buyerId, search, page = '1', limit = '20' } = req.query;
+    const filter: any = {};
+    if (status && ['pending', 'paid', 'refunded', 'cancelled'].includes(String(status))) filter.status = status;
+    if (buyerId) filter.buyerId = buyerId;
+
+    // Text search: orderNo / paymentRef on the order, or buyer email/businessName.
+    const q = String(search || '').trim();
+    let buyerMatchIds: any[] | null = null;
+    if (q) {
+      const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.$or = [{ orderNo: rx }, { paymentRef: rx }];
+      const matchedBuyers = await User.find({
+        $or: [{ email: rx }, { businessName: rx }],
+      }).select('_id').limit(200).lean();
+      buyerMatchIds = matchedBuyers.map((b: any) => b._id);
+      if (buyerMatchIds.length) filter.$or.push({ buyerId: { $in: buyerMatchIds } });
+    }
+
+    const lim = Math.min(100, parseInt(String(limit), 10) || 20);
+    const skip = (Math.max(1, parseInt(String(page), 10) || 1) - 1) * lim;
+    const [orders, total] = await Promise.all([
+      Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(lim).lean(),
+      Order.countDocuments(filter),
+    ]);
+    // Populate buyer emails for display.
+    const allBuyerIds = [...new Set(orders.map((o: any) => String(o.buyerId)))];
+    const buyers = await User.find({ _id: { $in: allBuyerIds } }).select('email businessName role').lean();
+    const buyerMap = new Map(buyers.map((b: any) => [String(b._id), b]));
+    const enriched = orders.map((o: any) => ({ ...o, buyer: buyerMap.get(String(o.buyerId)) || null }));
+    res.json({ orders: enriched, total, page: parseInt(String(page), 10) || 1, totalPages: Math.ceil(total / lim) });
+  } catch (error) {
+    console.error('Get orders error:', error);
+    res.status(500).json({ error: 'Failed to fetch orders' });
+  }
+};
+
+export const confirmOrderPayment = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { transactionRef } = req.body || {};
+    const result = await confirmOrder(req.params.id, req.userId!, transactionRef);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    await AuditLog.create({
+      userId: req.userId,
+      action: 'confirm_order',
+      targetType: 'order',
+      targetId: req.params.id,
+      details: { orderNo: result.order!.orderNo, totalAmount: result.order!.totalAmount, transactionRef },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json({ success: true, order: result.order, ...(result.licenseWarning ? { licenseWarning: result.licenseWarning } : {}) });
+  } catch (error) {
+    console.error('Confirm order error:', error);
+    res.status(500).json({ error: 'Failed to confirm order' });
+  }
+};
+
+export const refundOrderPayment = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { reason } = req.body || {};
+    const result = await refundOrder(req.params.id, req.userId!, String(reason || ''));
+    if (!result.ok) {
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    await AuditLog.create({
+      userId: req.userId,
+      action: 'refund_order',
+      targetType: 'order',
+      targetId: req.params.id,
+      details: { reason, revokedLicenses: result.revoked },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json({ success: true, revoked: result.revoked });
+  } catch (error) {
+    console.error('Refund order error:', error);
+    res.status(500).json({ error: 'Failed to refund order' });
+  }
+};
+
+// ── Dealer entitlements & grants ─────────────────────────────────────
+
+/** GET /admin/dealers/:id/entitlements — usage vs free vs purchased per mode. */
+export const getDealerEntitlementsAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const dealerId = req.params.id;
+    const dealer = await User.findById(dealerId).select('email businessName role modeLimits tier deviceLimit').lean();
+    if (!dealer || (dealer as any).role !== 'dealer') {
+      res.status(404).json({ error: 'Dealer not found' });
+      return;
+    }
+    const scopeIds = await getDealerScopeUserIds(dealerId);
+    const usage = await getDealerModeUsage(dealerId, scopeIds);
+    const modes = DEVICE_MODES.map((mode) => ({
+      mode,
+      used: usage[mode].used,
+      purchased: usage[mode].purchased,
+      granted: usage[mode].granted,
+      comp: usage[mode].comp,
+      effectiveLimit: usage[mode].limit,
+      remaining: usage[mode].limit - usage[mode].used,
+    }));
+    const tier = await getDealerTier(dealerId);
+    const progress = await getTierProgress(dealerId);
+    res.json({ dealer, modes, tier, progress });
+  } catch (error) {
+    console.error('Admin dealer entitlements error:', error);
+    res.status(500).json({ error: 'Failed to fetch entitlements' });
+  }
+};
+
+/**
+ * POST /admin/dealers/:id/grant — { mode, qty, note } → issues `qty`
+ * admin-granted (free) LICENSES for the mode. They appear in the dealer's
+ * license pool (GET /dealer/licenses), count toward mode quota, and are
+ * claimed per-device like purchased keys. modeLimits is no longer written.
+ */
+export const grantDealerModeLimit = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const dealerId = req.params.id;
+    const { mode, qty, note } = req.body || {};
+    if (!isDeviceMode(mode) || mode === 'adminOnly') {
+      res.status(400).json({ error: 'Invalid mode' });
+      return;
+    }
+    const amount = Math.max(1, Math.min(10000, Math.round(Number(qty) || 0)));
+    if (!amount) {
+      res.status(400).json({ error: 'qty must be a positive integer' });
+      return;
+    }
+    const dealer = await User.findById(dealerId);
+    if (!dealer || dealer.role !== 'dealer') {
+      res.status(404).json({ error: 'Dealer not found' });
+      return;
+    }
+
+    // Grant = direct grant licenses (no order) — audited via AuditLog below.
+    const granted = await grantModeLicenses(dealerId, mode, amount);
+    if (!granted.ok) {
+      res.status(400).json({ error: granted.error || 'Failed to issue grant licenses' });
+      return;
+    }
+
+    await AuditLog.create({
+      userId: req.userId,
+      action: 'dealer_limit_grant',
+      targetType: 'user',
+      targetId: dealerId,
+      details: { mode, qty: amount, note: String(note || '').slice(0, 200) },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json({ success: true, mode, granted: amount });
+  } catch (error) {
+    console.error('Grant mode limit error:', error);
+    res.status(500).json({ error: 'Failed to grant limit' });
+  }
+};
+
+/**
+ * PATCH /admin/dealers/:id/mode-limits — direct set of per-mode free slots.
+ * Implemented as license sync: legacy modeLimits are materialized into
+ * grant licenses once, then the grant pool is grown/shrunk to the desired
+ * total. modeLimits is zeroed afterwards — licenses are the source of truth.
+ * Shrinking only revokes UNUSED grants; slots active on devices stay until
+ * they expire (a warning is returned).
+ */
+export const setDealerModeLimits = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const dealerId = req.params.id;
+    const sanitized = sanitizeModeLimits(req.body?.modeLimits);
+    if (sanitized === null || sanitized === undefined) {
+      res.status(400).json({ error: 'Invalid modeLimits. Each mode must be a non-negative integer.' });
+      return;
+    }
+    const dealer = await User.findById(dealerId);
+    if (!dealer || dealer.role !== 'dealer') {
+      res.status(404).json({ error: 'Dealer not found' });
+      return;
+    }
+
+    const warnings: string[] = [];
+    for (const mode of MODE_LIMIT_KEYS) {
+      if (mode === 'adminOnly') continue; // no licensable product for adminOnly
+      const desired = Math.max(0, Math.trunc(Number((sanitized as any)[mode]) || 0));
+      const legacy = getModeLimit(dealer, mode);
+      const grants = await countGrantLicenses(dealerId, mode);
+
+      // Materialize legacy free slots as grant licenses exactly once —
+      // modeLimits is zeroed below so this cannot double-count on re-run.
+      if (legacy > 0) {
+        await grantModeLicenses(dealerId, mode, legacy);
+      }
+      const delta = desired - (grants + legacy);
+      if (delta > 0) {
+        await grantModeLicenses(dealerId, mode, delta);
+      } else if (delta < 0) {
+        const revoked = await revokeUnusedGrantLicenses(dealerId, mode, -delta);
+        if (revoked < -delta) {
+          warnings.push(`${mode}: ${-delta - revoked} slot(s) could not be removed — still active on devices`);
+        }
+      }
+    }
+
+    dealer.modeLimits = {} as any;
+    await dealer.save();
+    await invalidateDealerQuota();
+
+    await AuditLog.create({
+      userId: req.userId,
+      action: 'dealer_limit_grant',
+      targetType: 'user',
+      targetId: dealerId,
+      details: { modeLimits: sanitized, warnings },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json({ success: true, modeLimits: {}, warnings });
+  } catch (error) {
+    console.error('Set mode limits error:', error);
+    res.status(500).json({ error: 'Failed to set mode limits' });
+  }
+};
+
+/** GET /admin/licenses — all licenses (filter by owner/status). */
+export const getAllLicenses = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { ownerId, status, page = '1', limit = '50' } = req.query;
+    const filter: any = {};
+    if (ownerId) filter.ownerId = ownerId;
+    if (status && ['unused', 'active', 'expired', 'revoked', 'suspended'].includes(String(status))) filter.status = status;
+    const lim = Math.min(100, parseInt(String(limit), 10) || 50);
+    const skip = (Math.max(1, parseInt(String(page), 10) || 1) - 1) * lim;
+    const [licenses, total] = await Promise.all([
+      License.find(filter).sort({ createdAt: -1 }).skip(skip).limit(lim).lean(),
+      License.countDocuments(filter),
+    ]);
+    res.json({ licenses, total, page: parseInt(String(page), 10) || 1, totalPages: Math.ceil(total / lim) });
+  } catch (error) {
+    console.error('Get licenses error:', error);
+    res.status(500).json({ error: 'Failed to fetch licenses' });
+  }
+};

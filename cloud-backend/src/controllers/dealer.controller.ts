@@ -13,6 +13,7 @@ import GlobalConfig from '../models/GlobalConfig';
 import { escapeRegExp } from '../utils/regex';
 import { getDealerModeUsage, invalidateDealerQuota } from '../utils/dealerModeQuota';
 import { DEVICE_MODES } from '../utils/deviceMode';
+import { getEffectiveUserLimit } from '../services/entitlement.service';
 
 /**
  * Dealer (sub-admin) endpoints. A dealer only ever sees and manages accounts
@@ -30,7 +31,8 @@ const findOwnCustomer = async (req: AuthRequest, id: string) => {
 export const getDealerDashboard = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const ids = scopeIds(req);
-    const dealer = await User.findById(req.userId).select('deviceLimit userLimit businessName logoUrl').lean();
+    const dealer = await User.findById(req.userId).select('deviceLimit businessName logoUrl').lean();
+    const effectiveUserLimit = await getEffectiveUserLimit(req.userId!);
 
     const [customerCount, subUserCount, deviceStats, mediaStats, recentUploads] = await Promise.all([
       User.countDocuments({ parentId: req.userId, role: 'user' }),
@@ -61,7 +63,7 @@ export const getDealerDashboard = async (req: AuthRequest, res: Response): Promi
         id: req.userId,
         businessName: (dealer as any)?.businessName || '',
         deviceLimit: Number((dealer as any)?.deviceLimit || 0),
-        userLimit: Number((dealer as any)?.userLimit || 0),
+        userLimit: effectiveUserLimit,
         logoUrl: (dealer as any)?.logoUrl || null,
       },
       customers: customerCount,
@@ -85,8 +87,9 @@ export const getDealerUsage = async (req: AuthRequest, res: Response): Promise<v
   try {
     const ids = scopeIds(req);
     const dealer = await User.findById(req.userId)
-      .select('deviceLimit userLimit modeLimits')
+      .select('deviceLimit modeLimits')
       .lean();
+    const effectiveUserLimit = await getEffectiveUserLimit(req.userId!);
 
     const [modeUsage, customerCount, totalDevices] = await Promise.all([
       getDealerModeUsage(String(req.userId), ids),
@@ -107,8 +110,8 @@ export const getDealerUsage = async (req: AuthRequest, res: Response): Promise<v
 
     res.json({
       deviceLimit: Number((dealer as any)?.deviceLimit || 0),
-      userLimit: Number((dealer as any)?.userLimit || 0),
-      customers: { used: customerCount, limit: Number((dealer as any)?.userLimit || 0) },
+      userLimit: effectiveUserLimit,
+      customers: { used: customerCount, limit: effectiveUserLimit },
       devices: { used: totalDevices, limit: Number((dealer as any)?.deviceLimit || 0) },
       modes,
     });
@@ -181,17 +184,15 @@ export const createDealerCustomer = async (req: AuthRequest, res: Response): Pro
       return;
     }
 
-    // Dealer userLimit caps how many customer accounts the dealer may create.
-    const dealer = await User.findById(req.userId).select('userLimit').lean();
-    const userLimit = Number((dealer as any)?.userLimit || 0);
-    if (userLimit > 0) {
-      const customerCount = await User.countDocuments({ parentId: req.userId, role: 'user' });
-      if (customerCount >= userLimit) {
-        res.status(400).json({
-          error: `Customer limit reached. Your plan allows ${userLimit} customer account(s); you currently have ${customerCount}. Contact your administrator to add more.`,
-        });
-        return;
-      }
+    // Customer slots are license-derived: 2 per valid license (any mode).
+    // Hard cap — a dealer with 0 licenses cannot create customer accounts.
+    const userLimit = await getEffectiveUserLimit(req.userId!);
+    const customerCount = await User.countDocuments({ parentId: req.userId, role: 'user' });
+    if (customerCount >= userLimit) {
+      res.status(400).json({
+        error: `Customer limit reached. Your ${userLimit} license(s) allow ${userLimit} customer account(s) (2 per license); you currently have ${customerCount}. Buy more licenses to add customers.`,
+      });
+      return;
     }
 
     const existing = await User.findOne({ email: String(email).toLowerCase() });

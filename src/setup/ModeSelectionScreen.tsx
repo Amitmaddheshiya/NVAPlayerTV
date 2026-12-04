@@ -183,8 +183,8 @@ export default function ModeSelectionScreen({
           </View>
         )}
 
-        {/* Mode Buttons — only multi-mode devices may switch screens locally.
-            Single-mode devices see a lock notice instead. */}
+        {/* Mode Buttons — only unmanaged legacy devices may switch screens
+            locally. CMS-managed devices see a lock notice instead. */}
         {!switchable ? (
           <View style={[styles.modesContainer, isPortrait ? styles.portraitModes : styles.landscapeModes]}>
             <View style={styles.modeButton}>

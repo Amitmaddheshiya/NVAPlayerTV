@@ -10,6 +10,13 @@ import { resolveAccountType } from './user.controller';
 
 export const register = async (req: Request, res: Response): Promise<void> => {
   try {
+    // Public self-signup is disabled by default — dealers/admins create
+    // accounts. Set ALLOW_PUBLIC_REGISTER=true in env to reopen it.
+    if (!env.ALLOW_PUBLIC_REGISTER) {
+      res.status(403).json({ error: 'Public registration is disabled. Contact your administrator for an account.' });
+      return;
+    }
+
     const { email, password } = req.body;
 
     if (!email || !password) {

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { deviceAPI, dealerAPI } from '../../services/api';
+import { deviceAPI, dealerAPI, dealerLicenseAPI } from '../../services/api';
 import { Card, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
-import { Plus, Search, CheckCircle, XCircle } from 'lucide-react';
+import { Plus, Search, CheckCircle, XCircle, KeyRound } from 'lucide-react';
 import { subscribeToDeviceUpdates } from '../../services/socket';
 import { DeviceStatusBadge } from '../../components/admin/DeviceStatusBadge';
 import { Pagination } from '../../components/admin/Pagination';
@@ -17,6 +17,7 @@ import { DEVICE_MODE_OPTIONS, DEVICE_MODE_FILTER_OPTIONS, DeviceModeBadge } from
 import { DeviceHealthChip } from '../../components/DeviceHealthChip';
 import { DeviceHealthSummary } from '../../components/DeviceHealthSummary';
 import { DeviceExpiryBadge } from '../../components/DeviceExpiryBadge';
+import { DeviceLicenseCard } from '../../components/DeviceLicenseCard';
 
 export const DealerDevices = () => {
   const queryClient = useQueryClient();
@@ -29,6 +30,7 @@ export const DealerDevices = () => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkAssignUser, setBulkAssignUser] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [licenseDevice, setLicenseDevice] = useState<any>(null);
   const { success, error: toastError } = useToast();
   const [currentPage, setCurrentPage] = useUrlNumberParam('page', 1);
   const { sortBy, sortOrder, toggleSort } = useSortParam('updatedAt', 'desc');
@@ -89,8 +91,40 @@ export const DealerDevices = () => {
     location: '',
     assignedUserId: '',
     activated: false,
-    mode: 'usb' as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly',
+    mode: 'usb' as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly',
+    licenseKey: '',
   });
+
+  // Unused license keys for the picker — filtered client-side by the
+  // selected playback mode (product.mode must match the device mode).
+  const licenseOptionsQuery = useQuery({
+    queryKey: ['dealer-license-options'],
+    queryFn: async () => {
+      const [licRes, prodRes] = await Promise.all([
+        dealerLicenseAPI.getLicenses({ status: 'unused', limit: 100 }),
+        dealerLicenseAPI.getProducts(),
+      ]);
+      return {
+        licenses: licRes.data.licenses || [],
+        products: prodRes.data.products || [],
+      };
+    },
+    enabled: showForm,
+    staleTime: 30 * 1000,
+  });
+  const modeSkus = new Set(
+    (licenseOptionsQuery.data?.products || [])
+      .filter((p: any) => p.mode === formData.mode)
+      .map((p: any) => p.sku)
+  );
+  const availableLicenses = (licenseOptionsQuery.data?.licenses || [])
+    .filter((l: any) => l.status === 'unused' && modeSkus.has(l.productSku));
+
+  // Mode options are product-driven — a mode only appears when the dealer
+  // can actually buy a license for it (adminOnly never reaches dealers).
+  const dealerProducts: any[] = licenseOptionsQuery.data?.products || [];
+  const dealerModes = new Set(dealerProducts.map((p: any) => p.mode));
+  const modeOptions = DEVICE_MODE_OPTIONS.filter((o) => dealerModes.size === 0 || dealerModes.has(o.value));
 
   // Debounce search input -> URL param (400ms)
   useEffect(() => {
@@ -145,11 +179,20 @@ export const DealerDevices = () => {
     }
 
     try {
-      await deviceAPI.createDevice({ ...formData, deviceId: trimmedId, name: trimmedName });
+      const res = await deviceAPI.createDevice({
+        ...formData,
+        deviceId: trimmedId,
+        name: trimmedName,
+        licenseKey: formData.licenseKey.trim() || undefined,
+      });
       setShowForm(false);
-      setFormData({ deviceId: '', name: '', contactName: '', mobileNo: '', location: '', assignedUserId: '', activated: false, mode: 'cloud' });
+      setFormData({ deviceId: '', name: '', contactName: '', mobileNo: '', location: '', assignedUserId: '', activated: false, mode: 'cloud', licenseKey: '' });
       loadDevices();
-      success('Device created successfully');
+      if (res.data?.licenseError) {
+        toastError(`Device created, but license claim failed: ${res.data.licenseError}`);
+      } else {
+        success(formData.licenseKey.trim() ? 'Device created and activated with license' : 'Device created successfully');
+      }
     } catch (error: any) {
       const errorMessage = error.response?.data?.error || 'Failed to create device';
       toastError(errorMessage);
@@ -248,6 +291,18 @@ export const DealerDevices = () => {
           Activate
         </>
       )}
+    </Button>
+  );
+
+  const renderLicenseButton = (device: any) => (
+    <Button
+      size="sm"
+      variant="secondary"
+      onClick={() => setLicenseDevice(device)}
+      className="text-[10px] px-2 py-1 whitespace-nowrap"
+    >
+      <KeyRound className="w-2.5 h-2.5 mr-1" />
+      {device.licenseId ? 'License' : 'Claim'}
     </Button>
   );
 
@@ -368,10 +423,24 @@ export const DealerDevices = () => {
                 />
                 <Select
                   label="Playback Mode"
-                  options={DEVICE_MODE_OPTIONS.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
+                  options={modeOptions.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
                   value={formData.mode}
-                  onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly' })}
+                  onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly', licenseKey: '' })}
                 />
+                {formData.mode !== 'adminOnly' && (
+                  <Select
+                    label="License Key (optional — claims & activates)"
+                    value={formData.licenseKey}
+                    onChange={(e) => setFormData({ ...formData, licenseKey: e.target.value })}
+                    options={[
+                      { value: '', label: availableLicenses.length ? '— No license (claim later) —' : 'No unused licenses available' },
+                      ...availableLicenses.map((l: any) => ({
+                        value: l.licenseKey,
+                        label: `${l.licenseKey} (${l.productSku})`,
+                      })),
+                    ]}
+                  />
+                )}
               </div>
               <div className="flex gap-2">
                 <Button type="submit" className="text-xs sm:text-sm" disabled={limitReached}>Create</Button>
@@ -455,7 +524,7 @@ export const DealerDevices = () => {
                       <div className="text-sm font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
                       <div className="text-[11px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
                         {device.deviceId}
-                        <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
+                        <DeviceModeBadge mode={device.mode} />
                       </div>
                       {(device.contactName || device.mobileNo) && (
                         <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
@@ -474,7 +543,10 @@ export const DealerDevices = () => {
                   <div><span className="text-gray-500">Expiry:</span> <DeviceExpiryBadge device={device} showDate={false} /></div>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  {renderActivationButton(device)}
+                  <div className="flex items-center gap-2">
+                    {renderActivationButton(device)}
+                    {renderLicenseButton(device)}
+                  </div>
                 </div>
               </div>
             ))}
@@ -529,7 +601,7 @@ export const DealerDevices = () => {
                       <div className="text-xs font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
                       <div className="text-[10px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
                         {device.deviceId}
-                        <DeviceModeBadge mode={device.mode} currentMode={device.currentMode} />
+                        <DeviceModeBadge mode={device.mode} />
                       </div>
                       {(device.contactName || device.mobileNo) && (
                         <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
@@ -538,7 +610,12 @@ export const DealerDevices = () => {
                       )}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap">{renderStatusBadge(device)}</td>
-                    <td className="px-2 py-2 whitespace-nowrap">{renderActivationButton(device)}</td>
+                    <td className="px-2 py-2 whitespace-nowrap">
+                      <div className="flex items-center gap-1">
+                        {renderActivationButton(device)}
+                        {renderLicenseButton(device)}
+                      </div>
+                    </td>
                     <td className="px-2 py-2 whitespace-nowrap text-gray-900 truncate" title={device.location || ''}>{device.location || '—'}</td>
                     <td className="px-2 py-2 whitespace-nowrap text-gray-900 truncate" title={getUserName(device.assignedUserId)}>{getUserName(device.assignedUserId)}</td>
                     <td className="px-2 py-2 whitespace-nowrap text-gray-900 truncate" title={device.appVersion || ''}>{device.appVersion || '—'}</td>
@@ -566,6 +643,35 @@ export const DealerDevices = () => {
           />
         </CardContent>
       </Card>
+
+      {/* License claim modal — bind a purchased NV-… key to the device */}
+      {licenseDevice && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/50">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold text-gray-900 truncate">
+                License — {licenseDevice.name || licenseDevice.deviceId}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLicenseDevice(null)}
+                className="text-gray-400 hover:text-gray-600 text-lg leading-none px-1"
+                aria-label="Close"
+              >
+                ×
+              </button>
+            </div>
+            <DeviceLicenseCard
+              deviceId={licenseDevice.deviceId}
+              device={licenseDevice}
+              onChanged={() => {
+                setLicenseDevice(null);
+                loadDevices();
+              }}
+            />
+          </div>
+        </div>
+      )}
 
     </div>
   );

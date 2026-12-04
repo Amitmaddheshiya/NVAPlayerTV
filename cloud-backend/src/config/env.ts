@@ -22,6 +22,7 @@ interface Env {
   SERVER_URL: string;
   RATE_LIMIT_WINDOW_MS: number;
   RATE_LIMIT_MAX_REQUESTS: number;
+  ALLOW_PUBLIC_REGISTER: boolean;
 }
 
 const env: Env = {
@@ -49,6 +50,9 @@ const env: Env = {
   SERVER_URL: process.env.SERVER_URL || 'http://localhost:3000',
   RATE_LIMIT_WINDOW_MS: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '900000', 10), // 15 minutes default
   RATE_LIMIT_MAX_REQUESTS: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '100', 10), // 100 requests per window
+  // Public self-signup is OFF by default — accounts are created by admin or
+  // dealers. Set ALLOW_PUBLIC_REGISTER=true only if open signup is needed.
+  ALLOW_PUBLIC_REGISTER: process.env.ALLOW_PUBLIC_REGISTER === 'true',
 };
 
 if (!env.MONGODB_URI) {

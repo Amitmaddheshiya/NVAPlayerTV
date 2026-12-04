@@ -1,17 +1,20 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { userAPI, brandingAPI, planAPI, auditAPI } from '../../services/api';
+import { userAPI, brandingAPI, auditAPI, adminLicenseAPI } from '../../services/api';
 import { Card, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
-import { Store, Plus, Pencil, Trash2, Search, Image as ImageIcon, Users, Ban, CheckCircle, History } from 'lucide-react';
+import { Store, Plus, Pencil, Trash2, Search, Image as ImageIcon, Ban, CheckCircle, History, SlidersHorizontal } from 'lucide-react';
 
-const MODES = ['lan', 'cloud', 'multi', 'usb', 'adminOnly'] as const;
+const MODES = ['lan', 'cloud', 'cloudByos', 'usb', 'adminOnly'] as const;
+// adminOnly devices need no license — it can never be granted/sold.
+const GRANT_MODES = ['lan', 'cloud', 'cloudByos', 'usb'] as const;
 type ModeKey = typeof MODES[number];
-type ModeLimits = Record<ModeKey, string>;
 
-const emptyModeLimits = (): ModeLimits => ({ lan: '0', cloud: '0', multi: '0', usb: '0', adminOnly: '0' });
+const MODE_LABELS: Record<ModeKey, string> = {
+  lan: 'LAN', cloud: 'Cloud', cloudByos: 'BYOS', usb: 'USB', adminOnly: 'Admin',
+};
 
 interface DealerForm {
   email: string;
@@ -19,25 +22,9 @@ interface DealerForm {
   businessName: string;
   phone: string;
   city: string;
-  userLimit: string;
-  modeLimits: ModeLimits;
-  planId: string;
 }
 
-const emptyForm: DealerForm = { email: '', password: '', businessName: '', phone: '', city: '', userLimit: '0', modeLimits: emptyModeLimits(), planId: '' };
-
-const modeLimitsToStrings = (ml: any): ModeLimits => {
-  const out = emptyModeLimits();
-  if (ml && typeof ml === 'object') {
-    for (const m of MODES) out[m] = String(ml[m] ?? 0);
-  }
-  return out;
-};
-
-const modeLimitsSummary = (ml: any): string => {
-  if (!ml || typeof ml !== 'object') return '—';
-  return MODES.map((m) => `${m}:${ml[m] ?? 0}`).join(' ');
-};
+const emptyForm: DealerForm = { email: '', password: '', businessName: '', phone: '', city: '' };
 
 export const AdminDealers = () => {
   const queryClient = useQueryClient();
@@ -53,13 +40,41 @@ export const AdminDealers = () => {
   const [activityDealer, setActivityDealer] = useState<any | null>(null);
   const [activityPage, setActivityPage] = useState(1);
   const [logoFile, setLogoFile] = useState<File | null>(null);
+  const [limitsDealer, setLimitsDealer] = useState<any | null>(null);
+  const [slotInputs, setSlotInputs] = useState<Record<string, string>>({});
+  const [applyingSlots, setApplyingSlots] = useState(false);
 
-  const { data: plansData } = useQuery({
-    queryKey: ['admin-plans-list'],
-    queryFn: async () => (await planAPI.getPlans()).data,
+  // Dealer entitlements — free vs purchased vs used per mode.
+  const { data: entData, isLoading: entLoading, refetch: refetchEnt } = useQuery({
+    queryKey: ['dealer-entitlements', limitsDealer?._id],
+    queryFn: async () => (await adminLicenseAPI.getDealerEntitlements(limitsDealer._id)).data,
+    enabled: !!limitsDealer,
   });
-  const plans: any[] = plansData?.data || [];
-  const planNameById = new Map(plans.map((p: any) => [String(p._id), p.name]));
+
+  // Seed the per-mode slot inputs whenever entitlements (re)load.
+  useEffect(() => {
+    if (!entData?.modes) return;
+    setSlotInputs(Object.fromEntries(
+      GRANT_MODES.map((m) => [m, String(entData.modes.find((x: any) => x.mode === m)?.granted ?? 0)]),
+    ));
+  }, [entData]);
+
+  const handleApplySlots = async () => {
+    if (!limitsDealer) return;
+    const modeLimits = Object.fromEntries(
+      GRANT_MODES.map((m) => [m, Math.max(0, parseInt(slotInputs[m] || '0', 10) || 0)]),
+    );
+    setApplyingSlots(true);
+    try {
+      await adminLicenseAPI.setModeLimits(limitsDealer._id, modeLimits);
+      refetchEnt();
+      loadDealers();
+    } catch (e: any) {
+      setError(e?.response?.data?.error || 'Failed to set limits');
+    } finally {
+      setApplyingSlots(false);
+    }
+  };
 
   // Dealer activity log — audit entries by the dealer + their sub-users.
   const { data: activityData, isLoading: activityLoading } = useQuery({
@@ -96,9 +111,6 @@ export const AdminDealers = () => {
       businessName: dealer.businessName || '',
       phone: dealer.phone || '',
       city: dealer.city || '',
-      userLimit: String(dealer.userLimit ?? 0),
-      modeLimits: modeLimitsToStrings(dealer.modeLimits),
-      planId: dealer.planId ? String(dealer.planId) : '',
     });
     setLogoFile(null);
     setError('');
@@ -114,8 +126,6 @@ export const AdminDealers = () => {
         businessName: form.businessName,
         phone: form.phone,
         city: form.city,
-        userLimit: parseInt(form.userLimit, 10) || 0,
-        modeLimits: Object.fromEntries(MODES.map((m) => [m, parseInt(form.modeLimits[m], 10) || 0])),
       };
       if (form.password) payload.password = form.password;
 
@@ -132,12 +142,6 @@ export const AdminDealers = () => {
       // Logo upload is a separate endpoint (multipart).
       if (logoFile && dealerId) {
         await brandingAPI.uploadUserLogo(String(dealerId), logoFile);
-      }
-
-      // Plan assignment copies the plan's limits onto the dealer — separate
-      // endpoint so the audit trail records which plan was applied.
-      if (form.planId && dealerId && form.planId !== (editing?.planId ? String(editing.planId) : '')) {
-        await planAPI.assignPlan(form.planId, String(dealerId));
       }
 
       setShowForm(false);
@@ -188,20 +192,20 @@ export const AdminDealers = () => {
   };
 
   return (
-    <div className="p-6">
-      <div className="flex items-center justify-between mb-6">
+    <div className="p-1.5 sm:p-2 md:p-3 w-full">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-3 sm:mb-4 md:mb-6 gap-2 sm:gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
-            <Store className="w-6 h-6" /> Dealers
+          <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-gray-900 flex items-center gap-2">
+            <Store className="w-5 h-5 sm:w-6 sm:h-6" /> Dealers
           </h1>
-          <p className="text-gray-600 mt-1">Dealer (sub-admin) accounts with device & customer limits.</p>
+          <p className="text-gray-600 mt-1 text-xs sm:text-sm">Dealer (sub-admin) accounts with device & customer limits.</p>
         </div>
-        <Button onClick={openCreate}>
-          <Plus className="w-4 h-4 mr-2" /> Add Dealer
+        <Button onClick={openCreate} className="w-full sm:w-auto text-xs sm:text-sm">
+          <Plus className="w-3 h-3 sm:w-4 sm:h-4 mr-1 sm:mr-2" /> Add Dealer
         </Button>
       </div>
 
-      <div className="relative mb-4 max-w-md">
+      <div className="relative mb-3 sm:mb-4 max-w-md">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
         <input
           type="text"
@@ -220,14 +224,12 @@ export const AdminDealers = () => {
         <Card><CardContent className="p-8 text-center text-gray-500">No dealers yet. Create your first dealer account.</CardContent></Card>
       ) : (
         <Card>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-sm min-w-[720px]">
               <thead className="bg-gray-50 text-gray-600">
                 <tr>
                   <th className="text-left px-5 py-3 font-medium">Dealer</th>
                   <th className="text-left px-5 py-3 font-medium">Contact</th>
-                  <th className="text-left px-5 py-3 font-medium">Customer Limit</th>
-                  <th className="text-left px-5 py-3 font-medium">Mode Limits</th>
                   <th className="text-left px-5 py-3 font-medium">Logo</th>
                   <th className="text-right px-5 py-3 font-medium">Actions</th>
                 </tr>
@@ -243,21 +245,9 @@ export const AdminDealers = () => {
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">SUSPENDED</span>
                         )}
                       </div>
-                      {d.planId && planNameById.get(String(d.planId)) && (
-                        <div className="text-[11px] text-blue-600 mt-0.5">Plan: {planNameById.get(String(d.planId))}</div>
-                      )}
+                      <div className="text-[11px] text-gray-400 mt-0.5">{d.tier ? `Tier: ${d.tier}` : ''}</div>
                     </td>
                     <td className="px-5 py-3 text-gray-600">{d.email}{d.phone ? ` · ${d.phone}` : ''}{d.city ? ` · ${d.city}` : ''}</td>
-                    <td className="px-5 py-3">
-                      <span className="inline-flex items-center gap-1 text-gray-700">
-                        <Users className="w-4 h-4" /> {d.userLimit > 0 ? d.userLimit : 'Unlimited'}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3">
-                      <span className="text-xs text-gray-600 font-mono" title="lan / cloud / multi / usb / adminOnly device caps (0 = none)">
-                        {modeLimitsSummary(d.modeLimits)}
-                      </span>
-                    </td>
                     <td className="px-5 py-3">
                       {d.logoUrl ? (
                         <span className="inline-flex items-center rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
@@ -280,15 +270,23 @@ export const AdminDealers = () => {
                         <Button
                           size="sm"
                           variant="secondary"
+                          onClick={() => setLimitsDealer(d)}
+                          title="Manage mode limits & entitlements"
+                        >
+                          <SlidersHorizontal className="w-4 h-4" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
                           onClick={() => { setActivityDealer(d); setActivityPage(1); }}
                           title="View dealer activity log"
                         >
                           <History className="w-4 h-4" />
                         </Button>
-                        <Button size="sm" variant="secondary" onClick={() => openEdit(d)}>
+                        <Button size="sm" variant="secondary" onClick={() => openEdit(d)} title="Edit dealer details">
                           <Pencil className="w-4 h-4" />
                         </Button>
-                        <Button size="sm" variant="danger" onClick={() => setDeleteTarget(d)}>
+                        <Button size="sm" variant="danger" onClick={() => setDeleteTarget(d)} title="Delete dealer and all their data">
                           <Trash2 className="w-4 h-4" />
                         </Button>
                       </div>
@@ -297,6 +295,47 @@ export const AdminDealers = () => {
                 ))}
               </tbody>
             </table>
+          </div>
+
+          {/* Mobile card list */}
+          <div className="md:hidden divide-y divide-gray-100">
+            {dealers.map((d: any) => (
+              <div key={d._id} className="p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-medium text-gray-900 flex items-center gap-2 flex-wrap">
+                      <Store className="w-4 h-4 text-gray-400 flex-shrink-0" />
+                      <span className="truncate">{d.businessName || d.email}</span>
+                      {d.suspended && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">SUSPENDED</span>
+                      )}
+                    </div>
+                    {d.tier && <div className="text-[11px] text-gray-400 mt-0.5">Tier: {d.tier}</div>}
+                    <div className="text-xs text-gray-600 mt-1 break-words">{d.email}{d.phone ? ` · ${d.phone}` : ''}{d.city ? ` · ${d.city}` : ''}</div>
+                  </div>
+                  {d.logoUrl && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-medium whitespace-nowrap">Logo</span>
+                  )}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" variant={d.suspended ? 'secondary' : 'warning'} onClick={() => setSuspendTarget(d)} title={d.suspended ? 'Unsuspend dealer' : 'Suspend dealer (blocks login + deactivates devices)'}>
+                    {d.suspended ? <CheckCircle className="w-4 h-4" /> : <Ban className="w-4 h-4" />}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setLimitsDealer(d)} title="Manage granted slots & entitlements">
+                    <SlidersHorizontal className="w-4 h-4" />
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => { setActivityDealer(d); setActivityPage(1); }} title="View dealer activity log">
+                    <History className="w-4 h-4" />
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => openEdit(d)} title="Edit dealer details">
+                    <Pencil className="w-4 h-4" />
+                  </Button>
+                  <Button size="sm" variant="danger" onClick={() => setDeleteTarget(d)} title="Delete dealer and all their data">
+                    <Trash2 className="w-4 h-4" />
+                  </Button>
+                </div>
+              </div>
+            ))}
           </div>
         </Card>
       )}
@@ -312,7 +351,7 @@ export const AdminDealers = () => {
       {/* Create / Edit modal */}
       {showForm && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/50">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-4 sm:p-6 max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-semibold text-gray-900 mb-4">
               {editing ? 'Edit Dealer' : 'Add Dealer'}
             </h3>
@@ -326,65 +365,10 @@ export const AdminDealers = () => {
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
                 showPasswordToggle
               />
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Input label="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
                 <Input label="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <Input
-                  label="Customer Limit (0 = unlimited)"
-                  type="number"
-                  min={0}
-                  value={form.userLimit}
-                  onChange={(e) => setForm({ ...form, userLimit: e.target.value })}
-                />
-              </div>
-
-              {plans.length > 0 && (
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Plan Template</label>
-                  <select
-                    value={form.planId}
-                    onChange={(e) => {
-                      const planId = e.target.value;
-                      const plan = plans.find((p: any) => String(p._id) === planId);
-                      // Auto-fill the mode device limits from the plan so the
-                      // admin sees exactly what will be applied on save.
-                      setForm({
-                        ...form,
-                        planId,
-                        ...(plan?.modeLimits ? { modeLimits: modeLimitsToStrings(plan.modeLimits) } : {}),
-                      });
-                    }}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="">— Custom limits (no plan) —</option>
-                    {plans.map((p: any) => (
-                      <option key={p._id} value={String(p._id)}>{p.name}</option>
-                    ))}
-                  </select>
-                  <p className="text-xs text-gray-400 mt-1">Applying a plan overwrites device/customer/mode limits with the plan's values.</p>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">Mode Device Limits (0 = none)</label>
-                <div className="grid grid-cols-5 gap-2">
-                  {MODES.map((m) => (
-                    <div key={m}>
-                      <label className="block text-[11px] text-gray-500 mb-0.5 capitalize">{m === 'adminOnly' ? 'Admin Only' : m}</label>
-                      <Input
-                        type="number"
-                        min={0}
-                        value={form.modeLimits[m]}
-                        onChange={(e) => setForm({ ...form, modeLimits: { ...form.modeLimits, [m]: e.target.value } })}
-                      />
-                    </div>
-                  ))}
-                </div>
-                <p className="text-xs text-gray-400 mt-1">Max devices the dealer can have per mode across all customer accounts.</p>
-              </div>
-
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">Dealer Logo</label>
                 <div className="flex items-center gap-3">
@@ -419,21 +403,93 @@ export const AdminDealers = () => {
         </div>
       )}
 
+      {/* Manage Limits drawer */}
+      {limitsDealer && (
+        <div className="fixed inset-0 z-[90] flex justify-end bg-black/50">
+          <div className="bg-white w-full max-w-md h-full overflow-y-auto p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+                <SlidersHorizontal className="w-5 h-5" /> Limits — {limitsDealer.businessName || limitsDealer.email}
+              </h3>
+              <Button variant="secondary" size="sm" onClick={() => setLimitsDealer(null)}>Close</Button>
+            </div>
+
+            {entLoading ? <div className="text-gray-500">Loading...</div> : entData && (
+              <>
+                <div className="mb-4 p-3 bg-gray-50 rounded-lg text-sm">
+                  <div className="flex justify-between"><span className="text-gray-600">Tier</span><span className="font-semibold">{entData.tier}</span></div>
+                  <div className="flex justify-between"><span className="text-gray-600">Purchased licenses</span><span className="font-semibold">{entData.progress?.licenseCount || 0}</span></div>
+                  {entData.progress?.nextTier && (
+                    <div className="text-xs text-gray-500 mt-1">{entData.progress.nextTier.needed} more → {entData.progress.nextTier.label}</div>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto">
+                <table className="w-full text-sm mb-4 min-w-[420px]">
+                  <thead className="bg-gray-50 text-gray-600">
+                    <tr>
+                      <th className="text-left px-3 py-2 font-medium">Mode</th>
+                      <th className="text-right px-3 py-2 font-medium">Used</th>
+                      <th className="text-right px-3 py-2 font-medium">Granted</th>
+                      <th className="text-right px-3 py-2 font-medium">Purchased</th>
+                      <th className="text-right px-3 py-2 font-medium">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {(entData.modes || []).map((m: any) => (
+                      <tr key={m.mode}>
+                        <td className="px-3 py-2 font-medium">{MODE_LABELS[m.mode as ModeKey] || m.mode}</td>
+                        <td className="px-3 py-2 text-right">{m.used}</td>
+                        <td className="px-3 py-2 text-right text-gray-500">{m.granted ?? 0}</td>
+                        <td className="px-3 py-2 text-right text-blue-600">{m.purchased}</td>
+                        <td className="px-3 py-2 text-right font-semibold">{m.effectiveLimit}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                </div>
+
+                <div className="border-t pt-4">
+                  <h4 className="font-medium text-gray-900 mb-2">Set Granted Slots (absolute per mode)</h4>
+                  <p className="text-xs text-gray-400 mb-2">Target number of admin-granted licenses per mode. Increases create grant licenses directly (no order); decreases revoke unused grants. One Apply updates all modes.</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+                    {GRANT_MODES.map((m) => (
+                      <div key={m}>
+                        <label className="block text-[11px] text-gray-500 mb-0.5">{MODE_LABELS[m]}</label>
+                        <Input
+                          type="number"
+                          min={0}
+                          value={slotInputs[m] ?? '0'}
+                          onChange={(e) => setSlotInputs({ ...slotInputs, [m]: e.target.value })}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <Button size="sm" onClick={handleApplySlots} disabled={applyingSlots}>
+                    {applyingSlots ? 'Applying…' : 'Apply'}
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Dealer activity log modal */}
       {activityDealer && (
         <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/50">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl p-6 max-h-[90vh] flex flex-col">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl p-4 sm:p-6 max-h-[90vh] flex flex-col">
             <h3 className="text-lg font-semibold text-gray-900 mb-1 flex items-center gap-2">
               <History className="w-5 h-5" /> Activity — {activityDealer.businessName || activityDealer.email}
             </h3>
             <p className="text-xs text-gray-500 mb-3">Audit trail for this dealer and their sub-users (last 90 days).</p>
-            <div className="flex-1 overflow-y-auto border border-gray-200 rounded-lg">
+            <div className="flex-1 overflow-auto border border-gray-200 rounded-lg">
               {activityLoading ? (
                 <div className="p-4 text-sm text-gray-500 text-center">Loading...</div>
               ) : (activityData?.data || []).length === 0 ? (
                 <div className="p-4 text-sm text-gray-500 text-center">No activity recorded</div>
               ) : (
-                <table className="w-full text-xs">
+                <table className="w-full text-xs min-w-[480px]">
                   <thead className="bg-gray-50 text-gray-500 sticky top-0">
                     <tr>
                       <th className="text-left px-3 py-2 font-medium">Time</th>

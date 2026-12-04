@@ -4,7 +4,7 @@ import { DeviceInfo } from 'react-native-device-info';
 import { NativeModules } from 'react-native';
 import RNFS from 'react-native-fs';
 import { DEFAULT_TEST_CLOUD_API_URL } from './cloudRuntimeConfig';
-import { applyDeviceModePayload, getReportedCurrentMode } from './deviceModeService';
+import { applyDeviceModePayload } from './deviceModeService';
 
 const CLOUD_MODE_KEY = '@signage_cloud_mode';
 const CLOUD_API_URL_KEY = '@signage_cloud_api_url';
@@ -57,7 +57,18 @@ class CloudService {
       managedActive = !!cached && cached.exists !== false && cached.activated === true;
     } catch { managedActive = false; }
     const enabled = appMode === 'cloudMode' || managedActive || (appMode == null && enabledFlag === 'true');
-    const apiUrl = DEFAULT_TEST_CLOUD_API_URL.replace(/\/+$/, '');
+    // BYOS devices route all cloud traffic to the customer's own server.
+    // The URL arrives via the device mode record (heartbeat/activation);
+    // fall back to the compiled-in default for managed cloud.
+    let byosUrl: string | null = null;
+    try {
+      const modeRaw = await AsyncStorage.getItem('@device_mode_info_v1');
+      const modeInfo = modeRaw ? JSON.parse(modeRaw) : null;
+      if (modeInfo?.mode === 'cloudByos' && typeof modeInfo?.cloudServerUrl === 'string' && modeInfo.cloudServerUrl) {
+        byosUrl = modeInfo.cloudServerUrl.replace(/\/+$/, '');
+      }
+    } catch { byosUrl = null; }
+    const apiUrl = (byosUrl || DEFAULT_TEST_CLOUD_API_URL).replace(/\/+$/, '');
     // Always resolve through getOrCreateDeviceId so a stale cached id can
     // never override the native ANDROID_ID.
     const deviceId = await this.getOrCreateDeviceId();
@@ -254,9 +265,6 @@ class CloudService {
         AsyncStorage.getItem('@cloud_device_config'),
       ]);
       const configVersion = cachedConfig ? Number(configVersionText || 0) : -1;
-      // Multi-mode devices report which screen is active so the CMS toggle
-      // and the TV remote stay in sync.
-      const currentMode = await getReportedCurrentMode();
 
       const heartbeatData: HeartbeatData = {
         deviceId: this.config.deviceId,
@@ -278,7 +286,6 @@ class CloudService {
         body: JSON.stringify({
           ...heartbeatData,
           deviceName: deviceName || 'TV Device',
-          ...(currentMode ? { currentMode } : {}),
           fingerprint: await this.getDeviceFingerprint(),
         }),
       });
@@ -287,8 +294,8 @@ class CloudService {
         const data = await response.json();
         this.handleExpiryPayload(data);
         // Only newer config versions are returned by the backend.
-        // Multi-mode devices on the LAN screen still need mode/emergency
-        // sync below, so skip only the config apply — not the whole response.
+        // LAN-screen devices still need mode/emergency sync below, so skip
+        // only the config apply — not the whole response.
         if (data.config && (await getAppMode()) === 'cloudMode') {
           console.log('=== CLOUD SERVICE: Received config from heartbeat ===');
           // Do NOT store the config version here. The version is only acked
@@ -307,7 +314,7 @@ class CloudService {
 
         // Mode fields ride on every heartbeat so a TV that missed the socket
         // push still converges to the admin-assigned mode.
-        if (data.mode || data.currentMode) {
+        if (data.mode) {
           const eventEmitter = require('../utils/EventEmitter').default;
           void applyDeviceModePayload(data).then((info) => {
             if (info) eventEmitter.emit('device:mode_changed', info);

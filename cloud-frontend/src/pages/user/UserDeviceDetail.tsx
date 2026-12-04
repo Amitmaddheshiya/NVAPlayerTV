@@ -7,6 +7,7 @@ import { normalizeCloudOrientation } from '../../components/CloudOrientationPick
 import { normalizeCloudGridRatio } from '../../components/CloudSectionRatioControl';
 import { CloudConfigEditor, getCloudSectionCount } from '../../components/CloudConfigEditor';
 import { EmergencyAlertBox } from '../../components/EmergencyAlertBox';
+import { DeviceLicenseCard } from '../../components/DeviceLicenseCard';
 import { ArrowLeft, Save, CheckCircle2, XCircle, AlertTriangle, Info, X, History, RotateCcw, CalendarClock } from 'lucide-react';
 import { formatStorageBytes, getInsufficientStorageDevices } from '../../utils/configCacheStorage';
 import { areaBasePath, getUserArea, readStoredUser } from '../../utils/userArea';
@@ -462,6 +463,8 @@ export const UserDeviceDetail = () => {
                   </div>
                 </CardContent>
               </Card>
+
+              <DeviceLicenseCard deviceId={deviceId!} device={device} onChanged={() => { void loadDevice(); }} />
 
               <EmergencyAlertBox
                 mode="device"

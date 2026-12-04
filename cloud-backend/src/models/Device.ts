@@ -10,11 +10,9 @@ export interface IDevice extends Document {
   lastSeen: Date;
   appVersion: string;
   activated: boolean;
-  // Assigned player mode: 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly'.
-  // 'multi' devices also carry currentMode ('lan' | 'cloud') which is the
-  // default screen and the user-toggleable selection.
-  mode: 'lan' | 'cloud' | 'multi' | 'usb' | 'adminOnly';
-  currentMode: 'lan' | 'cloud';
+  // Assigned player mode: 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly'.
+  // 'cloudByos' devices route cloud traffic to device.cloudServerUrl.
+  mode: 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly';
   storage: {
     used: number;
     total: number;
@@ -89,6 +87,13 @@ export interface IDevice extends Document {
   graceEndsAt?: Date | null;
   graceDays?: number;
   deactivatedReason?: 'expired' | 'manual' | 'suspended' | 'fingerprint_mismatch' | null;
+  // BYOS only: customer's own CMS/cloud server URL. APK routes all cloud
+  // traffic here instead of the compiled-in default.
+  cloudServerUrl?: string;
+  // License entitlement: which license this device consumes (null = free
+  // pool / comp / adminOnly). licenseSource records why it is allowed.
+  licenseId?: Types.ObjectId;
+  licenseSource?: 'free' | 'purchased' | 'comp' | 'adminOnly' | null;
   // Optional device secret: when set, the public activation endpoint only
   // issues device tokens to callers that also present the secret. Stored as
   // a SHA-256 hash — the plaintext is shown once at generation time.
@@ -117,8 +122,10 @@ const DeviceSchema = new Schema<IDevice>(
     lastSeen: { type: Date, default: Date.now },
     appVersion: { type: String, default: '1.0.0' },
     activated: { type: Boolean, default: false },
-    mode: { type: String, enum: ['lan', 'cloud', 'multi', 'usb', 'adminOnly'], default: 'usb', index: true },
-    currentMode: { type: String, enum: ['lan', 'cloud'], default: 'cloud' },
+    mode: { type: String, enum: ['lan', 'cloud', 'cloudByos', 'usb', 'adminOnly'], default: 'usb', index: true },
+    cloudServerUrl: { type: String, trim: true },
+    licenseId: { type: Schema.Types.ObjectId, ref: 'License' },
+    licenseSource: { type: String, enum: ['free', 'purchased', 'comp', 'adminOnly', null], default: null },
     storage: {
       used: { type: Number, default: 0, min: 0 },
       total: { type: Number, default: 0, min: 0 },

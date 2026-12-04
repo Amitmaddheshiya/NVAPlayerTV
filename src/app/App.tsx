@@ -37,11 +37,13 @@ import {
   setEmbeddedRuntimeInfo,
   startEmbeddedCmsServer,
 } from "../services/embeddedCmsService";
-import {
-  activateDeviceWithKey,
-  hasLocalActivationForDevice,
-  readStoredLicense,
-} from "../services/licenseService";
+// [DEPRECATED] Legacy Vercel license flow — retired; activation is owned by
+// the cloud CMS device record. Kept for reference, not used.
+// import {
+//   activateDeviceWithKey,
+//   hasLocalActivationForDevice,
+//   readStoredLicense,
+// } from "../services/licenseService";
 import {
   getCacheSummary,
   clearPlaybackOverride,
@@ -92,7 +94,6 @@ import {
   isEmbeddedCmsAllowed,
   isUsbModeDevice,
   isUsbPlaybackAllowed,
-  type DeviceCurrentMode,
   type DeviceModeInfo,
 } from "../services/deviceModeService";
 import cloudService from "../services/cloudService";
@@ -909,7 +910,7 @@ export default function App() {
         if (!info) return;
         setDeviceModeInfo(info);
         // Follow the CMS-assigned screen: single modes enforce their screen,
-        // multi follows currentMode, adminOnly opens the admin surface.
+        // adminOnly opens the admin surface.
         const target = deviceModeInfoToAppMode(info);
         const current = await getAppMode();
         if (current !== target) await selectAppMode(target, false);
@@ -1160,8 +1161,8 @@ export default function App() {
   }, [deviceModeInfo]);
 
   // Keep the native embedded-CMS lock flag in sync with the device mode.
-  // Only lan/multi devices (and unmanaged legacy devices) expose the LAN
-  // CMS; usb/cloud/adminOnly devices must not serve it to the LAN. The
+  // Only lan devices (and unmanaged legacy devices) expose the LAN
+  // CMS; usb/cloud/cloudByos/adminOnly devices must not serve it to the LAN. The
   // flag flips the HTTP gate and LAN discovery instantly.
   useEffect(() => {
     deviceModeInfoRef.current = deviceModeInfo;
@@ -1396,15 +1397,15 @@ export default function App() {
 
   const selectAppMode = async (mode: AppMode, isManualChange = true) => {
     resettingModeRef.current = false;
-    // Manual switches are only allowed for multi-mode devices (lan<->cloud)
-    // and legacy devices without a CMS mode record. Enforcement calls
+    // Manual screen switches are disabled for every CMS-managed device —
+    // the assigned mode decides the screen. Only legacy devices without a
+    // CMS mode record may switch freely. Enforcement calls
     // (isManualChange=false) always pass through. Initial setup (appMode
     // still null) is exempt so first-time mode selection keeps working.
     if (isManualChange && appMode) {
       const info = deviceModeInfoRef.current;
       if (!info) return; // assignment unknown — do not switch blindly
-      if (info.exists !== false && info.mode !== 'multi') return;
-      if (info.mode === 'multi' && mode !== 'tvMode' && mode !== 'cloudMode') return;
+      if (info.exists !== false) return;
     }
     try {
       await saveAppMode(mode);
@@ -1418,29 +1419,11 @@ export default function App() {
     if (mode !== 'cloudMode') {
       clearPlaybackOverride('cloud-config');
     }
-    // Multi-mode local switch: keep currentMode in sync immediately so
-    // isUsbPlaybackAllowed() is accurate without waiting for the heartbeat.
-    // Switching to the cloud screen drops the USB source right away.
-    const modeInfo = deviceModeInfoRef.current;
-    if (modeInfo?.mode === 'multi') {
-      const nextCurrent: DeviceCurrentMode = mode === 'tvMode' ? 'lan' : 'cloud';
-      if (modeInfo.currentMode !== nextCurrent) {
-        const updated = { ...modeInfo, currentMode: nextCurrent, effectiveMode: nextCurrent };
-        deviceModeInfoRef.current = updated;
-        setDeviceModeInfo(updated);
-        if (nextCurrent === 'cloud') {
-          sourceManagerRef.current.onUsbState({
-            mounted: false, usbMounted: false, hasPlayableMedia: false,
-            mountPath: "", mountPaths: [], playlist: [],
-          });
-        }
-      }
-    }
     setMediaVersion((version) => version + 1);
     // Player initialization follows appMode and performs cache/config setup;
     // changing modes itself should not wait for network or storage work.
     // Heartbeat keeps running in every managed mode so the CMS always knows
-    // which screen the user picked (multi-mode currentMode sync).
+    // the device is alive.
   };
 
   const returnToModeSelection = useCallback(async () => {
@@ -1632,8 +1615,7 @@ export default function App() {
         // USB/storage playback gate — single source of truth in
         // deviceModeService.isUsbPlaybackAllowed:
         //   usb: always; lan: local hybrid (USB priority + CMS fallback);
-        //   multi: only while the TV is on the LAN screen; legacy: allowed;
-        //   cloud/adminOnly: never.
+        //   legacy: allowed; cloud/cloudByos/adminOnly: never.
         if (!isUsbPlaybackAllowed(deviceModeInfoRef.current)) {
           if (!mounted) return;
           sourceManagerRef.current.onUsbState({
@@ -2418,38 +2400,30 @@ export default function App() {
         deviceIdRef.current = deviceId || "unknown";
         if (!mounted) return;
         setLicenseDeviceId(deviceId || "unknown");
-        let storedLicense = { deviceId: "", licenseKey: "" };
-        let active = false;
 
-        for (let attempt = 0; attempt < LICENSE_INIT_RETRY_COUNT; attempt += 1) {
-          storedLicense = await readStoredLicense();
-          if (!mounted) return;
+        // [DEPRECATED — kept for reference, do not re-enable]
+        // Legacy Vercel license-key flow (licenseService.ts →
+        // nva-signageplayertv-licences.vercel.app) is retired. Activation is
+        // now owned solely by the cloud CMS device record (mode + activated
+        // flag, with purchased-license expiry synced onto the device).
+        // Old code, disabled:
+        //   let storedLicense = { deviceId: "", licenseKey: "" };
+        //   let active = false;
+        //   for (let attempt = 0; attempt < LICENSE_INIT_RETRY_COUNT; attempt += 1) {
+        //     storedLicense = await readStoredLicense();
+        //     if (storedLicense.licenseKey) setLicenseInput(storedLicense.licenseKey);
+        //     active = deviceId ? await hasLocalActivationForDevice(deviceId) : false;
+        //     if (active) break;
+        //     const hasStoredKeyForDevice = storedLicense.deviceId === deviceId && !!storedLicense.licenseKey;
+        //     if (hasStoredKeyForDevice) { active = true; break; }
+        //     if (attempt < LICENSE_INIT_RETRY_COUNT - 1) await wait(LICENSE_INIT_RETRY_DELAY_MS);
+        //   }
 
-          if (storedLicense.licenseKey) {
-            setLicenseInput(storedLicense.licenseKey);
-          }
-
-          active = deviceId ? await hasLocalActivationForDevice(deviceId) : false;
-          if (active) break;
-
-          const hasStoredKeyForDevice =
-            storedLicense.deviceId === deviceId && !!storedLicense.licenseKey;
-          if (hasStoredKeyForDevice) {
-            active = true;
-            break;
-          }
-
-          if (attempt < LICENSE_INIT_RETRY_COUNT - 1) {
-            await wait(LICENSE_INIT_RETRY_DELAY_MS);
-          }
-        }
-
-        // Cloud-managed devices (mode assigned + activated in the CMS) do not
-        // need the legacy LAN license key — the device record is the license.
+        // Cloud-managed devices (mode assigned + activated in the CMS) are
+        // licensed — the device record is the license. Covers first boot when
+        // the mode cache was still empty during this init pass.
         const managedModeInfo = await getCachedDeviceModeInfo();
-        if (managedModeInfo?.exists && managedModeInfo.activated) {
-          active = true;
-        }
+        const active = !!(managedModeInfo?.exists && managedModeInfo.activated);
 
         if (!mounted) return;
         setLicensed(!!active);
@@ -2518,19 +2492,20 @@ export default function App() {
     };
   }, [bootReady]);
 
-  const onActivateLicense = async () => {
-    if (licenseBusy) return;
-    setLicenseBusy(true);
-    const result = await activateDeviceWithKey(licenseDeviceId, licenseInput);
-    setLicenseBusy(false);
-    setLicenseStatus(result.message);
-    if (result.success) {
-      setLicenseInput(String(licenseInput || "").trim().toUpperCase());
-      setLicenseActivated(true);
-      setLicensed(true);
-      setReady(false);
-    }
-  };
+  // [DEPRECATED] Legacy license-key activation — no UI calls this anymore.
+  // const onActivateLicense = async () => {
+  //   if (licenseBusy) return;
+  //   setLicenseBusy(true);
+  //   const result = await activateDeviceWithKey(licenseDeviceId, licenseInput);
+  //   setLicenseBusy(false);
+  //   setLicenseStatus(result.message);
+  //   if (result.success) {
+  //     setLicenseInput(String(licenseInput || "").trim().toUpperCase());
+  //     setLicenseActivated(true);
+  //     setLicensed(true);
+  //     setReady(false);
+  //   }
+  // };
 
   // On TV devices, focus the key field as soon as the activation view becomes
   // available. This makes typing possible without an extra navigation step.
@@ -3817,7 +3792,7 @@ export default function App() {
               currentMode={appMode}
               deviceMode={deviceModeInfo?.exists === false ? undefined : deviceModeInfo?.mode}
               showAdminMode={false}
-              switchable={deviceModeInfo ? (deviceModeInfo.exists === false || deviceModeInfo.mode === 'multi') : false}
+              switchable={deviceModeInfo ? deviceModeInfo.exists === false : false}
               onSwitchMode={async (mode) => {
                 await selectAppMode(mode, true);
                 // Report the new screen to the CMS immediately (and make sure
@@ -4040,7 +4015,7 @@ export default function App() {
   };
 
   const refreshOfflineStorage = async () => {
-    // USB/storage scan is gated by the device mode (usb/lan/multi-lan/legacy
+    // USB/storage scan is gated by the device mode (usb/lan/legacy
     // allowed; cloud/adminOnly blocked) — same rule as the playback gate.
     if (!isUsbPlaybackAllowed(deviceModeInfoRef.current)) {
       return { count: 0, sourceName: "USB" };
@@ -4217,7 +4192,7 @@ export default function App() {
             currentMode={appMode}
             deviceMode={deviceModeInfo?.exists === false ? undefined : deviceModeInfo?.mode}
             showAdminMode={false}
-            switchable={deviceModeInfo ? (deviceModeInfo.exists === false || deviceModeInfo.mode === 'multi') : false}
+            switchable={deviceModeInfo ? deviceModeInfo.exists === false : false}
             onSwitchMode={async (mode) => {
               await selectAppMode(mode, true);
               cloudService.startHeartbeat();

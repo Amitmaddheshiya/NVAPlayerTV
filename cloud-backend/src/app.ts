@@ -17,7 +17,8 @@ import groupRoutes from './routes/group.routes';
 import userRoutes from './routes/user.routes';
 import globalConfigRoutes from './routes/globalConfig.routes';
 import dealerRoutes from './routes/dealer.routes';
-import planRoutes from './routes/plan.routes';
+import dealerLicenseRoutes from './routes/dealerLicense.routes';
+import adminLicenseRoutes from './routes/adminLicense.routes';
 import auditRoutes from './routes/audit.routes';
 import { serveBranding } from './controllers/branding.controller';
 
@@ -85,7 +86,8 @@ app.use('/api/groups', groupRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/config', globalConfigRoutes);
 app.use('/api/dealer', dealerRoutes);
-app.use('/api/plans', planRoutes);
+app.use('/api/dealer', dealerLicenseRoutes);
+app.use('/api/admin', adminLicenseRoutes);
 app.use('/api/audit-logs', auditRoutes);
 
 // Public branding assets (CMS logos) — no auth so plain <img> tags work.
@@ -94,6 +96,19 @@ app.get('/api/branding/:key', serveBranding);
 // Health check
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date() });
+});
+
+// API health with real DB status — used by the admin dashboard System
+// Health card. Public but exposes only readiness booleans, no data.
+app.get('/api/health', async (req, res) => {
+  const mongoose = (await import('mongoose')).default;
+  const state = mongoose.connection.readyState; // 1 = connected
+  res.status(state === 1 ? 200 : 503).json({
+    status: state === 1 ? 'ok' : 'degraded',
+    db: state === 1 ? 'connected' : 'disconnected',
+    uptimeSeconds: Math.floor(process.uptime()),
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // Error handling
