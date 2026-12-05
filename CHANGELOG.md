@@ -2,6 +2,130 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-05 (Audit Round 2) — Device-auth caching + write/read reduction
+
+- **`verifyDeviceToken` uses the 30s device-active cache** — every
+  heartbeat, health report, sync-status post, cloud-config fetch and
+  socket connect used to cost one Mongo `findOne`. Now hits
+  `fileauth:deviceactive` first (same cache file-access already used).
+  All deactivation paths invalidate it: updateDevice, updateDeviceMode,
+  deleteDevice, suspend/unsuspend, account purge, expiry sweep, and all
+  three license deactivation paths (revoke, order refund, license sweep).
+- **TV activation poll relaxed 60s → 5min** for activated devices —
+  socket push remains the primary deactivation channel; the poll is only
+  a fallback (~667 → ~133 DB reads/sec at 40k devices).
+- **Dead `cacheInfo.cachedMedia`/`totalCacheSize` removed** — duplicated
+  `config.sections` media URLs on every config save, never read by CMS,
+  TV or any decision path. Writes stopped in device/group/schedule/user
+  paths; boot migration `$unset`s legacy fields.
+- **License issuance batched** — `generateLicensesForOrder` and
+  `grantModeLicenses` now use one `insertMany` (was N sequential
+  `create`s — a 500-license order confirm cost 500 round-trips);
+  `revokeUnusedGrantLicenses` uses one `updateMany`.
+- **3 redundant Device indexes dropped** (`status_1`,
+  `assignedUserId_1`, `assignedUserId_1_status_1`) — covered by compound
+  indexes; less write amplification on every heartbeat. Boot migration
+  drops them on existing deployments.
+- **Socket disconnect no longer flushes `devices:*` cache** — every
+  disconnect used to invalidate every user's device-list cache; 60s TTL
+  already bounds staleness.
+- **`modeExpiryDays` lookups use cached `getConfig()`** (was uncached
+  `findOne().lean()` on device create + mode change).
+- **`playback-ok` health report skips its extra read** when no fileName
+  is sent (unset of a missing field is a no-op; 404 still handled by the
+  update itself).
+- **Group media-assignment reconciliation batched** — 2 queries + 1
+  `bulkWrite` (was 2 queries + 2 updates per device).
+- **CMS device-sync polling relaxed 10s → 30s** on device detail and
+  group configure pages (read-only; socket covers realtime).
+
+## 2026-12-04 (Audit P3) — Caching + batching polish
+
+- **`GlobalConfig.getConfig()` 30s in-memory cache** — it ran a Mongo
+  findOne on every quota check, upload and config read. Cached doc is
+  the same mongoose instance callers mutate+save, so writes stay
+  consistent.
+- **`getUsers` dealer-ID set cached 60s** (`users:dealerIds`) — was a
+  full dealer scan per uncached request; flushed by existing `users:*`
+  invalidations.
+- **Dealer tier double-count removed** — `getDealerProducts` /
+  `getDealerEntitlements` called `getDealerTier` + `getTierProgress`
+  (two `countValidLicenses` aggregations); now reuse `progress.tier`.
+- **`sweepExpiredLicenses` batched** — one license `updateMany` + one
+  device `updateMany` + one quota invalidation (was per-license
+  save + per-device updateOne).
+- **`createOrder` duplicate-key retry** — `nextOrderNo`'s
+  check-then-insert could race a concurrent order → 500; now retries
+  with a fresh orderNo (3 attempts).
+- **File-access user lookup cached 15s** — every media range request
+  (CMS video preview) hit `User.findById`; now cached per user.
+
+## 2026-12-04 (Audit P2) — Missing audit coverage + group audit fan-out
+
+- **New audit actions** (AuditLog enum, backward-compatible):
+  `schedule_create/update/delete`, `update_device`, `config_update`;
+  new targetTypes `schedule`, `config`.
+- **Schedule template CRUD** now audited (name, target, mode, enabled).
+- **Product CRUD** now audited (sku/name/mode/mrp) — enum actions existed
+  but were never emitted.
+- **GlobalConfig update** now audited (fields changed + new values).
+- **`updateDevice`** now audits mode/expiry-plan/grace/activation changes
+  (previously only assignment changes were logged).
+- **`updateDeviceMode`** now audited (previousMode → newMode).
+- **`cancelOrder`** now audited (`cancel_order` action existed, unused).
+- **`configureGroup` audit fan-out removed** — was one `configure_device`
+  entry PER DEVICE (100-device group = 100 docs); now ONE group-level
+  entry with applied/failed device counts.
+
+## 2026-12-04 (Audit P1) — Device-list scan, cache thrash, refund batching
+
+- **`GET /devices` health/expiry summaries** now cached under a
+  filter-only key (`devices:health:*`, 60s) — paginated variants of the
+  same filter reuse one summary instead of re-fetching every matching
+  device document per request. Still invalidated by `devices:*` wipes.
+- **Offline + expiry sweeps no longer wipe `devices:*`** — every offline
+  event flushed the entire device-list cache for all users; the 60s list
+  TTL already bounds status staleness (same rule as heartbeat).
+- **`revokeOrderLicenses` batched** — refund of a large order ran
+  N×(license save + device updateOne + tier recount + cache wipe).
+  Now: one license `updateMany`, one device `updateMany`, one tier
+  refresh per owner, one quota invalidation. Same end state.
+
+## 2026-12-04 (Audit fixes) — License leak + unassign persistence
+
+- **`createDevice` license-mandatory invariant** — a device created with
+  `activated=true` was saved BEFORE the license claim/comp attempt; a
+  failed claim left an activated, license-less device that played for
+  free and never hit the expiry sweep. Now deactivates the device when
+  no license ends up bound (adminOnly exempt, same as before).
+- **`purgeUserAccount` license release** — deleting a user/dealer left
+  bound licenses `active` on unassigned devices (paid slots leaked,
+  devices kept playing). Now releases the license back to its owner's
+  pool (comp → revoked `owner-deleted`, purchased → `unused`), clears
+  the device binding, deactivates the device, revokes its sockets, and
+  refreshes dealer tiers once per affected owner. License-less devices
+  (adminOnly/legacy expiry plans) are untouched.
+- **Unassign persistence** — `Device.updateMany({ assignedUserId: undefined })`
+  in `purgeUserAccount` and `assignDevices` could be silently dropped by
+  the driver; switched to `$unset` so unassignment always persists.
+
+## 2026-12-04 (Phase 11) — Dashboard depth: orders, licenses, suspended, sub-users
+
+- **Admin dashboard** — new stat cards: Pending Orders (click → orders),
+  Suspended accounts (click → users); new "License Pool" card
+  (total/unused/active/expired+revoked). Stats grid now 6 cards.
+- **`GET /admin/licenses`** returns `statusCounts` aggregation (same
+  shape as dealer endpoint) — powers the License Pool card.
+- **`GET /users`** supports `suspended=true|false` filter (admin only,
+  included in cache key) — powers the Suspended card.
+- **Dealer dashboard** — "Pending Orders" card (click → orders) +
+  "Recent Orders" card (last 5: orderNo, items, amount, status).
+- **`GET /users/me`** returns `usage.subUsers {used, limit}` — User
+  dashboard "Your Plan & Usage" gains a Sub-users tile (7 tiles,
+  responsive grid).
+- Fixed pre-existing syntax error: duplicated catch block at end of
+  `user.controller.ts`.
+
 ## 2026-12-04 (Phase 10) — Dashboard gaps wired end-to-end
 
 - **Dealer dashboard** — new "Customer Accounts" card (`used/limit` from

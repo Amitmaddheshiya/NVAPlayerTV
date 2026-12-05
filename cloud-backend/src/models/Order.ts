@@ -57,12 +57,14 @@ const OrderItemSchema = new Schema<IOrderItem>(
 const OrderSchema = new Schema<IOrder>(
   {
     orderNo: { type: String, required: true, unique: true, index: true },
-    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    // No field-level index on buyerId/status — the compound indexes below
+    // ({buyerId,status} and {status,createdAt}) already cover those prefixes.
+    buyerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     buyerRole: { type: String, enum: ['dealer', 'user', 'admin'], required: true },
     items: { type: [OrderItemSchema], required: true },
     totalAmount: { type: Number, required: true, min: 0 },
     currency: { type: String, default: 'INR' },
-    status: { type: String, enum: ['pending', 'paid', 'refunded', 'cancelled'], default: 'pending', index: true },
+    status: { type: String, enum: ['pending', 'paid', 'refunded', 'cancelled'], default: 'pending' },
     paymentRef: { type: String, trim: true },
     paidAt: { type: Date, default: null },
     paidBy: { type: Schema.Types.ObjectId, ref: 'User' },

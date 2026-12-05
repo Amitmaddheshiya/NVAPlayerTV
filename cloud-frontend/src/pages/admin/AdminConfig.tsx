@@ -27,7 +27,6 @@ export const AdminConfig = () => {
     apkVersion: '1.0.0',
     apkUrl: '',
     logoUrl: '',
-    modeExpiryDays: { lan: 0, cloud: 0, cloudByos: 0, usb: 0, adminOnly: 0 },
   });
   const [alertState, setAlertState] = useState<{
     isOpen: boolean;
@@ -348,35 +347,6 @@ export const AdminConfig = () => {
                   Purge deleted-in-use files after N days
                 </p>
               </div>
-              </div>
-
-              {/* Per-mode auto-expiry — applied on device create/mode change when no manual expiry is set */}
-              <div className="pt-2 border-t">
-                <label className="block text-[10px] sm:text-xs font-medium text-gray-700 mb-1">
-                  Device Auto-Expiry (days per mode, 0 = never)
-                </label>
-                <div className="grid grid-cols-5 gap-2">
-                  {(['lan', 'cloud', 'cloudByos', 'usb', 'adminOnly'] as const).map((m) => (
-                    <div key={m}>
-                      <label className="block text-[10px] text-gray-500 mb-0.5 capitalize">{m === 'adminOnly' ? 'Admin Only' : m === 'cloudByos' ? 'Cloud BYOS' : m}</label>
-                      <Input
-                        type="number"
-                        min={0}
-                        value={config.modeExpiryDays?.[m] ?? 0}
-                        onChange={(e) =>
-                          setConfig({
-                            ...config,
-                            modeExpiryDays: { ...(config.modeExpiryDays || { lan: 0, cloud: 0, cloudByos: 0, usb: 0, adminOnly: 0 }), [m]: parseInt(e.target.value) || 0 },
-                          })
-                        }
-                        className="text-xs sm:text-sm"
-                      />
-                    </div>
-                  ))}
-                </div>
-                <p className="text-[10px] text-gray-400 mt-0.5">
-                  Devices created or switched into a mode without a manual expiry get expiresAt = today + N days.
-                </p>
               </div>
 
               <div className="pt-2 border-t flex items-center gap-2">

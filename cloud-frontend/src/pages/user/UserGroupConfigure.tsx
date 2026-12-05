@@ -152,7 +152,7 @@ export const UserGroupConfigure = ({ basePath }: { basePath?: string } = {}) => 
       }));
     };
     void refreshDeviceSync();
-    const timer = window.setInterval(refreshDeviceSync, 10_000);
+    const timer = window.setInterval(refreshDeviceSync, 30_000);
     return () => {
       active = false;
       window.clearInterval(timer);

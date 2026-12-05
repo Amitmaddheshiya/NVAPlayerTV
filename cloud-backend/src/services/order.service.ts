@@ -49,27 +49,36 @@ export async function createOrder(input: CreateOrderInput): Promise<{ order?: IO
   const quote = await getPriceQuote(input.buyerId, input.buyerRole, input.items, totalQty);
   if ('error' in quote) return { error: quote.error };
 
-  const orderNo = await nextOrderNo();
-  const order = await Order.create({
-    orderNo,
-    buyerId: input.buyerId,
-    buyerRole: input.buyerRole,
-    items: quote.quotes.map((q) => ({
-      productSku: q.product.sku,
-      qty: q.qty,
-      unitPrice: q.unitPrice,
-      mode: q.product.mode,
-      discountPct: q.discountPct,
-      tierAtPurchase: q.tier,
-    })),
-    totalAmount: quote.total,
-    currency: 'INR',
-    status: 'pending',
-    paymentRef: input.paymentRef ? String(input.paymentRef).trim().slice(0, 120) : undefined,
-    createdBy: input.buyerId,
-  });
+  // orderNo has a unique index; nextOrderNo's check-then-insert can still
+  // race a concurrent order — retry with a fresh number on duplicate key.
+  let order: IOrder | null = null;
+  for (let attempt = 0; attempt < 3 && !order; attempt++) {
+    const orderNo = await nextOrderNo();
+    try {
+      order = await Order.create({
+        orderNo,
+        buyerId: input.buyerId,
+        buyerRole: input.buyerRole,
+        items: quote.quotes.map((q) => ({
+          productSku: q.product.sku,
+          qty: q.qty,
+          unitPrice: q.unitPrice,
+          mode: q.product.mode,
+          discountPct: q.discountPct,
+          tierAtPurchase: q.tier,
+        })),
+        totalAmount: quote.total,
+        currency: 'INR',
+        status: 'pending',
+        paymentRef: input.paymentRef ? String(input.paymentRef).trim().slice(0, 120) : undefined,
+        createdBy: input.buyerId,
+      });
+    } catch (err: any) {
+      if (err?.code !== 11000 || attempt === 2) throw err;
+    }
+  }
 
-  return { order };
+  return { order: order! };
 }
 
 /**
@@ -146,5 +155,12 @@ export async function cancelOrder(orderId: string, buyerId: string): Promise<{ o
   if (order.status !== 'pending') return { ok: false, error: `Order is already ${order.status}` };
   order.status = 'cancelled';
   await order.save();
+  await AuditLog.create({
+    userId: order.buyerId,
+    action: 'cancel_order',
+    targetType: 'order',
+    targetId: String(order._id),
+    details: { orderNo: order.orderNo, totalAmount: order.totalAmount, itemCount: (order.items || []).length },
+  }).catch((err) => console.error('Cancel order audit log failed:', err));
   return { ok: true };
 }

@@ -8,6 +8,7 @@ import User from '../models/User';
 import { computeExpiryFromDays } from '../utils/expiry';
 import { refreshDealerTier } from './pricing.service';
 import { invalidateDealerQuota } from '../utils/dealerModeQuota';
+import { invalidateDeviceActive } from '../utils/fileAccessCache';
 
 /** NV-XXXX-XXXX-XXXX-XXXX — 16 hex chars, crypto-random, unguessable. */
 export function generateLicenseKey(): string {
@@ -19,7 +20,7 @@ export function generateLicenseKey(): string {
  *  Idempotent: tops up only the missing count per SKU, so a crashed confirm
  *  can be safely retried without duplicating licenses. */
 export async function generateLicensesForOrder(order: any): Promise<ILicense[]> {
-  const created: ILicense[] = [];
+  const docs: any[] = [];
   for (const item of order.items) {
     const product = await Product.findOne({ sku: item.productSku });
     if (!product) continue;
@@ -29,7 +30,7 @@ export async function generateLicensesForOrder(order: any): Promise<ILicense[]> 
     const already = await License.countDocuments({ orderId: order._id, productSku: item.productSku });
     const deficit = Math.max(0, Number(item.qty || 0) - already);
     for (let i = 0; i < deficit; i++) {
-      const lic = await License.create({
+      docs.push({
         licenseKey: generateLicenseKey(),
         productSku: item.productSku,
         orderId: order._id,
@@ -40,9 +41,12 @@ export async function generateLicensesForOrder(order: any): Promise<ILicense[]> 
         tierAtPurchase: String(item.tierAtPurchase || 'standard'),
         licenseSource: 'purchased',
       });
-      created.push(lic);
     }
   }
+  // One insertMany instead of N sequential creates — a 500-license order
+  // confirm used to cost 500 round-trips. licenseKey unique index still
+  // guards against collisions (crypto-random keys make that ~impossible).
+  const created = docs.length ? (await License.insertMany(docs)) as unknown as ILicense[] : [];
   await refreshDealerTier(order.buyerId);
   return created;
 }
@@ -187,19 +191,18 @@ export async function grantModeLicenses(
   const product = await ensureFreeModeProduct(mode);
   if (!product) return { ok: false, error: `Mode ${mode} cannot be licensed` };
 
-  for (let i = 0; i < amount; i++) {
-    await License.create({
-      licenseKey: generateLicenseKey(),
-      productSku: product.sku,
-      orderId: opts?.orderId,
-      ownerId,
-      status: 'unused',
-      pricePaid: 0,
-      discountPct: 0,
-      tierAtPurchase: 'standard',
-      licenseSource: 'grant',
-    });
-  }
+  const docs = Array.from({ length: amount }, () => ({
+    licenseKey: generateLicenseKey(),
+    productSku: product.sku,
+    orderId: opts?.orderId,
+    ownerId,
+    status: 'unused' as const,
+    pricePaid: 0,
+    discountPct: 0,
+    tierAtPurchase: 'standard',
+    licenseSource: 'grant' as const,
+  }));
+  await License.insertMany(docs);
   await invalidateDealerQuota();
   return { ok: true, created: amount };
 }
@@ -220,12 +223,12 @@ export async function revokeUnusedGrantLicenses(
     licenseSource: 'grant',
     status: 'unused',
   }).limit(amount);
-  for (const lic of docs) {
-    lic.status = 'revoked';
-    lic.revokedReason = 'limit-reduced';
-    await lic.save();
-  }
-  if (docs.length) await invalidateDealerQuota();
+  if (!docs.length) return 0;
+  await License.updateMany(
+    { _id: { $in: docs.map((lic) => lic._id) }, status: 'unused' },
+    { $set: { status: 'revoked', revokedReason: 'limit-reduced' } }
+  );
+  await invalidateDealerQuota();
   return docs.length;
 }
 
@@ -383,6 +386,8 @@ export async function claimLicense(
     device.activated = true;
   }
   await device.save();
+  // Activation may flip false→true — drop any cached inactive marker.
+  await invalidateDeviceActive(device.deviceId);
 
   await invalidateDealerQuota();
   return { ok: true, license: claimed };
@@ -492,6 +497,8 @@ export async function renewDeviceLicense(
     device.activated = true;
   }
   await device.save();
+  // Activation may flip false→true — drop any cached inactive marker.
+  await invalidateDeviceActive(device.deviceId);
 
   await invalidateDealerQuota();
   // Tier counts shift: one unused license consumed, one active retired.
@@ -509,46 +516,94 @@ export async function revokeLicense(licenseId: string | object, reason: string):
   await license.save();
 
   if (license.boundDeviceId) {
+    const boundDevice = await Device.findById(license.boundDeviceId).select('deviceId').lean();
     await Device.updateOne(
       { _id: license.boundDeviceId },
       { $set: { activated: false, deactivatedReason: 'suspended', licenseId: null, licenseSource: null } }
     );
+    if (boundDevice?.deviceId) await invalidateDeviceActive(boundDevice.deviceId);
   }
   await refreshDealerTier(license.ownerId);
   await invalidateDealerQuota();
 }
 
-/** Revoke all licenses belonging to an order (refund path). */
+/** Revoke all licenses belonging to an order (refund path).
+ *  Batched: one license updateMany, one device updateMany, one tier refresh
+ *  per owner, one quota invalidation — instead of N×(save+updateOne+recount). */
 export async function revokeOrderLicenses(orderId: string | object, reason: string): Promise<number> {
-  const licenses = await License.find({ orderId, status: { $in: ['unused', 'active'] } });
-  for (const lic of licenses) {
-    await revokeLicense(lic._id, reason);
+  const licenses = await License.find({ orderId, status: { $in: ['unused', 'active'] } })
+    .select('_id ownerId boundDeviceId status');
+  if (!licenses.length) return 0;
+
+  const licenseIds = licenses.map((lic) => lic._id);
+  const boundDeviceIds = licenses
+    .filter((lic) => lic.status === 'active' && lic.boundDeviceId)
+    .map((lic) => lic.boundDeviceId);
+  const ownerIds = [...new Set(licenses.map((lic) => String(lic.ownerId)))];
+
+  // Atomic status flip — the status guard keeps already-revoked docs untouched.
+  await License.updateMany(
+    { _id: { $in: licenseIds }, status: { $in: ['unused', 'active'] } },
+    { $set: { status: 'revoked', revokedReason: reason } }
+  );
+
+  // Deactivate every device bound to a revoked license (same fields as
+  // revokeLicense's per-device update).
+  if (boundDeviceIds.length) {
+    await Device.updateMany(
+      { _id: { $in: boundDeviceIds } },
+      { $set: { activated: false, deactivatedReason: 'suspended', licenseId: null, licenseSource: null } }
+    );
+    const deactivated = await Device.find({ _id: { $in: boundDeviceIds } }).select('deviceId').lean();
+    for (const d of deactivated) await invalidateDeviceActive(d.deviceId);
   }
+
+  for (const ownerId of ownerIds) {
+    await refreshDealerTier(ownerId);
+  }
+  await invalidateDealerQuota();
   return licenses.length;
 }
 
-/** Sweep: mark licenses past graceEndsAt as expired and deactivate devices. */
+/** Sweep: mark licenses past graceEndsAt as expired and deactivate devices.
+ *  Batched: one license updateMany + one device updateMany + one quota
+ *  invalidation (was per-license save + per-device updateOne). */
 export async function sweepExpiredLicenses(): Promise<number> {
   const now = new Date();
   const expired = await License.find({
     status: 'active',
     graceEndsAt: { $ne: null, $lt: now },
-  });
-  let count = 0;
-  for (const lic of expired) {
-    lic.status = 'expired';
-    await lic.save();
-    if (lic.boundDeviceId) {
-      // Only deactivate the device if it is STILL bound to this license —
-      // a device that re-claimed a newer license points at a different
-      // licenseId and must stay on.
-      await Device.updateOne(
-        { _id: lic.boundDeviceId, licenseId: lic._id },
-        { $set: { activated: false, deactivatedReason: 'expired' } }
-      );
-    }
-    count++;
+  }).select('_id boundDeviceId');
+  if (!expired.length) return 0;
+
+  const licenseIds = expired.map((lic) => lic._id);
+  const boundDeviceIds = expired
+    .map((lic) => lic.boundDeviceId)
+    .filter((id): id is NonNullable<typeof id> => !!id);
+
+  await License.updateMany(
+    { _id: { $in: licenseIds }, status: 'active' },
+    { $set: { status: 'expired' } }
+  );
+
+  // Only deactivate devices still bound to one of the swept licenses —
+  // same guard as the old per-license {_id, licenseId} filter: a device
+  // that re-claimed a newer license points at a different licenseId and
+  // must stay on.
+  if (boundDeviceIds.length) {
+    await Device.updateMany(
+      { _id: { $in: boundDeviceIds }, licenseId: { $in: licenseIds } },
+      { $set: { activated: false, deactivatedReason: 'expired' } }
+    );
+    // Only devices still bound to a swept license were deactivated — resolve
+    // their deviceId strings for the active-cache invalidation.
+    const deactivated = await Device.find({
+      _id: { $in: boundDeviceIds },
+      licenseId: { $in: licenseIds },
+    }).select('deviceId').lean();
+    for (const d of deactivated) await invalidateDeviceActive(d.deviceId);
   }
-  if (count) await invalidateDealerQuota();
-  return count;
+
+  await invalidateDealerQuota();
+  return expired.length;
 }

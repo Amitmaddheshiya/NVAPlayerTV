@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import GlobalConfig from '../models/GlobalConfig';
+import AuditLog from '../models/AuditLog';
 import { AuthRequest } from '../middleware/auth.middleware';
 
 export const getConfig = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -80,6 +81,29 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     }
 
     await config.save();
+
+    if (req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'config_update',
+        targetType: 'config',
+        targetId: 'global',
+        details: {
+          fieldsUpdated: Object.keys(req.body || {}).filter((k) => req.body[k] !== undefined),
+          monthlyUploadLimitGB: config.monthlyUploadLimitGB,
+          singleUploadLimitMB: config.singleUploadLimitMB,
+          storageLimitGB: config.storageLimitGB,
+          monthlyUploadOpsLimit: config.monthlyUploadOpsLimit,
+          monthlyAssignOpsLimit: config.monthlyAssignOpsLimit,
+          maxDevicesPerUser: config.maxDevicesPerUser,
+          archivedMediaRetentionDays: config.archivedMediaRetentionDays,
+          apkVersion: config.apkVersion,
+          modeExpiryDays: config.modeExpiryDays,
+        },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch((err) => console.error('Config audit log failed:', err));
+    }
 
     res.json(config);
   } catch (error) {

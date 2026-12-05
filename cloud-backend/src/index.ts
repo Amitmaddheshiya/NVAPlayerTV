@@ -3,14 +3,19 @@ import connectDB from './config/database';
 import env from './config/env';
 import app from './app';
 import { initializeSocket, pushDeviceHeartbeat, revokeDeviceSockets } from './socket/socket';
-import { getRedisClient, cacheDelPattern } from './config/redis';
+import { getRedisClient } from './config/redis';
 import Device from './models/Device';
+import User from './models/User';
+import Order from './models/Order';
+import License from './models/License';
+import Media from './models/Media';
 import AuditLog from './models/AuditLog';
 import { syncDeviceSchedule } from './services/schedule.service';
 import { sweepExpiredLicenses } from './services/license.service';
 import { ensureTestAdmin } from './config/testAdmin';
 import { purgeArchivedMedia } from './controllers/media.controller';
 import { reconcileStorageUsage } from './services/storageReconcile.service';
+import { invalidateDeviceActive } from './utils/fileAccessCache';
 
 const httpServer = http.createServer(app);
 
@@ -42,6 +47,62 @@ void (async () => {
     }
   } catch (error) {
     console.error('[Mode Migration] Failed:', error);
+  }
+
+  // One-time migration: drop redundant indexes removed from the schemas —
+  // autoIndex never drops them, and each costs write amplification on every
+  // heartbeat. Compound indexes covering the same prefixes remain.
+  try {
+    const redundant: Array<[any, string]> = [
+      [Device, 'status_1'],
+      [Device, 'assignedUserId_1'],
+      [Device, 'assignedUserId_1_status_1'],
+      [User, 'role_1'],
+      [Order, 'buyerId_1'],
+      [Order, 'status_1'],
+      [License, 'ownerId_1'],
+      [Media, 'uploadedBy_1'],
+    ];
+    for (const [model, name] of redundant) {
+      try {
+        await model.collection.dropIndex(name);
+        console.log(`[Index Cleanup] Dropped redundant index ${model.modelName}.${name}`);
+      } catch (err: any) {
+        if (err?.codeName !== 'IndexNotFound' && err?.code !== 27) throw err;
+      }
+    }
+  } catch (error) {
+    console.error('[Index Cleanup] Failed:', error);
+  }
+
+  // One-time migration: drop the legacy top-level config.mediaUrls duplicate
+  // (it copied sections[0].mediaUrls for fullscreen layouts). Only docs WITH
+  // sections are touched — section-less legacy configs keep mediaUrls because
+  // the APK uses it as the fallback media source when sections is absent.
+  try {
+    const mediaUrlsCleaned = await Device.updateMany(
+      { 'config.sections.0': { $exists: true }, 'config.mediaUrls': { $exists: true } },
+      { $unset: { 'config.mediaUrls': '' } }
+    );
+    if (mediaUrlsCleaned.modifiedCount) {
+      console.log(`[MediaUrls Cleanup] Removed legacy config.mediaUrls from ${mediaUrlsCleaned.modifiedCount} device(s)`);
+    }
+  } catch (error) {
+    console.error('[MediaUrls Cleanup] Failed:', error);
+  }
+
+  // One-time migration: drop the dead cacheInfo.cachedMedia/totalCacheSize
+  // fields — they duplicated config.sections media URLs and were never read.
+  try {
+    const cleaned = await Device.updateMany(
+      { $or: [{ 'cacheInfo.cachedMedia': { $exists: true } }, { 'cacheInfo.totalCacheSize': { $exists: true } }] },
+      { $unset: { 'cacheInfo.cachedMedia': '', 'cacheInfo.totalCacheSize': '' } }
+    );
+    if (cleaned.modifiedCount) {
+      console.log(`[CacheInfo Cleanup] Removed dead cachedMedia/totalCacheSize from ${cleaned.modifiedCount} device(s)`);
+    }
+  } catch (error) {
+    console.error('[CacheInfo Cleanup] Failed:', error);
   }
 
   // Reconcile devices that already carry a schedule payload. This also clears
@@ -84,7 +145,9 @@ setInterval(async () => {
 
     if (staleDevices.length > 0) {
       await Device.updateMany({ _id: { $in: staleDevices.map((device) => device._id) } }, { status: 'offline' });
-      await cacheDelPattern('devices:*');
+      // NOTE: do NOT cacheDelPattern('devices:*') here — every offline event
+      // flushed the entire device-list cache for all users. Status staleness
+      // is already bounded by the 60s list-cache TTL (same rule as heartbeat).
       console.log(`[Offline Detection] Marked ${staleDevices.length} devices as offline (no heartbeat for ${OFFLINE_THRESHOLD_MINUTES}+ minutes)`);
       for (const device of staleDevices) {
         pushDeviceHeartbeat({ ...device.toObject(), status: 'offline' });
@@ -115,10 +178,12 @@ const sweepExpiredDevices = async () => {
       { _id: { $in: ids } },
       { $set: { activated: false, status: 'offline', deactivatedReason: 'expired' } }
     );
-    await cacheDelPattern('devices:*');
+    // No devices:* cache wipe — list cache TTL (60s) bounds staleness; a
+    // full-pattern delete on every sweep flushed every user's cached list.
 
     for (const device of expired) {
       revokeDeviceSockets(device.deviceId);
+      await invalidateDeviceActive(device.deviceId);
       const auditUser = device.assignedUserId || device.createdBy;
       if (auditUser) {
         AuditLog.create({

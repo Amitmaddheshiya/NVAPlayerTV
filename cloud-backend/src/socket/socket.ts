@@ -6,7 +6,6 @@ import Device from '../models/Device';
 import User from '../models/User';
 import { verifyDeviceToken } from '../middleware/auth.middleware';
 import { getDealerScopeUserIds } from '../utils/dealerScope';
-import { cacheDelPattern } from '../config/redis';
 
 let io: SocketIOServer;
 
@@ -98,7 +97,9 @@ export const initializeSocket = (httpServer: HTTPServer): void => {
             { status: 'offline', lastSeen: new Date() },
             { new: true }
           ).select('deviceId name assignedUserId status lastSeen appVersion storage');
-          await cacheDelPattern('devices:*');
+          // No devices:* cache wipe — every disconnect used to flush the
+          // device-list cache for ALL users. Status staleness is bounded by
+          // the 60s list-cache TTL (same rule as the offline sweep).
           if (device) pushDeviceHeartbeat(device);
         }
       } catch (error) {

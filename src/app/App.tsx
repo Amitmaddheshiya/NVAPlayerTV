@@ -1308,9 +1308,10 @@ export default function App() {
     checkActivation();
 
     // The activation screen has no authenticated socket, so poll it quickly
-    // after an admin activates the device. Active players normally get a
-    // socket event for deactivation and keep a short polling fallback.
-    const interval = setInterval(checkActivation, deviceActivated ? 60000 : 5000);
+    // after an admin activates the device. Active players get a socket event
+    // for deactivation; the poll is only a fallback for socket drops, so a
+    // 5-minute cadence is enough (was 60s — ~667 DB reads/sec at 40k devices).
+    const interval = setInterval(checkActivation, deviceActivated ? 300000 : 5000);
 
     return () => {
       effectActive = false;

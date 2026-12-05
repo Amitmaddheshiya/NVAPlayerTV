@@ -37,9 +37,9 @@ const MediaSchema = new Schema<IMedia>(
   { timestamps: true }
 );
 
+// {uploadedBy:1} removed — covered by the uploadedBy-prefix compound indexes below.
 MediaSchema.index({ filename: 1 });
 MediaSchema.index({ section: 1 });
-MediaSchema.index({ uploadedBy: 1 });
 MediaSchema.index({ uploadedBy: 1, createdAt: -1 }); // Compound index for user's media
 MediaSchema.index({ uploadedBy: 1, folder: 1, createdAt: -1 }); // Compound index for user's media in folder
 MediaSchema.index({ uploadedBy: 1, section: 1 }); // Compound index for user's media by section

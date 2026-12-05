@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { dealerAPI, deviceAPI, adminLicenseAPI } from '../../services/api';
+import { dealerAPI, dealerLicenseAPI, deviceAPI, adminLicenseAPI } from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
-import { Users, Monitor, Wifi, HardDrive, Upload, TrendingUp } from 'lucide-react';
+import { Users, Monitor, Wifi, HardDrive, Upload, TrendingUp, FileText } from 'lucide-react';
 import { subscribeToDeviceUpdates } from '../../services/socket';
 import { SkeletonStats, SkeletonCard } from '../../components/ui/Skeleton';
 import { ExpirySummaryCard } from '../../components/ExpirySummaryCard';
@@ -49,7 +49,7 @@ export const DealerDashboard = () => {
     queryKey: ['dealer-license-pool'],
     queryFn: async () => {
       const [licRes, prodRes] = await Promise.all([
-        dealerAPI.getLicenses({ status: 'unused', limit: 1 }),
+        dealerLicenseAPI.getLicenses({ status: 'unused', limit: 1 }),
         adminLicenseAPI.getProducts(),
       ]);
       return { unusedBySku: licRes.data?.unusedBySku || {}, products: prodRes.data?.products || [] };
@@ -73,6 +73,18 @@ export const DealerDashboard = () => {
     return counts;
   })();
   const totalUnusedKeys = Object.values(unusedKeysByMode).reduce((a, b) => a + b, 0);
+
+  // Pending orders awaiting admin payment confirmation + recent order list.
+  const pendingOrdersQuery = useQuery({
+    queryKey: ['dealer-pending-orders'],
+    queryFn: async () => (await dealerLicenseAPI.getOrders({ status: 'pending', limit: 1 })).data,
+    staleTime: 30 * 1000,
+  });
+  const recentOrdersQuery = useQuery({
+    queryKey: ['dealer-recent-orders'],
+    queryFn: async () => (await dealerLicenseAPI.getOrders({ limit: 5 })).data,
+    staleTime: 60 * 1000,
+  });
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -191,11 +203,30 @@ export const DealerDashboard = () => {
             </div>
             <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
               {(usageQuery.data?.customers?.limit ?? 0) === 0
-                ? 'No licenses yet — customer slots come from your licenses (2 per license).'
-                : `${Math.max(0, (usageQuery.data?.customers?.limit ?? 0) - (usageQuery.data?.customers?.used ?? 0))} slot(s) remaining — 2 per valid license.`}
+                ? 'No cloud licenses yet — customer slots come from cloud/cloudByos licenses (1 per license).'
+                : `${Math.max(0, (usageQuery.data?.customers?.limit ?? 0) - (usageQuery.data?.customers?.used ?? 0))} slot(s) remaining — 1 per valid cloud license.`}
             </p>
           </CardContent>
         </Card>
+
+        <div className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => window.location.href = '/dealer/orders'}>
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
+              <FileText className={`w-4 h-4 sm:w-5 sm:h-5 ${(pendingOrdersQuery.data?.total || 0) > 0 ? 'text-amber-600' : ''}`} />
+              Pending Orders
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className={`text-xl sm:text-2xl font-bold ${(pendingOrdersQuery.data?.total || 0) > 0 ? 'text-amber-600' : 'text-gray-900'}`}>
+              {pendingOrdersQuery.data?.total ?? '—'}
+            </p>
+            <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
+              {(pendingOrdersQuery.data?.total || 0) > 0 ? 'Awaiting admin payment confirmation' : 'No orders waiting'}
+            </p>
+          </CardContent>
+        </Card>
+        </div>
 
       </div>
 
@@ -273,7 +304,7 @@ export const DealerDashboard = () => {
       )}
 
       {/* Additional Stats */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 mb-3 sm:mb-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-3 mb-3 sm:mb-4">
         <ExpirySummaryCard expirySummary={expiryQuery.data} />
         <Card>
           <CardHeader>
@@ -324,6 +355,37 @@ export const DealerDashboard = () => {
                   <div key={media._id} className="flex items-center justify-between text-xs sm:text-sm">
                     <div className="truncate flex-1">{media.originalName}</div>
                     <div className="text-gray-500 ml-2">{formatBytes(media.size)}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
+              <FileText className="w-4 h-4 sm:w-5 sm:h-5" />
+              Recent Orders
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {(recentOrdersQuery.data?.orders || []).length === 0 ? (
+              <div className="text-center py-3 text-gray-500 text-xs sm:text-sm">No orders yet</div>
+            ) : (
+              <div className="space-y-2">
+                {recentOrdersQuery.data.orders.slice(0, 5).map((o: any) => (
+                  <div key={o._id} className="flex items-center justify-between text-xs sm:text-sm">
+                    <div className="min-w-0">
+                      <div className="font-mono text-[10px] sm:text-xs text-gray-500">{o.orderNo}</div>
+                      <div className="truncate text-gray-700">
+                        {(o.items || []).map((i: any) => `${i.qty}× ${i.productSku}`).join(', ')}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 ml-2">
+                      <div className="font-medium">₹{o.totalAmount?.toLocaleString()}</div>
+                      <div className={`text-[10px] ${o.status === 'paid' ? 'text-green-600' : o.status === 'pending' ? 'text-amber-600' : 'text-gray-400'}`}>{o.status}</div>
+                    </div>
                   </div>
                 ))}
               </div>

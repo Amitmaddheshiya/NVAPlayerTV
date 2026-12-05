@@ -139,7 +139,7 @@ export const UserDeviceDetail = () => {
         // Keep the last known status visible during short network interruptions.
       }
     };
-    const timer = window.setInterval(refreshSyncStatus, 10_000);
+    const timer = window.setInterval(refreshSyncStatus, 30_000);
     return () => window.clearInterval(timer);
   }, [deviceId]);
 

@@ -80,15 +80,16 @@ export const processConfigForStorage = async (
       return cleaned;
     });
 
-    if (config.layout === 'fullscreen' && config.sections.length > 0) {
-      const firstSection = config.sections[0];
-      config.mediaUrls = firstSection.contentType === 'multimedia' && firstSection.mediaUrls ? firstSection.mediaUrls : [];
-    } else {
-      config.mediaUrls = [];
-    }
-  } else {
-    config.mediaUrls = [];
+    // Legacy top-level config.mediaUrls is no longer written — it duplicated
+    // sections[0].mediaUrls for fullscreen layouts. The APK only reads it as a
+    // fallback when sections is absent, and sections is always produced here.
+    // Existing docs keep their value until the next save (or the boot
+    // migration unsets it on docs that have sections).
+    delete config.mediaUrls;
   }
+  // NOTE: when config.sections is absent (legacy section-less submit) the
+  // top-level mediaUrls is left untouched — the APK needs it as its only
+  // media source in that case.
 
   if (config.grid2Layout) {
     config.grid2Layout = config.grid2Layout;

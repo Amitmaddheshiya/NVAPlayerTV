@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import ScheduleTemplate from '../models/Schedule';
 import Device from '../models/Device';
 import Group from '../models/Group';
+import AuditLog from '../models/AuditLog';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { processConfigForStorage } from '../utils/configProcessor';
 import { syncScheduleForTarget } from '../services/schedule.service';
@@ -177,6 +178,17 @@ export const createScheduleTemplate = async (req: AuthRequest, res: Response): P
     });
 
     await syncScheduleForTarget(targetType, String(targetId));
+    if (req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'schedule_create',
+        targetType: 'schedule',
+        targetId: String(template._id),
+        details: { name: template.name, scheduleTargetType: targetType, scheduleTargetId: String(targetId), mode: template.schedule?.mode, enabled: template.enabled !== false },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch((err) => console.error('Schedule audit log failed:', err));
+    }
     res.status(201).json(template);
   } catch (error) {
     console.error('Create schedule template error:', error);
@@ -233,6 +245,17 @@ export const updateScheduleTemplate = async (req: AuthRequest, res: Response): P
     await template.save();
 
     await syncScheduleForTarget(template.targetType, template.targetId);
+    if (req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'schedule_update',
+        targetType: 'schedule',
+        targetId: String(template._id),
+        details: { name: template.name, scheduleTargetType: template.targetType, scheduleTargetId: template.targetId, mode: (template.schedule as any)?.mode, enabled: template.enabled !== false },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch((err) => console.error('Schedule audit log failed:', err));
+    }
     res.json(template);
   } catch (error) {
     console.error('Update schedule template error:', error);
@@ -262,8 +285,20 @@ export const deleteScheduleTemplate = async (req: AuthRequest, res: Response): P
       return;
     }
     const { targetType, targetId } = template;
+    const deletedName = template.name;
     await ScheduleTemplate.findByIdAndDelete(template._id);
     await syncScheduleForTarget(targetType, targetId);
+    if (req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'schedule_delete',
+        targetType: 'schedule',
+        targetId: String(template._id),
+        details: { name: deletedName, scheduleTargetType: targetType, scheduleTargetId: targetId },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch((err) => console.error('Schedule audit log failed:', err));
+    }
     res.json({ success: true });
   } catch (error) {
     console.error('Delete schedule template error:', error);

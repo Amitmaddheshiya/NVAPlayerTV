@@ -170,7 +170,7 @@ export const DealerSubUsers = () => {
       {limit <= 0 && (
         <Card className="mb-4 border-amber-200 bg-amber-50">
           <CardContent className="p-4 text-sm text-amber-800">
-            This customer does not have sub-users enabled. Edit the customer and set a sub-user limit.
+            This customer has no active devices yet — assign and activate a device to unlock sub-user slots (1 device = 1 sub-user).
           </CardContent>
         </Card>
       )}

@@ -15,7 +15,7 @@ export const AdminMediaLibrary = () => {
   const [userSearchInput, setUserSearchInput] = useState(userSearchTerm);
   const [currentPage, setCurrentPage] = useUrlNumberParam('page', 1);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 1024);
-  const usersPerPage = isMobile ? 6 : 20;
+  const usersPerPage = isMobile ? 8 : 48;
 
   const usersQuery = useQuery({
     queryKey: ['admin-media-users', currentPage, userSearchTerm, usersPerPage],
@@ -79,7 +79,7 @@ export const AdminMediaLibrary = () => {
   return (
     <>
       <div className="p-1 sm:p-1.5 md:p-2 w-full">
-      <h1 className="text-lg sm:text-xl md:text-2xl font-bold text-gray-900 mb-2 sm:mb-3">Media Library</h1>
+      <h1 className="text-base sm:text-lg md:text-xl font-bold text-gray-900 mb-2">Media Library</h1>
 
       {/* Storage Summary by User */}
       <Card className="mb-2">
@@ -98,19 +98,21 @@ export const AdminMediaLibrary = () => {
               className="text-xs sm:text-sm"
             />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-1.5 sm:gap-2">
             {paginatedUsers.map((user) => (
               <div
                 key={user._id}
-                className="p-3 sm:p-4 bg-gray-50 rounded-lg cursor-pointer hover:bg-gray-100 transition-colors"
+                className="px-2.5 py-2 bg-gray-50 rounded-md cursor-pointer hover:bg-blue-50 hover:ring-1 hover:ring-blue-200 transition-all group"
                 onClick={() => navigate(`/admin/library/user/${user._id}`)}
               >
-                <div className="flex items-center gap-2 mb-2">
-                  <User className="w-3 h-3 sm:w-4 sm:h-4 text-gray-600" />
-                  <div className="text-xs sm:text-sm font-medium truncate">{user.email}</div>
+                <div className="flex items-center gap-1.5 mb-1">
+                  <div className="w-6 h-6 rounded-full bg-blue-100 flex items-center justify-center shrink-0 group-hover:bg-blue-200 transition-colors">
+                    <User className="w-3 h-3 text-blue-600" />
+                  </div>
+                  <div className="text-[11px] font-medium text-gray-800 truncate" title={user.email}>{user.email}</div>
                 </div>
-                <div className="text-base sm:text-lg font-bold">{formatBytes(user.storageUsed)}</div>
-                <div className="text-xs sm:text-sm text-gray-600">{user.assignedDevices?.length || 0} devices</div>
+                <div className="text-sm font-bold text-gray-900 leading-tight">{formatBytes(user.storageUsed)}</div>
+                <div className="text-[10px] text-gray-500">{user.assignedDevices?.length || 0} devices</div>
               </div>
             ))}
           </div>

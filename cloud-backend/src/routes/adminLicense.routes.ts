@@ -10,6 +10,8 @@ import {
   getOrders,
   confirmOrderPayment,
   refundOrderPayment,
+  deleteOrderPayment,
+  deleteLicenses,
   getDealerEntitlementsAdmin,
   grantDealerModeLimit,
   setDealerModeLimits,
@@ -32,6 +34,7 @@ router.put('/tier-thresholds', auth, adminOnly, updateTierThresholdSettings);
 router.get('/orders', auth, adminOnly, getOrders);
 router.post('/orders/:id/confirm', auth, adminOnly, confirmOrderPayment);
 router.post('/orders/:id/refund', auth, adminOnly, refundOrderPayment);
+router.delete('/orders/:id', auth, adminOnly, deleteOrderPayment);
 
 // Dealer entitlements & grants
 router.get('/dealers/:id/entitlements', auth, adminOnly, getDealerEntitlementsAdmin);
@@ -40,5 +43,6 @@ router.patch('/dealers/:id/mode-limits', auth, adminOnly, setDealerModeLimits);
 
 // Licenses
 router.get('/licenses', auth, adminOnly, getAllLicenses);
+router.delete('/licenses', auth, adminOnly, deleteLicenses);
 
 export default router;

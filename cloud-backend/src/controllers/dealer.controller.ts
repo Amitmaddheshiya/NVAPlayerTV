@@ -169,7 +169,7 @@ export const getDealerCustomers = async (req: AuthRequest, res: Response): Promi
 
 export const createDealerCustomer = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { email, password, phone, city, businessName, subUserLimit } = req.body;
+    const { email, password, phone, city, businessName } = req.body;
 
     if (!email || !password) {
       res.status(400).json({ error: 'Email and password are required' });
@@ -184,13 +184,14 @@ export const createDealerCustomer = async (req: AuthRequest, res: Response): Pro
       return;
     }
 
-    // Customer slots are license-derived: 2 per valid license (any mode).
-    // Hard cap — a dealer with 0 licenses cannot create customer accounts.
+    // Customer slots are license-derived: 1 per valid cloud/cloudByos
+    // license. LAN/USB devices stay under the dealer's own account.
+    // Hard cap — a dealer with 0 cloud licenses cannot create customers.
     const userLimit = await getEffectiveUserLimit(req.userId!);
     const customerCount = await User.countDocuments({ parentId: req.userId, role: 'user' });
     if (customerCount >= userLimit) {
       res.status(400).json({
-        error: `Customer limit reached. Your ${userLimit} license(s) allow ${userLimit} customer account(s) (2 per license); you currently have ${customerCount}. Buy more licenses to add customers.`,
+        error: `Customer limit reached. Your ${userLimit} cloud license(s) allow ${userLimit} customer account(s); you currently have ${customerCount}. Buy more cloud licenses to add customers.`,
       });
       return;
     }
@@ -209,7 +210,7 @@ export const createDealerCustomer = async (req: AuthRequest, res: Response): Pro
       businessName,
       role: 'user',
       parentId: req.userId,
-      subUserLimit: Math.max(0, parseInt(subUserLimit, 10) || 0),
+      // subUserLimit intentionally unset — sub-user slots are device-derived.
     });
     await customer.save();
     await invalidateDealerScope(req.userId);
@@ -234,7 +235,6 @@ export const createDealerCustomer = async (req: AuthRequest, res: Response): Pro
       phone: customer.phone,
       businessName: customer.businessName,
       role: customer.role,
-      subUserLimit: customer.subUserLimit,
     });
   } catch (error) {
     console.error('Dealer create customer error:', error);
@@ -250,7 +250,7 @@ export const updateDealerCustomer = async (req: AuthRequest, res: Response): Pro
       return;
     }
 
-    const { email, password, phone, city, businessName, subUserLimit } = req.body;
+    const { email, password, phone, city, businessName } = req.body;
     const updateData: any = {};
 
     if (email !== undefined) {
@@ -269,7 +269,6 @@ export const updateDealerCustomer = async (req: AuthRequest, res: Response): Pro
     if (phone !== undefined) updateData.phone = phone;
     if (city !== undefined) updateData.city = city;
     if (businessName !== undefined) updateData.businessName = businessName;
-    if (subUserLimit !== undefined) updateData.subUserLimit = Math.max(0, parseInt(subUserLimit, 10) || 0);
     if (password) {
       if (String(password).length < 6) {
         res.status(400).json({ error: 'Password must be at least 6 characters' });

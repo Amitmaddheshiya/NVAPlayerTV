@@ -5,7 +5,7 @@ import Product, { SELLABLE_PRODUCT_FILTER } from '../models/Product';
 import Order from '../models/Order';
 import License from '../models/License';
 import User from '../models/User';
-import { getPriceQuote, getTierProgress, getDealerTier, getTierThresholds } from '../services/pricing.service';
+import { getPriceQuote, getTierProgress, getTierThresholds } from '../services/pricing.service';
 import { createOrder, cancelOrder } from '../services/order.service';
 import { getDealerModeUsage } from '../utils/dealerModeQuota';
 import { DEVICE_MODES } from '../utils/deviceMode';
@@ -16,8 +16,9 @@ export const getDealerProducts = async (req: AuthRequest, res: Response): Promis
     // Only sellable products — hidden FREE-* system grants and adminOnly
     // catalog entries never reach the dealer buy page.
     const products = await Product.find({ isActive: true, ...SELLABLE_PRODUCT_FILTER }).sort({ sortOrder: 1, mrp: 1 }).lean();
-    const tier = await getDealerTier(req.userId!);
+    // getTierProgress already resolves the tier — no second license count.
     const progress = await getTierProgress(req.userId!);
+    const tier = progress.tier;
     const thresholds = await getTierThresholds();
 
     const data = products.map((p: any) => {
@@ -158,9 +159,8 @@ export const getDealerEntitlements = async (req: AuthRequest, res: Response): Pr
       effectiveLimit: usage[mode].limit,
       remaining: usage[mode].limit - usage[mode].used,
     }));
-    const tier = await getDealerTier(req.userId!);
     const progress = await getTierProgress(req.userId!);
-    res.json({ modes, tier, progress });
+    res.json({ modes, tier: progress.tier, progress });
   } catch (error) {
     console.error('Dealer entitlements error:', error);
     res.status(500).json({ error: 'Failed to fetch entitlements' });

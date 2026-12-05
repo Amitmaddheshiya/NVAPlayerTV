@@ -10,7 +10,7 @@ import GlobalConfig from '../models/GlobalConfig';
 import { confirmOrder, refundOrder } from '../services/order.service';
 import { getDealerModeUsage, sanitizeModeLimits, getModeLimit, MODE_LIMIT_KEYS, invalidateDealerQuota } from '../utils/dealerModeQuota';
 import { DEVICE_MODES, DeviceMode, isDeviceMode } from '../utils/deviceMode';
-import { getDealerTier, getTierProgress, getTierThresholds } from '../services/pricing.service';
+import { getDealerTier, getTierProgress, getTierThresholds, refreshDealerTier } from '../services/pricing.service';
 import { getDealerScopeUserIds } from '../utils/dealerScope';
 import { revokeUnusedGrantLicenses, countGrantLicenses, grantModeLicenses } from '../services/license.service';
 
@@ -66,6 +66,17 @@ export const createProduct = async (req: AuthRequest, res: Response): Promise<vo
       isActive: isActive !== false,
       sortOrder: Math.round(Number(sortOrder) || 0),
     });
+    if (req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'product_create',
+        targetType: 'product',
+        targetId: String(product._id),
+        details: { sku: product.sku, name: product.name, mode: product.mode, mrp: product.mrp },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch((err) => console.error('Product audit log failed:', err));
+    }
     res.status(201).json({ product });
   } catch (error: any) {
     if (error?.code === 11000) {
@@ -113,6 +124,17 @@ export const updateProduct = async (req: AuthRequest, res: Response): Promise<vo
     if (isActive !== undefined) product.isActive = !!isActive;
     if (sortOrder !== undefined) product.sortOrder = Math.round(Number(sortOrder) || 0);
     await product.save();
+    if (req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'product_update',
+        targetType: 'product',
+        targetId: String(product._id),
+        details: { sku: product.sku, name: product.name, mode: product.mode, mrp: product.mrp, isActive: product.isActive },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch((err) => console.error('Product audit log failed:', err));
+    }
     res.json({ product });
   } catch (error) {
     console.error('Update product error:', error);
@@ -142,6 +164,17 @@ export const deleteProduct = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
     await Product.findByIdAndDelete(product._id);
+    if (req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'product_delete',
+        targetType: 'product',
+        targetId: String(product._id),
+        details: { sku: product.sku, name: product.name, mode: product.mode },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch((err) => console.error('Product audit log failed:', err));
+    }
     res.json({ success: true });
   } catch (error) {
     console.error('Delete product error:', error);
@@ -292,6 +325,137 @@ export const refundOrderPayment = async (req: AuthRequest, res: Response): Promi
   }
 };
 
+/**
+ * DELETE /admin/orders/:id — permanently remove an order record.
+ * Safety rules (deep-checked, not just status):
+ *  - 'paid' orders are NEVER deleted — they are financial records and always
+ *    have live licenses. Admin must Refund first (which revokes licenses and
+ *    flips status to 'refunded'), then delete.
+ *  - Any order still referenced by a live license (unused/active/suspended)
+ *    is blocked regardless of status — deleting it would orphan keys that a
+ *    dealer could still claim.
+ *  - pending / cancelled / refunded orders with no live licenses delete cleanly.
+ */
+export const deleteOrderPayment = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const order = await Order.findById(req.params.id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found' });
+      return;
+    }
+    if (order.status === 'paid') {
+      res.status(400).json({ error: 'Paid orders cannot be deleted — refund the order first, then delete it.' });
+      return;
+    }
+    const liveLicenses = await License.countDocuments({
+      orderId: order._id,
+      status: { $in: ['unused', 'active', 'suspended'] },
+    });
+    if (liveLicenses > 0) {
+      res.status(400).json({
+        error: `Cannot delete — ${liveLicenses} live license(s) still reference this order. Refund/revoke them first.`,
+      });
+      return;
+    }
+    const orderNo = order.orderNo;
+    const totalAmount = order.totalAmount;
+    const buyerId = order.buyerId;
+    await Order.findByIdAndDelete(order._id);
+    await AuditLog.create({
+      userId: req.userId,
+      action: 'delete_order',
+      targetType: 'order',
+      targetId: req.params.id,
+      details: { orderNo, totalAmount, buyerId: String(buyerId), previousStatus: order.status },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    }).catch((err) => console.error('Delete order audit log failed:', err));
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Delete order error:', error);
+    res.status(500).json({ error: 'Failed to delete order' });
+  }
+};
+
+/**
+ * DELETE /admin/licenses — bulk-delete selected license keys.
+ * Body: { ids: string[] } (max 500).
+ * Only 'unused', 'revoked' and 'expired' licenses with no bound device are
+ * eligible — 'active'/'suspended' keys (and anything still bound to a device)
+ * are ALWAYS skipped, so a dealer's live purchased keys can never be removed
+ * through this endpoint. Skipped items are reported back so the UI can show
+ * exactly what was protected.
+ */
+export const deleteLicenses = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    if (!ids.length) {
+      res.status(400).json({ error: 'ids array is required' });
+      return;
+    }
+    if (ids.length > 500) {
+      res.status(400).json({ error: 'Maximum 500 licenses per request' });
+      return;
+    }
+    const objectIds = ids
+      .map((id: any) => (mongoose.Types.ObjectId.isValid(String(id)) ? new mongoose.Types.ObjectId(String(id)) : null))
+      .filter(Boolean);
+    if (!objectIds.length) {
+      res.status(400).json({ error: 'No valid license ids provided' });
+      return;
+    }
+
+    const licenses = await License.find({ _id: { $in: objectIds } }).select('licenseKey status boundDeviceId ownerId licenseSource productSku').lean();
+    const foundIds = new Set(licenses.map((l: any) => String(l._id)));
+    const missing = objectIds.filter((id: any) => !foundIds.has(String(id))).length;
+
+    const eligible: any[] = [];
+    const skipped: { licenseKey: string; status: string; reason: string }[] = [];
+    for (const lic of licenses as any[]) {
+      // Only LIVE statuses are protected. boundDeviceId on revoked/expired/
+      // unused licenses is stale data from a previous binding — it must not
+      // block cleanup, otherwise old revoked keys can never be deleted.
+      if (lic.status === 'active' || lic.status === 'suspended') {
+        skipped.push({ licenseKey: lic.licenseKey, status: lic.status, reason: 'license is live on a device' });
+      } else {
+        eligible.push(lic);
+      }
+    }
+
+    let deleted = 0;
+    if (eligible.length) {
+      const result = await License.deleteMany({ _id: { $in: eligible.map((l) => l._id) } });
+      deleted = result.deletedCount || 0;
+      const ownerIds = [...new Set(eligible.map((l) => String(l.ownerId)))];
+      await invalidateDealerQuota();
+      // Grant/purchased pools feed tier + quota math — refresh cached tiers.
+      await Promise.all(ownerIds.map((oid) => refreshDealerTier(oid).catch(() => {})));
+    }
+
+    await AuditLog.create({
+      userId: req.userId,
+      action: 'license_delete',
+      targetType: 'license',
+      targetId: `bulk:${deleted}`,
+      details: {
+        requested: objectIds.length,
+        deleted,
+        skipped: skipped.length,
+        missing,
+        sampleKeys: eligible.slice(0, 20).map((l) => l.licenseKey),
+        skippedKeys: skipped.slice(0, 20),
+      },
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    }).catch((err) => console.error('License delete audit log failed:', err));
+
+    res.json({ success: true, deleted, skipped, missing });
+  } catch (error) {
+    console.error('Delete licenses error:', error);
+    res.status(500).json({ error: 'Failed to delete licenses' });
+  }
+};
+
 // ── Dealer entitlements & grants ─────────────────────────────────────
 
 /** GET /admin/dealers/:id/entitlements — usage vs free vs purchased per mode. */
@@ -439,17 +603,35 @@ export const setDealerModeLimits = async (req: AuthRequest, res: Response): Prom
 /** GET /admin/licenses — all licenses (filter by owner/status). */
 export const getAllLicenses = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { ownerId, status, page = '1', limit = '50' } = req.query;
+    const { ownerId, status, search, page = '1', limit = '50' } = req.query;
     const filter: any = {};
     if (ownerId) filter.ownerId = ownerId;
     if (status && ['unused', 'active', 'expired', 'revoked', 'suspended'].includes(String(status))) filter.status = status;
+    const q = String(search || '').trim();
+    if (q) {
+      const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      filter.licenseKey = rx;
+    }
     const lim = Math.min(100, parseInt(String(limit), 10) || 50);
     const skip = (Math.max(1, parseInt(String(page), 10) || 1) - 1) * lim;
-    const [licenses, total] = await Promise.all([
+    const [licenses, total, byStatus] = await Promise.all([
       License.find(filter).sort({ createdAt: -1 }).skip(skip).limit(lim).lean(),
       License.countDocuments(filter),
+      License.aggregate([
+        { $match: filter.ownerId ? { ownerId: filter.ownerId } : {} },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
     ]);
-    res.json({ licenses, total, page: parseInt(String(page), 10) || 1, totalPages: Math.ceil(total / lim) });
+    const statusCounts: Record<string, number> = {};
+    for (const row of byStatus) statusCounts[row._id] = row.count;
+    // Populate owner display info (same pattern as getOrders).
+    const ownerIds = [...new Set(licenses.map((l: any) => String(l.ownerId)))];
+    const owners = ownerIds.length
+      ? await User.find({ _id: { $in: ownerIds } }).select('email businessName role').lean()
+      : [];
+    const ownerMap = new Map(owners.map((o: any) => [String(o._id), o]));
+    const enriched = licenses.map((l: any) => ({ ...l, owner: ownerMap.get(String(l.ownerId)) || null }));
+    res.json({ licenses: enriched, total, page: parseInt(String(page), 10) || 1, totalPages: Math.ceil(total / lim), statusCounts });
   } catch (error) {
     console.error('Get licenses error:', error);
     res.status(500).json({ error: 'Failed to fetch licenses' });

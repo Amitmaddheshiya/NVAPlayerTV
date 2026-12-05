@@ -80,6 +80,14 @@ export async function markDeviceActive(deviceId: string): Promise<void> {
   await cacheSet(deviceActiveKey(deviceId), '1', DEVICE_ACTIVE_TTL);
 }
 
+/** Negative marker — a device the DB just reported inactive. Lets rejected
+ *  file/token requests skip the Mongo read for up to DEVICE_ACTIVE_TTL.
+ *  Every activation path calls invalidateDeviceActive, so a re-activated
+ *  device is never blocked longer than the TTL. */
+export async function markDeviceInactive(deviceId: string): Promise<void> {
+  await cacheSet(deviceActiveKey(deviceId), '0', DEVICE_ACTIVE_TTL);
+}
+
 export async function invalidateDeviceActive(deviceId: string): Promise<void> {
   if (deviceId) await cacheDel(deviceActiveKey(deviceId));
 }

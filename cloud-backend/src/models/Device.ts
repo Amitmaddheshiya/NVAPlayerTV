@@ -39,18 +39,11 @@ export interface IDevice extends Document {
     schedule?: any;
     mediaUrls?: string[];
   };
-  // Cache tracking for offline support
+  // Cache tracking for offline support. cachedMedia/totalCacheSize were
+  // removed — they duplicated config.sections media URLs and were never read.
   cacheInfo: {
     configVersion: number;
     lastSyncTime: Date;
-    cachedMedia: Array<{
-      mediaId: string;
-      url: string;
-      size: number;
-      cachedAt: Date;
-      section: number;
-    }>;
-    totalCacheSize: number;
   };
   configHistory: Array<{
     config: Record<string, unknown>;
@@ -156,14 +149,6 @@ const DeviceSchema = new Schema<IDevice>(
     cacheInfo: {
       configVersion: { type: Number, default: 0 },
       lastSyncTime: { type: Date, default: Date.now },
-      cachedMedia: [{
-        mediaId: { type: String },
-        url: { type: String },
-        size: { type: Number, default: 0 },
-        cachedAt: { type: Date, default: Date.now },
-        section: { type: Number },
-      }],
-      totalCacheSize: { type: Number, default: 0 },
     },
     configHistory: [{
       config: { type: Schema.Types.Mixed, required: true },
@@ -193,15 +178,17 @@ const DeviceSchema = new Schema<IDevice>(
   { timestamps: true }
 );
 
-// Index for faster queries (unique fields already have indexes)
-DeviceSchema.index({ status: 1 });
-DeviceSchema.index({ assignedUserId: 1 });
-DeviceSchema.index({ createdBy: 1 });
-DeviceSchema.index({ group: 1 });
+// Index for faster queries (unique fields already have indexes).
+// Redundant prefix indexes removed: {status:1} is covered by
+// {status:1,lastSeen:-1}; {assignedUserId:1} and {assignedUserId:1,status:1}
+// are covered by {assignedUserId:1,status:1,lastSeen:-1}. Heartbeats update
+// lastSeen/status/updatedAt every ~3min/device, so every index containing
+// those fields pays write amplification — keep the set minimal.
 DeviceSchema.index({ lastSeen: -1 }); // For offline detection
 DeviceSchema.index({ status: 1, lastSeen: -1 }); // Compound index for offline detection queries
-DeviceSchema.index({ assignedUserId: 1, status: 1 }); // Compound index for user's online devices
 DeviceSchema.index({ assignedUserId: 1, status: 1, lastSeen: -1 }); // Compound index for user's devices with status and lastSeen
+DeviceSchema.index({ createdBy: 1 });
+DeviceSchema.index({ group: 1 });
 DeviceSchema.index({ lastConfiguredBy: 1, lastConfiguredAt: -1 }); // For audit tracking
 DeviceSchema.index({ 'cacheInfo.configVersion': 1 }); // For cache sync
 DeviceSchema.index({ updatedAt: -1 }); // getDevices sort (admin/unfiltered)

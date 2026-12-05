@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { deviceAPI, userAPI, mediaAPI } from '../../services/api';
+import { deviceAPI, userAPI, mediaAPI, adminLicenseAPI } from '../../services/api';
 import api from '../../services/api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
-import { Users, Monitor, Wifi, HardDrive, Upload, TrendingUp, Store, BarChart3 } from 'lucide-react';
+import { Users, Monitor, Wifi, HardDrive, Upload, TrendingUp, Store, BarChart3, FileText, Ban, KeyRound } from 'lucide-react';
 import { subscribeToDeviceUpdates } from '../../services/socket';
 import { SkeletonStats, SkeletonCard } from '../../components/ui/Skeleton';
 import { ExpirySummaryCard } from '../../components/ExpirySummaryCard';
@@ -71,6 +71,24 @@ export const AdminDashboard = () => {
     retry: 1,
   });
 
+  // Pending orders awaiting payment confirmation + suspended accounts.
+  const pendingOrdersQuery = useQuery({
+    queryKey: ['admin-pending-orders'],
+    queryFn: async () => (await adminLicenseAPI.getOrders({ status: 'pending', limit: 1 })).data,
+    staleTime: 30 * 1000,
+  });
+  const suspendedUsersQuery = useQuery({
+    queryKey: ['admin-suspended-users'],
+    queryFn: async () => (await userAPI.getUsers({ suspended: 'true', page: 1, limit: 1 })).data,
+    staleTime: 60 * 1000,
+  });
+  // License pool status counts (unused/active/expired/revoked).
+  const licenseStatsQuery = useQuery({
+    queryKey: ['admin-license-stats'],
+    queryFn: async () => (await adminLicenseAPI.getLicenses({ limit: 1 })).data,
+    staleTime: 60 * 1000,
+  });
+
   const stats = statsQuery.data || {
     totalUsers: 0,
     totalDevices: 0,
@@ -121,7 +139,7 @@ export const AdminDashboard = () => {
       <h1 className="text-lg sm:text-xl md:text-2xl font-bold text-gray-900 mb-2 sm:mb-3">Admin Dashboard</h1>
 
         {/* Stats Cards */}
-        <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 mb-3 sm:mb-4">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3 mb-3 sm:mb-4">
           <Card>
             <CardContent className="p-3 sm:p-4 md:p-6">
               <div className="flex items-center gap-2 sm:gap-3 md:gap-4">
@@ -171,10 +189,38 @@ export const AdminDashboard = () => {
               </CardContent>
             </Card>
           </div>
+
+          <div className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => window.location.href = '/admin/orders'}>
+            <Card>
+              <CardContent className="p-3 sm:p-4 md:p-6">
+                <div className="flex items-center gap-2 sm:gap-3 md:gap-4">
+                  <FileText className={`w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 ${(pendingOrdersQuery.data?.total || 0) > 0 ? 'text-amber-600' : 'text-gray-400'}`} />
+                  <div>
+                    <p className="text-xs sm:text-sm text-gray-600">Pending Orders</p>
+                    <p className={`text-lg sm:text-xl md:text-2xl font-bold ${(pendingOrdersQuery.data?.total || 0) > 0 ? 'text-amber-600' : ''}`}>{pendingOrdersQuery.data?.total ?? '—'}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => window.location.href = '/admin/users'}>
+            <Card>
+              <CardContent className="p-3 sm:p-4 md:p-6">
+                <div className="flex items-center gap-2 sm:gap-3 md:gap-4">
+                  <Ban className={`w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 ${(suspendedUsersQuery.data?.total || 0) > 0 ? 'text-red-600' : 'text-gray-400'}`} />
+                  <div>
+                    <p className="text-xs sm:text-sm text-gray-600">Suspended</p>
+                    <p className={`text-lg sm:text-xl md:text-2xl font-bold ${(suspendedUsersQuery.data?.total || 0) > 0 ? 'text-red-600' : ''}`}>{suspendedUsersQuery.data?.total ?? '—'}</p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
         </div>
 
         {/* Additional Stats */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 mb-3 sm:mb-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-3 mb-3 sm:mb-4">
           <ExpirySummaryCard expirySummary={expiryQuery.data} />
           <Card>
             <CardHeader>
@@ -231,14 +277,39 @@ export const AdminDashboard = () => {
               )}
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
+                <KeyRound className="w-4 h-4 sm:w-5 sm:h-5" />
+                License Pool
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {licenseStatsQuery.data ? (
+                <div className="space-y-2 text-xs sm:text-sm">
+                  <div className="flex justify-between"><span className="text-gray-600">Total</span><span className="font-bold">{licenseStatsQuery.data.total}</span></div>
+                  <div className="flex justify-between"><span className="text-gray-600">Unused</span><span className="font-bold text-blue-600">{licenseStatsQuery.data.statusCounts?.unused || 0}</span></div>
+                  <div className="flex justify-between"><span className="text-gray-600">Active</span><span className="font-bold text-green-600">{licenseStatsQuery.data.statusCounts?.active || 0}</span></div>
+                  <div className="flex justify-between"><span className="text-gray-600">Expired / Revoked</span><span className="font-bold text-gray-500">{(licenseStatsQuery.data.statusCounts?.expired || 0) + (licenseStatsQuery.data.statusCounts?.revoked || 0)}</span></div>
+                </div>
+              ) : (
+                <div className="text-center py-3 text-gray-500 text-xs sm:text-sm">Loading…</div>
+              )}
+            </CardContent>
+          </Card>
         </div>
 
-        {/* Mode-wise Device Distribution */}
-        <Card className="mb-3 sm:mb-4">
+        {/* Mode-wise Device Distribution + Dealers Overview — side by side on wide screens */}
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 mb-3 sm:mb-4 items-start">
+        <Card className={`${(dealersUsageQuery.data?.data || []).length === 0 ? 'xl:col-span-2' : ''} mb-0`}>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
               <BarChart3 className="w-4 h-4 sm:w-5 sm:h-5" />
               Device Distribution by Mode
+              {modeDistQuery.data?.total > 0 && (
+                <span className="ml-auto text-[10px] sm:text-xs font-normal text-gray-400">{modeDistQuery.data.total} total</span>
+              )}
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -254,8 +325,8 @@ export const AdminDashboard = () => {
                 <div className="space-y-2.5">
                   {dist.map((d) => (
                     <div key={d.mode} className="flex items-center gap-3">
-                      <div className="w-20 sm:w-24 text-xs sm:text-sm font-medium text-gray-700 capitalize shrink-0">
-                        {d.mode === 'adminOnly' ? 'Admin Only' : d.mode}
+                      <div className="w-16 sm:w-20 text-xs sm:text-sm font-medium text-gray-700 shrink-0">
+                        {d.mode === 'adminOnly' ? 'Admin' : d.mode === 'cloudByos' ? 'BYOS' : d.mode.toUpperCase()}
                       </div>
                       <div className="flex-1 bg-gray-100 rounded-full h-5 sm:h-6 overflow-hidden relative">
                         <div
@@ -266,8 +337,8 @@ export const AdminDashboard = () => {
                           {d.total > 0 ? `${d.total} (${Math.round((d.total / (modeDistQuery.data?.total || 1)) * 100)}%)` : ''}
                         </span>
                       </div>
-                      <div className="text-[10px] sm:text-xs text-gray-500 shrink-0 w-24 sm:w-32 text-right">
-                        {d.online} online · {d.activated} active
+                      <div className="text-[9px] sm:text-[10px] text-gray-400 shrink-0 w-20 sm:w-24 text-right leading-tight">
+                        {d.online} on · {d.activated} act
                       </div>
                     </div>
                   ))}
@@ -279,7 +350,7 @@ export const AdminDashboard = () => {
 
         {/* Dealers Overview */}
         {(dealersUsageQuery.data?.data || []).length > 0 && (
-          <Card className="mb-3 sm:mb-4">
+          <Card className="mb-0">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-sm sm:text-base">
                 <Store className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -288,7 +359,7 @@ export const AdminDashboard = () => {
             </CardHeader>
             <CardContent>
               <div className="overflow-x-auto">
-                <table className="w-full text-xs sm:text-sm">
+                <table className="w-full min-w-[540px] text-xs sm:text-sm">
                   <thead className="text-gray-500 border-b">
                     <tr>
                       <th className="text-left py-2 pr-3 font-medium">Dealer</th>
@@ -333,6 +404,7 @@ export const AdminDashboard = () => {
             </CardContent>
           </Card>
         )}
+        </div>
 
         {/* System Health — live /api/health probe (DB readyState), not hardcoded */}
         <Card>

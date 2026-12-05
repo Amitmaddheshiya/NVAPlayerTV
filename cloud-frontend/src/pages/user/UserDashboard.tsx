@@ -30,6 +30,8 @@ export const UserDashboard = () => {
         assignOpsLimit: usage?.assignOps?.limit ?? 15,
         deviceLimit: usage?.devices?.limit ?? 4,
         fileSizeLimitMB: usage?.fileSizeLimitMB ?? 500,
+        subUsersUsed: usage?.subUsers?.used ?? 0,
+        subUsersLimit: usage?.subUsers?.limit ?? 0,
       };
     },
   });
@@ -58,6 +60,8 @@ export const UserDashboard = () => {
     assignOpsLimit: 0,
     deviceLimit: 0,
     fileSizeLimitMB: 500,
+    subUsersUsed: 0,
+    subUsersLimit: 0,
   };
   const loading = statsQuery.isLoading;
 
@@ -229,7 +233,7 @@ export const UserDashboard = () => {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2 sm:gap-3">
               <div className="p-2 sm:p-3 bg-gray-50 rounded-lg">
                 <div className="text-[10px] sm:text-xs text-gray-600">Storage</div>
                 <div className="text-sm sm:text-base font-bold">{formatBytes(stats.storageUsed)} / {(stats.storageLimit / (1024*1024*1024)).toFixed(1)} GB</div>
@@ -253,6 +257,10 @@ export const UserDashboard = () => {
               <div className="p-2 sm:p-3 bg-gray-50 rounded-lg">
                 <div className="text-[10px] sm:text-xs text-gray-600">Monthly upload data</div>
                 <div className="text-sm sm:text-base font-bold">{formatBytes(stats.currentMonthUpload)} / {stats.monthlyLimit} GB</div>
+              </div>
+              <div className="p-2 sm:p-3 bg-gray-50 rounded-lg">
+                <div className="text-[10px] sm:text-xs text-gray-600">Sub-users</div>
+                <div className="text-sm sm:text-base font-bold">{stats.subUsersUsed} / {stats.subUsersLimit || '—'}</div>
               </div>
             </div>
             <p className="text-[10px] sm:text-xs text-gray-500 mt-2 sm:mt-3">

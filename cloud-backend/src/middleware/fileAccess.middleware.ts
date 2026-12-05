@@ -6,6 +6,7 @@ import jwt from 'jsonwebtoken';
 import env from '../config/env';
 import { getMediaPathFromUrl } from '../utils/mediaUrl';
 import { getDealerScopeUserIds } from '../utils/dealerScope';
+import { cacheGet, cacheSet } from '../config/redis';
 import {
   getCachedMediaAuth,
   setCachedMediaAuth,
@@ -13,6 +14,7 @@ import {
   setCachedDevicePaths,
   isDeviceActiveCached,
   markDeviceActive,
+  markDeviceInactive,
 } from '../utils/fileAccessCache';
 
 export const fileAccessAuth = async (req: Request, res: Response, next: NextFunction) => {
@@ -81,6 +83,7 @@ export const fileAccessAuth = async (req: Request, res: Response, next: NextFunc
         const activeDevice = await Device.findOne({ deviceId, activated: true }).select('_id');
         deviceActive = !!activeDevice;
         if (deviceActive) await markDeviceActive(deviceId);
+        else await markDeviceInactive(deviceId);
       }
       if (!deviceActive) {
         return res.status(401).json({ error: 'Device is inactive or unauthorized' });
@@ -128,7 +131,25 @@ export const fileAccessAuth = async (req: Request, res: Response, next: NextFunc
     if (decoded?.role !== 'admin' && decoded?.role !== 'user' && decoded?.role !== 'sub-user' && decoded?.role !== 'dealer') {
       return res.status(401).json({ error: 'Invalid token role' });
     }
-    const user = await User.findById(decoded.userId).select('role parentId');
+    // User role/parentId lookup — cached 15s. CMS video preview issues many
+    // range requests per file; without this each one hit MongoDB. Role
+    // changes propagate within 15s (same order as other file-access caches).
+    const userCacheKey = `fileauth:user:${decoded.userId}`;
+    let user: any = null;
+    const cachedUser = await cacheGet(userCacheKey);
+    if (cachedUser) {
+      user = JSON.parse(cachedUser);
+    } else {
+      const fresh = await User.findById(decoded.userId).select('role parentId').lean();
+      if (fresh) {
+        user = {
+          _id: String((fresh as any)._id),
+          role: (fresh as any).role,
+          parentId: (fresh as any).parentId ? String((fresh as any).parentId) : null,
+        };
+        await cacheSet(userCacheKey, JSON.stringify(user), 15);
+      }
+    }
     if (!user || user.role !== decoded.role) return res.status(401).json({ error: 'User session is no longer valid' });
     if (decoded.role === 'dealer') {
       // Dealers may preview media uploaded by any account in their tree.

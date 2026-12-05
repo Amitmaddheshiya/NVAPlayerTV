@@ -5,7 +5,7 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { useToast } from '../../components/ui/Toast';
-import { ClipboardList, CheckCircle, RotateCcw, Search } from 'lucide-react';
+import { ClipboardList, CheckCircle, RotateCcw, Search, Trash2 } from 'lucide-react';
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
   pending: { label: 'Pending', color: 'text-amber-600' },
@@ -22,6 +22,7 @@ export const AdminOrders = () => {
   const [searchInput, setSearchInput] = useState('');
   const [confirmTarget, setConfirmTarget] = useState<any | null>(null);
   const [refundTarget, setRefundTarget] = useState<any | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [txnRef, setTxnRef] = useState('');
   const [refundReason, setRefundReason] = useState('');
 
@@ -42,6 +43,18 @@ export const AdminOrders = () => {
       queryClient.invalidateQueries({ queryKey: ['admin-products'] });
     } catch (e: any) {
       toastError(e?.response?.data?.error || 'Failed to confirm');
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await adminLicenseAPI.deleteOrder(deleteTarget._id);
+      success(`Order ${deleteTarget.orderNo} deleted`);
+      setDeleteTarget(null);
+      queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
+    } catch (e: any) {
+      toastError(e?.response?.data?.error || 'Failed to delete order');
     }
   };
 
@@ -148,6 +161,11 @@ export const AdminOrders = () => {
                               <RotateCcw className="w-4 h-4 mr-1" /> Refund
                             </Button>
                           )}
+                          {o.status !== 'paid' && (
+                            <Button size="sm" variant="secondary" onClick={() => setDeleteTarget(o)} title="Delete order record">
+                              <Trash2 className="w-4 h-4" />
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -194,6 +212,11 @@ export const AdminOrders = () => {
                         <RotateCcw className="w-4 h-4 mr-1" /> Refund
                       </Button>
                     )}
+                    {o.status !== 'paid' && (
+                      <Button size="sm" variant="secondary" onClick={() => setDeleteTarget(o)} className="flex-1">
+                        <Trash2 className="w-4 h-4 mr-1" /> Delete
+                      </Button>
+                    )}
                   </div>
                 </div>
               );
@@ -218,6 +241,28 @@ export const AdminOrders = () => {
             <div className="flex justify-end gap-2 mt-4">
               <Button variant="secondary" onClick={() => setConfirmTarget(null)}>Cancel</Button>
               <Button onClick={handleConfirm}>Confirm & Generate Licenses</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete order modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/50">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-4 sm:p-6">
+            <h3 className="text-lg font-semibold text-gray-900 mb-2 flex items-center gap-2">
+              <Trash2 className="w-5 h-5 text-red-600" /> Delete Order
+            </h3>
+            <p className="text-sm text-gray-600 mb-2">
+              Order <span className="font-mono">{deleteTarget.orderNo}</span> — ₹{deleteTarget.totalAmount.toLocaleString()}
+              <br /><span className="text-xs text-gray-400">Status: {deleteTarget.status}</span>
+            </p>
+            <p className="text-xs text-red-600 bg-red-50 rounded p-2 mb-4">
+              This permanently deletes the order record. It cannot be undone. Paid orders must be refunded first — the server will reject deletion if any live license still references this order.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+              <Button variant="danger" onClick={handleDelete}>Delete Order</Button>
             </div>
           </div>
         </div>

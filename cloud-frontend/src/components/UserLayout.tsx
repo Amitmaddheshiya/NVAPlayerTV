@@ -17,8 +17,8 @@ export const UserLayout = ({ children }: UserLayoutProps) => {
 
   const [user, setUser] = useState<any>(() => JSON.parse(localStorage.getItem('user') || '{}'));
 
-  // Refresh the stored profile on mount — dealer/admin may have changed
-  // subUserLimit, permissions or role since the last login.
+  // Refresh the stored profile on mount — permissions or role may have
+  // changed since the last login.
   useEffect(() => {
     userAPI.getMe().then((res) => {
       const fresh = res.data || {};
@@ -43,7 +43,7 @@ export const UserLayout = ({ children }: UserLayoutProps) => {
     { path: `${base}/sub-users`, icon: Users, label: 'Sub-users', subUsersOnly: true },
     { path: `${base}/settings`, icon: Settings, label: 'Settings', permission: 'settings' },
   ].filter((item: any) => {
-    if (item.subUsersOnly) return !isSubUser && Number(user.subUserLimit || 0) > 0;
+    if (item.subUsersOnly) return !isSubUser;
     return !item.permission || canAccess(item.permission);
   });
 

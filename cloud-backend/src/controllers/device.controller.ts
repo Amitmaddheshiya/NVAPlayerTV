@@ -245,12 +245,26 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
     // Health summary across ALL devices matching the current filters (same
     // scope rules as the list itself, so no cross-user leakage). Computed
     // server-side from the same fields the per-row chips use.
-    const healthDocs = await Device.find(filter)
-      .select('status lastSeen mode health cacheInfo.configVersion expiresAt graceEndsAt activated deactivatedReason')
-      .lean();
-    const healthSummary = summarizeDeviceHealth(healthDocs as any);
-    // Expiry rollup over the same scope — powers the dashboard expiry card.
-    const expirySummary = summarizeDeviceExpiry(healthDocs as any);
+    // Cached under a filter-only key (no page/limit/sort) so every paginated
+    // variant of the same filter reuses one summary instead of re-scanning
+    // the whole matching set per request.
+    const healthCacheKey = `devices:health:${req.userRole}:${req.userId || 'admin'}:${status || ''}:${group || ''}:${assignedUserId || ''}:${excludeAssignedUserId || ''}:${includeUnassigned || ''}:${mode || ''}:${search || ''}`;
+    let healthSummary: any;
+    let expirySummary: any;
+    const cachedHealth = await cacheGet(healthCacheKey);
+    if (cachedHealth) {
+      const parsed = JSON.parse(cachedHealth);
+      healthSummary = parsed.healthSummary;
+      expirySummary = parsed.expirySummary;
+    } else {
+      const healthDocs = await Device.find(filter)
+        .select('status lastSeen mode health cacheInfo.configVersion expiresAt graceEndsAt activated deactivatedReason')
+        .lean();
+      healthSummary = summarizeDeviceHealth(healthDocs as any);
+      // Expiry rollup over the same scope — powers the dashboard expiry card.
+      expirySummary = summarizeDeviceExpiry(healthDocs as any);
+      await cacheSet(healthCacheKey, JSON.stringify({ healthSummary, expirySummary }), 60);
+    }
 
     // Get paginated devices
     const devices = await Device.find(filter)
@@ -275,6 +289,16 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
         fingerprintBound,
       };
     });
+
+    // Attach the bound license key for display — one batched lookup per page.
+    const licenseIds = [...new Set(devicesWithActivation.map((d: any) => d.licenseId).filter(Boolean).map(String))];
+    if (licenseIds.length) {
+      const licDocs = await License.find({ _id: { $in: licenseIds } }).select('licenseKey').lean();
+      const keyMap = new Map(licDocs.map((l: any) => [String(l._id), l.licenseKey]));
+      for (const d of devicesWithActivation as any[]) {
+        d.licenseKey = d.licenseId ? keyMap.get(String(d.licenseId)) || null : null;
+      }
+    }
 
     const totalPages = Math.ceil(total / limitNum);
 
@@ -392,8 +416,6 @@ export const retryCloudSync = async (req: AuthRequest, res: Response): Promise<v
     device.cacheInfo = device.cacheInfo || {
       configVersion: 0,
       lastSyncTime: new Date(),
-      cachedMedia: [],
-      totalCacheSize: 0,
     } as any;
     const configVersion = Number(device.cacheInfo.configVersion || 0) + 1;
     device.cacheInfo.configVersion = configVersion;
@@ -437,11 +459,16 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
     if (appVersion) update.appVersion = appVersion;
     if (location) update.location = location;
     // Device labels are admin managed; heartbeat payloads must not overwrite them.
+    // NOTE: `config` is intentionally NOT in this projection — it is the
+    // largest subdocument and is only needed when the client's
+    // configVersion is stale (rare). Fetching it here cost one full-config
+    // read per heartbeat (~222/sec at 40k devices); the version check below
+    // decides whether a second, config-only read is warranted.
     const device = await Device.findOneAndUpdate(
       { deviceId },
       { $set: update },
       { new: true, runValidators: true }
-    ).select('deviceId name assignedUserId createdBy status lastSeen appVersion storage cacheInfo.configVersion config emergencyAlert mode cloudServerUrl expiresAt graceEndsAt deactivatedReason licenseId licenseSource +fingerprintHash');
+    ).select('deviceId name assignedUserId createdBy status lastSeen appVersion storage cacheInfo.configVersion emergencyAlert mode cloudServerUrl expiresAt graceEndsAt deactivatedReason licenseId licenseSource +fingerprintHash');
 
     if (!device) {
       // Device not found - reject connection for security
@@ -482,6 +509,13 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
     // Send the full configuration only when the player's persisted version is stale.
     const configVersion = Number(device.cacheInfo?.configVersion || 0);
     const hasNewConfig = Number(clientConfigVersion) !== configVersion;
+    // Config-only read, only on version mismatch — the common heartbeat path
+    // never touches the config subdocument.
+    let configPayload: any;
+    if (hasNewConfig) {
+      const configDoc = await Device.findOne({ deviceId }).select('config').lean();
+      if (configDoc?.config) configPayload = rewriteConfigMediaUrlsForDelivery(configDoc.config);
+    }
     res.json({
       success: true,
       configVersion,
@@ -497,7 +531,7 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       graceEndsAt: device.graceEndsAt || null,
       deactivatedReason: device.deactivatedReason || null,
       ...(fingerprintMismatch ? { fingerprintMismatch: true } : {}),
-      ...(hasNewConfig && device.config ? { config: rewriteConfigMediaUrlsForDelivery(device.config) } : {}),
+      ...(hasNewConfig && configPayload ? { config: configPayload } : {}),
     });
   } catch (error) {
     console.error('Heartbeat error:', error);
@@ -541,14 +575,23 @@ export const reportDeviceHealth = async (req: AuthRequest, res: Response): Promi
       // clear when the recovered file matches the recorded error (or no
       // fileName was sent) — a healthy image must not hide a broken video.
       const okFileName = String(req.body?.fileName || '').trim();
-      const current = await Device.findOne({ deviceId, activated: true }).select('health.lastError').lean();
-      if (!current) {
-        res.status(404).json({ error: 'Device not found or inactive' });
-        return;
-      }
-      const lastError = (current as any).health?.lastError;
-      const matches = !okFileName || !lastError?.fileName || lastError.fileName === okFileName;
-      if (lastError && matches) {
+      if (okFileName) {
+        // fileName sent — only clear lastError when it matches the recorded
+        // error (or the error has no fileName). Requires one read.
+        const current = await Device.findOne({ deviceId, activated: true }).select('health.lastError').lean();
+        if (!current) {
+          res.status(404).json({ error: 'Device not found or inactive' });
+          return;
+        }
+        const lastError = (current as any).health?.lastError;
+        const matches = !lastError?.fileName || lastError.fileName === okFileName;
+        if (lastError && matches) {
+          update.$unset = { 'health.lastError': '' };
+        }
+      } else {
+        // No fileName — recovery applies unconditionally; $unset on a
+        // missing field is a no-op, and the findOneAndUpdate below still
+        // returns 404 for unknown/inactive devices.
         update.$unset = { 'health.lastError': '' };
       }
     } else {
@@ -733,8 +776,6 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     device.cacheInfo = device.cacheInfo || {
       configVersion: 0,
       lastSyncTime: new Date(),
-      cachedMedia: [],
-      totalCacheSize: 0,
     };
     device.cacheInfo.configVersion += 1;
     device.cacheInfo.lastSyncTime = new Date();
@@ -751,29 +792,6 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       message: 'Waiting for device to download and apply this configuration',
       updatedAt: new Date(),
     });
-
-    // Update cached media tracking
-    const cachedMediaArray: any[] = [];
-    let totalCacheSize = 0;
-    if (device.config.sections && Array.isArray(device.config.sections)) {
-      device.config.sections.forEach((section: any, sectionIndex: number) => {
-        if (section.contentType === 'multimedia' && section.mediaUrls) {
-          section.mediaUrls.forEach((url: string) => {
-            // Try to find media by URL
-            const mediaId = url.split('/').pop()?.split('-')[0] || '';
-            cachedMediaArray.push({
-              mediaId,
-              url,
-              size: 0, // Will be updated by device heartbeat
-              cachedAt: new Date(),
-              section: sectionIndex + 1,
-            });
-          });
-        }
-      });
-    }
-    device.cacheInfo.cachedMedia = cachedMediaArray;
-    device.cacheInfo.totalCacheSize = totalCacheSize;
 
     console.log(`Config update for device ${deviceId}: layout=${device.config.layout}, sections=${Array.isArray(device.config.sections) ? device.config.sections.length : 0}, configVersion=${device.cacheInfo.configVersion}`);
 
@@ -1093,7 +1111,7 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
     const grace = isDealer ? clampGraceDays(undefined) : clampGraceDays(graceDays);
     let { expiresAt, graceEndsAt } = computeExpiryDates(plan, grace);
     if (!expiresAt) {
-      const modeDays = Number((await GlobalConfig.findOne().lean())?.modeExpiryDays?.[isDeviceMode(mode) ? mode : 'usb']) || 0;
+      const modeDays = Number((await (GlobalConfig as any).getConfig())?.modeExpiryDays?.[isDeviceMode(mode) ? mode : 'usb']) || 0;
       if (modeDays > 0) {
         ({ expiresAt, graceEndsAt } = computeExpiryFromDays(modeDays, grace));
       }
@@ -1127,8 +1145,6 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
       cacheInfo: {
         configVersion: 0,
         lastSyncTime: new Date(),
-        cachedMedia: [],
-        totalCacheSize: 0,
       },
     });
 
@@ -1186,6 +1202,18 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
       }
     }
 
+    // License-mandatory invariant: a non-adminOnly device may only remain
+    // activated when a license is actually bound. The device was saved with
+    // activated=wantsActivated BEFORE the claim/comp attempts above — a
+    // failed claim must not leave an activated, license-less device behind
+    // (it would play for free and never hit the expiry sweep).
+    if (wantsActivated && device.mode !== 'adminOnly' && device.activated && !device.licenseId) {
+      device.activated = false;
+      device.deactivatedReason = null;
+      await device.save();
+      await invalidateDeviceActive(deviceId);
+    }
+
     await cacheDelPattern('devices:*');
     await cacheDelPattern('users:*');
     await invalidateDealerQuota();
@@ -1236,6 +1264,10 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       res.status(404).json({ error: 'Device not found' });
       return;
     }
+    // Snapshot pre-update state for the change audit below.
+    const wasActivated = device.activated;
+    const prevMode = device.mode;
+    let expiryChanged = false;
 
     // Non-admin users can only update their assigned devices
     if (req.userRole !== 'admin' && !canAccessDevice(req, device)) {
@@ -1429,6 +1461,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       device.expiresAt = expiresAt;
       device.graceEndsAt = graceEndsAt;
       device.graceDays = grace;
+      expiryChanged = true;
       // Renewing an expired device re-activates it automatically.
       if (expiresAt && device.deactivatedReason === 'expired') {
         device.activated = true;
@@ -1442,6 +1475,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       }
       const grace = clampGraceDays(updates.graceDays);
       device.graceDays = grace;
+      expiryChanged = true;
       if (device.expiresAt) {
         device.graceEndsAt = new Date(new Date(device.expiresAt).getTime() + grace * 86400000);
       } else {
@@ -1554,13 +1588,13 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       // them before the device is exposed to its next account.
       await ScheduleTemplate.deleteMany({ targetType: 'device', targetId: deviceId });
       await Media.updateMany({ assignedDevices: deviceId }, { $pull: { assignedDevices: deviceId } });
-      const resetConfig = { ...device.config, layout: 'fullscreen', sections: [], mediaUrls: [], ticker: { text: '' } } as any;
+      const resetConfig = { ...device.config, layout: 'fullscreen', sections: [], ticker: { text: '' } } as any;
       delete resetConfig.schedule;
+      delete resetConfig.mediaUrls;
       device.config = resetConfig;
       if (device.cacheInfo) {
         device.cacheInfo.configVersion += 1;
         device.cacheInfo.lastSyncTime = new Date();
-        device.cacheInfo.cachedMedia = [];
       }
       device.set('health.cloudSync', {
         configVersion: device.cacheInfo?.configVersion || 0,
@@ -1604,6 +1638,25 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
       });
+    }
+
+    // Audit log for non-assignment device changes (mode, expiry, activation).
+    const activationChanged = updates.activated !== undefined && updates.activated !== wasActivated;
+    if ((modeChanged || expiryChanged || activationChanged) && req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'update_device',
+        targetType: 'device',
+        targetId: deviceId,
+        details: {
+          deviceName: device.name,
+          ...(modeChanged ? { previousMode: prevMode, newMode: device.mode } : {}),
+          ...(expiryChanged ? { expiryPlan: device.expiryPlan, expiresAt: device.expiresAt, graceDays: device.graceDays } : {}),
+          ...(activationChanged ? { activated: device.activated, deactivatedReason: device.deactivatedReason } : {}),
+        },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch((err) => console.error('Device update audit log failed:', err));
     }
 
     console.log(`Device updated: ${deviceId} by admin ${req.userId}, assigned to user: ${updates.assignedUserId || 'none'}`);
@@ -1684,7 +1737,7 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
     // Per-mode auto-expiry: a device with no manual expiry picks up the new
     // mode's default from GlobalConfig. Existing expiries are never overridden.
     if (!device.expiresAt) {
-      const modeDays = Number((await GlobalConfig.findOne().lean())?.modeExpiryDays?.[device.mode]) || 0;
+      const modeDays = Number((await (GlobalConfig as any).getConfig())?.modeExpiryDays?.[device.mode]) || 0;
       if (modeDays > 0) {
         const auto = computeExpiryFromDays(modeDays, clampGraceDays(device.graceDays));
         device.expiresAt = auto.expiresAt;
@@ -1703,6 +1756,23 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
     // Mode changes move the device between dealer quota buckets.
     await invalidateDealerQuota();
     pushModeToDevice(deviceId, { mode: device.mode, source: 'cms' });
+
+    if (req.userId) {
+      await AuditLog.create({
+        userId: req.userId,
+        action: 'update_device',
+        targetType: 'device',
+        targetId: deviceId,
+        details: {
+          deviceName: device.name,
+          previousMode: prevMode,
+          newMode: device.mode,
+          cloudServerUrl: device.cloudServerUrl || null,
+        },
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      }).catch((err) => console.error('Device mode audit log failed:', err));
+    }
 
     res.json({
       success: true,

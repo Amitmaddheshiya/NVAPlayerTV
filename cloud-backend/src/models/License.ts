@@ -37,7 +37,9 @@ const LicenseSchema = new Schema<ILicense>(
     licenseKey: { type: String, required: true, unique: true, index: true },
     productSku: { type: String, required: true, index: true },
     orderId: { type: Schema.Types.ObjectId, ref: 'Order' },
-    ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    // No field-level index on ownerId — the {ownerId,productSku,status}
+    // compound below covers ownerId-prefix queries.
+    ownerId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     assignedUserId: { type: Schema.Types.ObjectId, ref: 'User' },
     boundDeviceId: { type: Schema.Types.ObjectId, ref: 'Device' },
     status: { type: String, enum: ['unused', 'active', 'expired', 'revoked', 'suspended'], default: 'unused', index: true },

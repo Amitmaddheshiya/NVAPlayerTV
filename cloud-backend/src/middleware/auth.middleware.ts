@@ -5,6 +5,7 @@ import env from '../config/env';
 import User from '../models/User';
 import { cacheGet } from '../config/redis';
 import { getDealerScopeUserIds } from '../utils/dealerScope';
+import { isDeviceActiveCached, markDeviceActive, markDeviceInactive } from '../utils/fileAccessCache';
 
 export interface AuthRequest extends Request {
   userId?: string;
@@ -30,8 +31,23 @@ export const verifyDeviceToken = async (token: string, expectedDeviceId?: string
     const decoded = jwt.verify(token, env.JWT_SECRET) as { role?: string; deviceId?: string };
     if (decoded.role !== 'device' || !decoded.deviceId) return null;
     if (expectedDeviceId && decoded.deviceId !== expectedDeviceId) return null;
+    // Activated check — same 30s cache fileAccessAuth uses. Every heartbeat,
+    // health report, sync-status post and socket connect used to cost one
+    // Mongo read; deactivation paths call invalidateDeviceActive and the TTL
+    // bounds sweep-driven deactivations.
+    const cachedActive = await isDeviceActiveCached(decoded.deviceId);
+    // Cached '0' = DB recently reported inactive — reject without a read.
+    // Activation paths call invalidateDeviceActive, so this can't go stale
+    // beyond the 30s TTL.
+    if (cachedActive === false) return null;
+    if (cachedActive === true) return decoded.deviceId;
     const device = await (await import('../models/Device')).default.findOne({ deviceId: decoded.deviceId, activated: true }).select('_id');
-    return device ? decoded.deviceId : null;
+    if (!device) {
+      await markDeviceInactive(decoded.deviceId);
+      return null;
+    }
+    await markDeviceActive(decoded.deviceId);
+    return decoded.deviceId;
   } catch {
     return null;
   }

@@ -589,6 +589,11 @@ export const AdminDevices = () => {
                         {device.deviceId}
                         <DeviceModeBadge mode={device.mode} />
                       </div>
+                      {device.licenseKey && (
+                        <div className="text-[10px] font-mono text-gray-400 truncate" title={`License: ${device.licenseKey}`}>
+                          {device.licenseKey}
+                        </div>
+                      )}
                       {(device.contactName || device.mobileNo) && (
                         <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
                           {[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}
@@ -666,6 +671,11 @@ export const AdminDevices = () => {
                         {device.deviceId}
                         <DeviceModeBadge mode={device.mode} />
                       </div>
+                      {device.licenseKey && (
+                        <div className="text-[10px] font-mono text-gray-400 truncate" title={`License: ${device.licenseKey}`}>
+                          {device.licenseKey}
+                        </div>
+                      )}
                       {(device.contactName || device.mobileNo) && (
                         <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
                           {[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}
@@ -708,7 +718,7 @@ export const AdminDevices = () => {
       <ConfirmDialog
         open={!!deleteTarget}
         title="Delete Device"
-        message="Are you sure you want to delete this device? This cannot be undone."
+        message="Permanently delete this device? Its config, schedules and group memberships are removed. A purchased license returns to the owner's pool; a comp license is revoked. The TV goes offline immediately — this cannot be undone."
         confirmLabel="Delete"
         danger
         onConfirm={handleDelete}
@@ -718,7 +728,7 @@ export const AdminDevices = () => {
       <ConfirmDialog
         open={bulkDeleteOpen}
         title="Delete Selected Devices"
-        message={`Delete ${selectedIds.size} selected device(s)? This cannot be undone.`}
+        message={`Permanently delete ${selectedIds.size} device(s)? Configs, schedules and group memberships are removed. Purchased licenses return to their owners' pools; comp licenses are revoked. All selected TVs go offline immediately — this cannot be undone.`}
         confirmLabel={bulkBusy ? 'Deleting...' : 'Delete'}
         danger
         onConfirm={handleBulkDelete}

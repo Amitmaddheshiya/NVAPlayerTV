@@ -6,6 +6,7 @@ import Media from '../models/Media';
 import Group from '../models/Group';
 import AuditLog from '../models/AuditLog';
 import ScheduleTemplate from '../models/Schedule';
+import License from '../models/License';
 import GlobalConfig from '../models/GlobalConfig';
 import { getStorageService } from '../config/storage';
 import { getSocketInstance } from '../socket/socket';
@@ -21,6 +22,7 @@ import { getDealerModeUsage, invalidateDealerQuota } from '../utils/dealerModeQu
 import { getDealerScopeUserIds } from '../utils/dealerScope';
 import { DEVICE_MODES } from '../utils/deviceMode';
 import { getEffectiveUserLimit } from '../services/entitlement.service';
+import { refreshDealerTier } from '../services/pricing.service';
 import { revokeDeviceSockets } from '../socket/socket';
 import { invalidateDeviceActive } from '../utils/fileAccessCache';
 
@@ -55,7 +57,7 @@ export const resolveAccountType = async (user: any): Promise<string> => {
 
 export const getUsers = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { page = '1', limit = '10', search, role, sortBy, sortOrder } = req.query;
+    const { page = '1', limit = '10', search, role, sortBy, sortOrder, suspended } = req.query;
     const filter: any = {};
 
     // Search filter - search in email, name
@@ -98,7 +100,7 @@ export const getUsers = async (req: AuthRequest, res: Response): Promise<void> =
     // Cache key MUST include role+userId — without them an admin, dealer and
     // regular user issuing identical params would share one cached page and
     // leak each other's user lists.
-    const cacheKey = `users:${req.userRole}:${req.userId || 'anon'}:${search || ''}:${role || ''}:sort:${sortBy || ''}:${sortOrder || ''}:page:${pageNum}:limit:${limitNum}`;
+    const cacheKey = `users:${req.userRole}:${req.userId || 'anon'}:${search || ''}:${role || ''}:${suspended || ''}:sort:${sortBy || ''}:${sortOrder || ''}:page:${pageNum}:limit:${limitNum}`;
 
     // Try to get from cache first
     const cached = await cacheGet(cacheKey);
@@ -140,15 +142,24 @@ export const getUsers = async (req: AuthRequest, res: Response): Promise<void> =
     const parentIds = [...new Set(
       users.filter((u: any) => u.parentId).map((u: any) => String(u.parentId))
     )];
-    const [parents, dealerDocs] = await Promise.all([
-      parentIds.length
-        ? User.find({ _id: { $in: parentIds } }).select('currentMonthUpload uploadUsageMonth storageUsed role parentId').lean()
-        : Promise.resolve([]),
-      User.find({ role: 'dealer' }).select('_id').lean(),
-    ]);
+    // Dealer-ID set is identical for every getUsers call — cache it briefly
+    // instead of scanning all dealers per request. 'users:*' invalidations
+    // (create/update/delete/role change) flush it automatically.
+    const dealerCacheKey = 'users:dealerIds';
+    let dealerIds: Set<string>;
+    const cachedDealerIds = await cacheGet(dealerCacheKey);
+    if (cachedDealerIds) {
+      dealerIds = new Set(JSON.parse(cachedDealerIds));
+    } else {
+      const dealerDocs = await User.find({ role: 'dealer' }).select('_id').lean();
+      dealerIds = new Set(dealerDocs.map((d: any) => String(d._id)));
+      await cacheSet(dealerCacheKey, JSON.stringify([...dealerIds]), 60);
+    }
+    const parents = parentIds.length
+      ? await User.find({ _id: { $in: parentIds } }).select('currentMonthUpload uploadUsageMonth storageUsed role parentId').lean()
+      : [];
     const parentUsageById = new Map(parents.map((p: any) => [String(p._id), p]));
     const parentById = new Map(parents.map((p: any) => [String(p._id), p]));
-    const dealerIds = new Set(dealerDocs.map((d: any) => String(d._id)));
 
     // Account origin: admin / dealer / user / d-user (dealer customer) /
     // sub-user / d-sub-user (sub-user of a dealer customer).
@@ -251,10 +262,16 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
       await quotaUser.save();
     }
     const ownerId = req.effectiveUserId || req.userId;
-    const [totalDevices, onlineDevices, config] = await Promise.all([
+    const [totalDevices, onlineDevices, config, subUsersUsed, subUserLimit] = await Promise.all([
       Device.countDocuments({ assignedUserId: ownerId }),
       Device.countDocuments({ assignedUserId: ownerId, status: 'online' }),
-      GlobalConfig.findOne(),
+      (GlobalConfig as any).getConfig(),
+      // Sub-user slots only exist on standalone 'user' accounts — dealers
+      // manage customers, not sub-users.
+      user.role === 'user'
+        ? User.countDocuments({ parentId: user._id, role: 'sub-user' })
+        : Promise.resolve(0),
+      user.role === 'user' ? getSubUserDeviceSlots(user._id) : Promise.resolve(0),
     ]);
     const GB = 1024 * 1024 * 1024;
     res.json({
@@ -284,6 +301,10 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
         assignOps: {
           used: Number(quotaUser.monthlyAssignOps || 0),
           limit: Number(config?.monthlyAssignOpsLimit ?? 15),
+        subUsers: {
+          used: subUsersUsed,
+          limit: subUserLimit,
+        },
         },
         devices: {
           used: totalDevices,
@@ -301,7 +322,7 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
 
 export const createUser = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { email, password, phone, city, businessName, role, subUserLimit, deviceLimit, logoUrl } = req.body;
+    const { email, password, phone, city, businessName, role, deviceLimit, logoUrl } = req.body;
 
     // Validation
     if (!email || !password) {
@@ -343,16 +364,16 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
     };
     if (effectiveRole === 'dealer') {
       userData.deviceLimit = Math.max(0, parseInt(deviceLimit, 10) || 0);
-      // No manual customer limit — customer slots come from cloud licenses (2×).
+      // No manual customer limit — customer slots come from cloud licenses (1 per license).
       userData.userLimit = 0;
       if (logoUrl) userData.logoUrl = String(logoUrl).trim();
       // Per-mode device caps are NOT set here — every free slot must go
       // through the audited grant flow (adminLicense grant/mode-limits →
       // order-backed grant licenses). modeLimits stays zeroed.
       userData.modeLimits = { lan: 0, cloud: 0, cloudByos: 0, usb: 0, adminOnly: 0 };
-    } else {
-      userData.subUserLimit = effectiveRole === 'admin' ? 0 : Math.max(0, parseInt(subUserLimit, 10) || 0);
     }
+    // subUserLimit intentionally not set — sub-user slots are device-derived
+    // (1 live assigned device = 1 sub-user), enforced in createSubUser.
 
     const user = new User(userData);
 
@@ -385,7 +406,7 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
 
 export const updateUser = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { email, password, phone, city, businessName, role, subUserLimit, deviceLimit, logoUrl } = req.body;
+    const { email, password, phone, city, businessName, role, deviceLimit, logoUrl } = req.body;
     const existingUser = await User.findById(req.params.id);
     if (!existingUser) {
       res.status(404).json({ error: 'User not found' });
@@ -426,8 +447,8 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
     if (businessName) updateData.businessName = businessName;
     if (role) updateData.role = role;
 
-    // Role-aware limit fields: dealers carry deviceLimit/userLimit/logoUrl,
-    // regular accounts carry subUserLimit. Switching roles resets the other set.
+    // Role-aware limit fields: dealers carry deviceLimit/userLimit/logoUrl.
+    // Sub-user slots are device-derived — no manual limit field anymore.
     const effectiveRole = role || existingUser.role;
     if (effectiveRole === 'dealer') {
       if (deviceLimit !== undefined) updateData.deviceLimit = Math.max(0, parseInt(deviceLimit, 10) || 0);
@@ -435,9 +456,7 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
       if (logoUrl !== undefined) updateData.logoUrl = logoUrl ? String(logoUrl).trim() : null;
       // modeLimits intentionally ignored here — free slots are granted only
       // via the audited license-grant endpoints (order-backed).
-      updateData.subUserLimit = 0;
     } else {
-      if (subUserLimit !== undefined) updateData.subUserLimit = Math.max(0, parseInt(subUserLimit, 10) || 0);
       if (effectiveRole !== 'dealer') {
         updateData.deviceLimit = 0;
         updateData.userLimit = 0;
@@ -472,7 +491,6 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
         details: {
           email: user?.email,
           ...(roleChanged ? { previousRole: existingUser.role, newRole: role } : {}),
-          ...(subUserLimit !== undefined ? { subUserLimit } : {}),
           fieldsUpdated: Object.keys(updateData).filter((k) => k !== 'password' && k !== '$unset'),
         },
         ipAddress: req.ip,
@@ -509,6 +527,8 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
 
   let totalDevicesUnassigned = 0;
   let totalMediaDeleted = 0;
+  // Owners whose license pools gained released slots — tier refresh once each.
+  const releasedLicenseOwners = new Set<string>();
 
   for (const accountId of treeIdStrings) {
       const assignedDevices = await Device.find({ assignedUserId: accountId });
@@ -537,14 +557,18 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
               ],
         });
         for (const device of devices) {
-          device.config.mediaUrls = (device.config.mediaUrls || []).filter((url: string) => getMediaPathFromUrl(url) !== media.path);
+          // Top-level config.mediaUrls is legacy — only clean it when it
+          // already exists (never recreate it); sections[] is the source of
+          // truth for section-based configs.
+          if (Array.isArray(device.config.mediaUrls)) {
+            device.config.mediaUrls = device.config.mediaUrls.filter((url: string) => getMediaPathFromUrl(url) !== media.path);
+          }
           if (Array.isArray(device.config.sections)) {
             device.config.sections = device.config.sections.map((section: any) => ({
               ...section,
               mediaUrls: (section.mediaUrls || []).filter((url: string) => getMediaPathFromUrl(url) !== media.path),
               mediaItems: (section.mediaItems || []).filter((item: any) => getMediaPathFromUrl(item.url) !== media.path),
             }));
-            if (device.config.layout === 'fullscreen') device.config.mediaUrls = device.config.sections[0]?.mediaUrls || [];
           }
           if (device.cacheInfo) device.cacheInfo.configVersion += 1;
           await device.save();
@@ -554,12 +578,40 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
       }
 
       for (const device of assignedDevices) {
-        device.config = { ...device.config, layout: 'fullscreen', sections: [], mediaUrls: [], ticker: { text: '' } } as any;
+        device.config = { ...device.config, layout: 'fullscreen', sections: [], ticker: { text: '' } } as any;
         delete (device.config as any).schedule;
+        delete (device.config as any).mediaUrls;
         if (device.cacheInfo) {
           device.cacheInfo.configVersion += 1;
           device.cacheInfo.lastSyncTime = new Date();
-          device.cacheInfo.cachedMedia = [];
+        }
+        // Release any bound license back to its owner's pool and deactivate
+        // the device — an unassigned device must not keep playing on a
+        // license whose owner account is being deleted (same release rules
+        // as deleteDevice: comp licenses are revoked, purchased return to
+        // the pool). Devices without a license (adminOnly/legacy expiry
+        // plans) keep their current activation state.
+        if (device.licenseId) {
+          const boundLicense = await License.findById(device.licenseId);
+          if (boundLicense && boundLicense.status === 'active') {
+            if (boundLicense.licenseSource === 'comp') {
+              boundLicense.status = 'revoked';
+              boundLicense.revokedReason = 'owner-deleted';
+            } else {
+              boundLicense.status = 'unused';
+              boundLicense.boundDeviceId = undefined;
+              boundLicense.startsAt = null;
+              boundLicense.expiresAt = null;
+              boundLicense.graceEndsAt = null;
+            }
+            await boundLicense.save();
+            releasedLicenseOwners.add(String(boundLicense.ownerId));
+          }
+          device.licenseId = undefined;
+          device.licenseSource = undefined;
+          device.activated = false;
+          revokeDeviceSockets(device.deviceId);
+          await invalidateDeviceActive(device.deviceId);
         }
         await device.save();
         await invalidateDevicePaths(device.deviceId);
@@ -571,9 +623,11 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
       await ScheduleTemplate.deleteMany({ ownerId: { $in: [accountId, ...subUserIds.map((u: any) => u._id)] } });
 
       // Unassign devices and detach them from groups owned by this account.
+      // $unset (not undefined) — an undefined value in updateMany can be
+      // dropped by the driver, silently leaving the device assigned.
       await Device.updateMany(
         { assignedUserId: accountId },
-        { assignedUserId: undefined }
+        { $unset: { assignedUserId: 1 } }
       );
       await Media.deleteMany({ uploadedBy: accountId });
       if (assignedDeviceIds.length) {
@@ -581,6 +635,14 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
       }
       await Group.deleteMany({ ownerId: accountId });
     }
+
+    // Released licenses shift dealer tier counts — refresh once per owner
+    // (owners may themselves be inside the deleted tree; updateOne on a
+    // missing id is a harmless no-op).
+    for (const ownerId of releasedLicenseOwners) {
+      await refreshDealerTier(ownerId).catch(() => undefined);
+    }
+    if (releasedLicenseOwners.size) await invalidateDealerQuota();
 
     // Delete the user(s): the account itself, its customers (dealer tree) and
     // every sub-user under any of them. Data cleanup already ran above.
@@ -758,10 +820,12 @@ export const assignDevices = async (req: AuthRequest, res: Response): Promise<vo
       { assignedUserId: userId }
     );
 
-    // Unassign devices not in the list
+    // Unassign devices not in the list. $unset (not undefined) — an
+    // undefined value in updateMany can be dropped by the driver, silently
+    // leaving the device assigned to this user.
     await Device.updateMany(
       { assignedUserId: userId, deviceId: { $nin: normalizedDeviceIds } },
-      { assignedUserId: undefined }
+      { $unset: { assignedUserId: 1 } }
     );
 
     if (transferredDeviceIds.length) {
@@ -774,14 +838,13 @@ export const assignDevices = async (req: AuthRequest, res: Response): Promise<vo
           ...device.config,
           layout: 'fullscreen',
           sections: [],
-          mediaUrls: [],
           ticker: { text: '' },
         } as any;
         delete (device.config as any).schedule;
+        delete (device.config as any).mediaUrls;
         if (device.cacheInfo) {
           device.cacheInfo.configVersion += 1;
           device.cacheInfo.lastSyncTime = new Date();
-          device.cacheInfo.cachedMedia = [];
         }
         await device.save();
         await invalidateDevicePaths(device.deviceId);
@@ -1151,6 +1214,22 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
 
 // ---------- Sub-users (managed by a parent 'user' account) ----------
 
+/**
+ * Sub-user slots are device-derived: 1 live activated device assigned to
+ * the account = 1 sub-user. No manual limit — deactivated/expired devices
+ * free their slot automatically. Function declaration (hoisted) so getMe
+ * above can use it.
+ */
+async function getSubUserDeviceSlots(parentId: any): Promise<number> {
+  const now = new Date();
+  return Device.countDocuments({
+    assignedUserId: parentId,
+    activated: true,
+    deactivatedReason: null,
+    $or: [{ graceEndsAt: null }, { graceEndsAt: { $gt: now } }],
+  });
+}
+
 const SUB_USER_PERMISSION_KEYS = ['devices', 'groups', 'library', 'settings'] as const;
 
 const isParentUser = (req: AuthRequest): boolean => req.userRole === 'user' && !req.isSubUser;
@@ -1162,11 +1241,11 @@ const isParentUser = (req: AuthRequest): boolean => req.userRole === 'user' && !
  */
 const resolveSubUserParent = async (req: AuthRequest): Promise<{ parent?: any; error?: string; status?: number }> => {
   if (isParentUser(req)) {
-    const parent = await User.findById(req.userId).select('subUserLimit role');
+    const parent = await User.findById(req.userId).select('role');
     return { parent };
   }
   if (req.userRole === 'dealer' && req.params.customerId) {
-    const parent = await User.findById(req.params.customerId).select('subUserLimit role parentId').lean();
+    const parent = await User.findById(req.params.customerId).select('role parentId').lean();
     if (!parent || (parent as any).role !== 'user' || String((parent as any).parentId || '') !== String(req.userId)) {
       return { error: 'Sub-users can only be managed for your customer accounts', status: 403 };
     }
@@ -1224,7 +1303,7 @@ export const getSubUsers = async (req: AuthRequest, res: Response): Promise<void
     }
     res.json({
       data: subUsers.map((su: any) => ({ ...presentUser(su), accountType })),
-      limit: parent.subUserLimit || 0,
+      limit: await getSubUserDeviceSlots(parent._id),
       count: subUsers.length,
     });
   } catch (error) {
@@ -1255,10 +1334,10 @@ export const createSubUser = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    const limit = Number(parent.subUserLimit || 0);
+    const limit = await getSubUserDeviceSlots(parent._id);
     const existingCount = await User.countDocuments({ parentId: parent._id });
-    if (limit <= 0 || existingCount >= limit) {
-      res.status(400).json({ error: `Sub-user limit reached (${existingCount}/${limit}). Ask admin to increase the limit.` });
+    if (existingCount >= limit) {
+      res.status(400).json({ error: `Sub-user limit reached (${existingCount}/${limit}). Assign more active devices to create more sub-users.` });
       return;
     }
     const safeResourceAccess = sanitizeResourceAccess(resourceAccess);

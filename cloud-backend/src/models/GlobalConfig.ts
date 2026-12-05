@@ -48,12 +48,26 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
   { timestamps: true }
 );
 
-// Singleton pattern - only one document should exist
+// Singleton pattern - only one document should exist.
+// 30s in-memory cache: getConfig() runs on every quota check, upload and
+// config read — caching avoids a Mongo round-trip per call. The cached doc
+// is the same mongoose instance callers mutate+save, so writes stay
+// consistent; worst case a failed save leaves unsaved values visible for
+// ≤30s (admin-only write path, acceptable).
+let configCache: any = null;
+let configCacheAt = 0;
+const CONFIG_CACHE_TTL_MS = 30 * 1000;
+
 GlobalConfigSchema.statics.getConfig = async function() {
+  if (configCache && Date.now() - configCacheAt < CONFIG_CACHE_TTL_MS) {
+    return configCache;
+  }
   let config = await this.findOne();
   if (!config) {
     config = await this.create({});
   }
+  configCache = config;
+  configCacheAt = Date.now();
   return config;
 };
 

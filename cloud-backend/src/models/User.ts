@@ -11,7 +11,7 @@ export interface IUser extends Document {
   subUserLimit: number;
   /** Dealer-only: max devices across the dealer's whole customer tree. 0 = unlimited. */
   deviceLimit: number;
-  /** Dealer-only: LEGACY manual customer cap — no longer used; customer slots are license-derived (2 per valid license). */
+  /** Dealer-only: LEGACY manual customer cap — no longer used; customer slots are license-derived (1 per valid cloud/cloudByos license). */
   userLimit: number;
   /** Dealer-only: per-mode device caps across the customer tree. Missing/0 = none allowed. */
   modeLimits?: {
@@ -97,7 +97,7 @@ const UserSchema = new Schema<IUser>(
   { timestamps: true }
 );
 
-UserSchema.index({ role: 1 });
+// {role:1} removed — covered by the {role:1,createdAt:-1} prefix below.
 UserSchema.index({ role: 1, createdAt: -1 }); // Compound index for filtering by role and sorting by creation
 UserSchema.index({ assignedDevices: 1 });
 UserSchema.index({ parentId: 1 });

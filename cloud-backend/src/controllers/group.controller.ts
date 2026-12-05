@@ -489,33 +489,11 @@ export const configureGroup = async (req: AuthRequest, res: Response): Promise<v
       device.cacheInfo = device.cacheInfo || {
         configVersion: 0,
         lastSyncTime: new Date(),
-        cachedMedia: [],
-        totalCacheSize: 0,
       };
       device.cacheInfo.configVersion += 1;
       device.cacheInfo.lastSyncTime = new Date();
       const configVersion = device.cacheInfo.configVersion;
 
-      // Update cached media tracking
-      const cachedMediaArray: any[] = [];
-      if (config.sections && Array.isArray(config.sections)) {
-        config.sections.forEach((section: any, sectionIndex: number) => {
-          if (section.contentType === 'multimedia' && section.mediaUrls) {
-            section.mediaUrls.forEach((url: string) => {
-              const mediaId = url.split('/').pop()?.split('-')[0] || '';
-              cachedMediaArray.push({
-                mediaId,
-                url,
-                size: 0,
-                cachedAt: new Date(),
-                section: sectionIndex + 1,
-              });
-            });
-          }
-        });
-      }
-      device.cacheInfo.cachedMedia = cachedMediaArray;
-      device.cacheInfo.totalCacheSize = 0;
       device.set('health.cloudSync', {
         configVersion,
         status: 'pending',
@@ -535,30 +513,6 @@ export const configureGroup = async (req: AuthRequest, res: Response): Promise<v
 
       // Emit config update via socket
       io.to(`device:${device.deviceId}`).emit('config:update', { config: rewriteConfigMediaUrlsForDelivery(device.config), configVersion: device.cacheInfo.configVersion });
-
-      // Audit logging must not turn an already saved device config into a false failure.
-      if (req.userId) {
-        try {
-          await AuditLog.create({
-            userId: req.userId,
-            action: 'configure_device',
-            targetType: 'device',
-            targetId: device.deviceId,
-            details: {
-              deviceName: device.name,
-              groupId: groupId,
-              groupName: group.name,
-              layout: config.layout,
-              mediaCount: allMediaUrls.length,
-              previousConfig: previousConfig ? { layout: previousConfig.layout } : null,
-            },
-            ipAddress: req.ip,
-            userAgent: req.get('user-agent'),
-          });
-        } catch (auditError) {
-          console.error(`Audit logging failed for device ${device.deviceId}:`, auditError);
-        }
-      }
 
       return device;
     });
@@ -594,21 +548,38 @@ export const configureGroup = async (req: AuthRequest, res: Response): Promise<v
 
     // Reconcile media assignment records per device — each device's schedule
     // profiles can reference different media, so a shared URL set would be wrong.
+    // Batched: 2 queries + 1 bulkWrite (was 2 queries + 2 updates per device).
     if (appliedDeviceIds.length > 0) {
       try {
-        for (const deviceId of appliedDeviceIds) {
-          const selectedPaths = deviceUrlSets.get(deviceId) || new Set<string>();
-          const deviceMedia = await Media.find({ assignedDevices: deviceId }).select('_id path');
-          await Promise.all(deviceMedia.filter(media => !selectedPaths.has(String(media.path || ''))).map(media =>
-            Media.findByIdAndUpdate(media._id, { $pull: { assignedDevices: deviceId } })
-          ));
-          if (selectedPaths.size) {
-            const selectedMedia = await Media.find({ path: { $in: [...selectedPaths] } });
-            await Promise.all(selectedMedia.map(media =>
-              Media.findByIdAndUpdate(media._id, { $addToSet: { assignedDevices: deviceId } })
-            ));
+        const ops: any[] = [];
+        // Pull pass — media currently assigned to an applied device whose
+        // path is no longer in that device's selected set.
+        const assignedMedia = await Media.find({ assignedDevices: { $in: appliedDeviceIds } }).select('_id path assignedDevices');
+        for (const media of assignedMedia) {
+          const mediaPath = String((media as any).path || '');
+          for (const deviceId of appliedDeviceIds) {
+            if (!(media.assignedDevices || []).includes(deviceId)) continue;
+            const selectedPaths = deviceUrlSets.get(deviceId) || new Set<string>();
+            if (!selectedPaths.has(mediaPath)) {
+              ops.push({ updateOne: { filter: { _id: media._id }, update: { $pull: { assignedDevices: deviceId } } } });
+            }
           }
         }
+        // Add pass — selected media gets each device whose set contains its path.
+        const allSelectedPaths = new Set<string>();
+        for (const paths of deviceUrlSets.values()) for (const p of paths) allSelectedPaths.add(p);
+        if (allSelectedPaths.size) {
+          const selectedMedia = await Media.find({ path: { $in: [...allSelectedPaths] } }).select('_id path');
+          for (const media of selectedMedia) {
+            const mediaPath = String((media as any).path || '');
+            for (const deviceId of appliedDeviceIds) {
+              if ((deviceUrlSets.get(deviceId) || new Set<string>()).has(mediaPath)) {
+                ops.push({ updateOne: { filter: { _id: media._id }, update: { $addToSet: { assignedDevices: deviceId } } } });
+              }
+            }
+          }
+        }
+        if (ops.length) await Media.bulkWrite(ops);
       } catch (mediaError) {
         console.error('Error updating media assignments for group:', mediaError);
       }
@@ -625,7 +596,8 @@ export const configureGroup = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    // Audit log for group configuration
+    // Audit log for group configuration — ONE entry per group save (was
+    // previously one entry per device, flooding the log on large groups).
     if (req.userId) {
       await AuditLog.create({
         userId: req.userId,
@@ -634,12 +606,14 @@ export const configureGroup = async (req: AuthRequest, res: Response): Promise<v
         targetId: groupId,
         details: {
           groupName: group.name,
-          deviceCount: devices.length,
+          deviceCount: appliedDeviceIds.length,
+          failedDeviceCount: failedDeviceIds.length,
           mediaCount: allMediaUrls.length,
+          layout: config.layout,
         },
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
-      });
+      }).catch((err) => console.error('Group config audit log failed:', err));
     }
 
     res.json({

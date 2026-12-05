@@ -172,7 +172,7 @@ const reconcileDeviceSchedule = async (device: any, deviceId: string, options: {
   }
   device.config = config;
 
-  device.cacheInfo = device.cacheInfo || { configVersion: 0, lastSyncTime: new Date(), cachedMedia: [], totalCacheSize: 0 };
+  device.cacheInfo = device.cacheInfo || { configVersion: 0, lastSyncTime: new Date() };
   device.cacheInfo.configVersion += 1;
   device.cacheInfo.lastSyncTime = new Date();
   device.set('health.cloudSync', {

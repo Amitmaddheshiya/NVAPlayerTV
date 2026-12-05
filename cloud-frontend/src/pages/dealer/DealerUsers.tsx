@@ -41,7 +41,6 @@ export const DealerUsers = () => {
     phone: '',
     city: '',
     businessName: '',
-    subUserLimit: 0,
   });
 
   const [currentPage, setCurrentPage] = useUrlNumberParam('page', 1);
@@ -108,7 +107,6 @@ export const DealerUsers = () => {
             phone: formData.phone,
             city: formData.city,
             businessName: formData.businessName,
-            subUserLimit: formData.subUserLimit,
             ...(formData.password ? { password: formData.password } : {}),
           });
         }
@@ -120,13 +118,12 @@ export const DealerUsers = () => {
           phone: formData.phone,
           city: formData.city,
           businessName: formData.businessName,
-          subUserLimit: formData.subUserLimit,
         });
         setAlertState({ isOpen: true, title: 'Success', message: 'Customer created successfully', type: 'success' });
       }
       setShowForm(false);
       setEditingUser(null);
-      setFormData({ email: '', password: '', phone: '', city: '', businessName: '', subUserLimit: 0 });
+      setFormData({ email: '', password: '', phone: '', city: '', businessName: '' });
       loadUsers();
     } catch (error: any) {
       setAlertState({
@@ -146,7 +143,6 @@ export const DealerUsers = () => {
       phone: user.phone || '',
       city: user.city || '',
       businessName: user.businessName || '',
-      subUserLimit: user.subUserLimit || 0,
     });
     setShowForm(true);
   };
@@ -305,15 +301,6 @@ export const DealerUsers = () => {
                       label="Business Name"
                       value={formData.businessName}
                       onChange={(e) => setFormData({ ...formData, businessName: e.target.value })}
-                      className="text-xs sm:text-sm"
-                    />
-                    <Input
-                      label="Sub-user Limit"
-                      type="number"
-                      min={0}
-                      value={formData.subUserLimit}
-                      onChange={(e) => setFormData({ ...formData, subUserLimit: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                      placeholder="0 = no sub-users"
                       className="text-xs sm:text-sm"
                     />
                   </>

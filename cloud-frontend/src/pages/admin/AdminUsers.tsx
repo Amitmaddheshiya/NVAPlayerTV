@@ -44,7 +44,6 @@ export const AdminUsers = () => {
     phone: '',
     businessName: '',
     role: 'user',
-    subUserLimit: 0,
     deviceLimit: 0,
   });
   const logoInputRef = useRef<HTMLInputElement>(null);
@@ -123,7 +122,6 @@ export const AdminUsers = () => {
         phone: '',
         businessName: '',
         role: 'user',
-        subUserLimit: 0,
         deviceLimit: 0,
       });
       loadUsers();
@@ -145,7 +143,6 @@ export const AdminUsers = () => {
       phone: user.phone || '',
       businessName: user.businessName || '',
       role: isSubUser(user) ? 'sub-user' : user.role,
-      subUserLimit: user.subUserLimit || 0,
       deviceLimit: user.deviceLimit || 0,
     });
     setShowForm(true);
@@ -350,19 +347,8 @@ export const AdminUsers = () => {
                   onChange={(e) => setFormData({ ...formData, role: e.target.value })}
                   disabled={!!(editingUser && isSubUser(editingUser))}
                 />
-                {formData.role === 'user' && !(editingUser && isSubUser(editingUser)) && (
-                  <Input
-                    label="Sub-user Limit"
-                    type="number"
-                    min={0}
-                    value={formData.subUserLimit}
-                    onChange={(e) => setFormData({ ...formData, subUserLimit: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                    placeholder="0 = no sub-users"
-                    className="text-xs sm:text-sm"
-                  />
-                )}
                 {formData.role === 'dealer' && (
-                  <p className="text-xs text-gray-400 sm:col-span-2">Customer accounts are license-driven — 2 per valid license. No manual limit needed.</p>
+                  <p className="text-xs text-gray-400 sm:col-span-2">Customer accounts are license-driven — 1 per valid cloud/cloudByos license. Sub-users are device-derived (1 active device = 1 sub-user). No manual limits needed.</p>
                 )}
               </div>
               {formData.role === 'dealer' && editingUser && (

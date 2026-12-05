@@ -268,7 +268,7 @@ export const groupAPI = {
 
 // Users
 export const userAPI = {
-  getUsers: (params?: { page?: number; limit?: number; search?: string; role?: string }) => api.get('/users', { params }),
+  getUsers: (params?: { page?: number; limit?: number; search?: string; role?: string; suspended?: string }) => api.get('/users', { params }),
   getUser: (id: string) => api.get(`/users/${id}`),
   getMe: () => api.get('/users/me'),
   getUserStats: (id: string) => api.get(`/users/${id}/stats`),
@@ -325,13 +325,15 @@ export const adminLicenseAPI = {
     api.post(`/admin/orders/${id}/confirm`, { transactionRef }),
   refundOrder: (id: string, reason?: string) =>
     api.post(`/admin/orders/${id}/refund`, { reason }),
+  deleteOrder: (id: string) => api.delete(`/admin/orders/${id}`),
   getDealerEntitlements: (dealerId: string) => api.get(`/admin/dealers/${dealerId}/entitlements`),
   grantModeLimit: (dealerId: string, mode: string, qty: number, note?: string) =>
     api.post(`/admin/dealers/${dealerId}/grant`, { mode, qty, note }),
   setModeLimits: (dealerId: string, modeLimits: Record<string, number>) =>
     api.patch(`/admin/dealers/${dealerId}/mode-limits`, { modeLimits }),
-  getLicenses: (params?: { ownerId?: string; status?: string; page?: number; limit?: number }) =>
+  getLicenses: (params?: { ownerId?: string; status?: string; search?: string; page?: number; limit?: number }) =>
     api.get('/admin/licenses', { params }),
+  deleteLicenses: (ids: string[]) => api.delete('/admin/licenses', { data: { ids } }),
 };
 
 // Device license claim (any role with device access)
@@ -382,7 +384,7 @@ export const dealerAPI = {
   getUser: (id: string) => api.get(`/dealer/users/${id}`),
   getCustomers: (params?: { page?: number; limit?: number; search?: string }) =>
     api.get('/dealer/customers', { params }),
-  createCustomer: (data: { email: string; password: string; phone?: string; city?: string; businessName?: string; subUserLimit?: number }) =>
+  createCustomer: (data: { email: string; password: string; phone?: string; city?: string; businessName?: string }) =>
     api.post('/dealer/customers', data),
   updateCustomer: (id: string, data: any) => api.put(`/dealer/customers/${id}`, data),
   deleteCustomer: (id: string) => api.delete(`/dealer/customers/${id}`),

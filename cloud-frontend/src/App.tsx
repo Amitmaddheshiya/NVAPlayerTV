@@ -12,6 +12,7 @@ import { AdminUserMediaDetail } from './pages/admin/AdminUserMediaDetail';
 import { AdminConfig } from './pages/admin/AdminConfig';
 import { AdminProducts } from './pages/admin/AdminProducts';
 import { AdminOrders } from './pages/admin/AdminOrders';
+import { AdminLicenses } from './pages/admin/AdminLicenses';
 import { AdminStorage } from './pages/admin/AdminStorage';
 import { UserLayout } from './components/UserLayout';
 import { UserDashboard } from './pages/user/UserDashboard';
@@ -73,9 +74,8 @@ const ProtectedRoute = ({ children, requiredRole, permission, area }: { children
       return <Navigate to={homePath} replace />;
     }
   }
-  if (permission === 'subUsers' && userRole === 'user' && (isSubUser || Number(user.subUserLimit || 0) <= 0)) {
-    return <Navigate to={homePath} replace />;
-  }
+  // Sub-user slots are device-derived (backend enforces) — no client-side
+  // limit gate; the sub-users page shows the live device-based count.
 
   // Account-area gate: /duser/* is only for dealer customers, /sub-user/*
   // for sub-users, etc. Mismatched area redirects to the correct prefix.
@@ -178,6 +178,10 @@ function App() {
         <Route
           path="/admin/orders"
           element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminOrders /></AdminLayout></ProtectedRoute>}
+        />
+        <Route
+          path="/admin/licenses"
+          element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminLicenses /></AdminLayout></ProtectedRoute>}
         />
         <Route
           path="/admin/config"
