@@ -8,6 +8,7 @@ import {
   getResolvedBranding,
   getPublicBranding,
 } from '../controllers/branding.controller';
+import { cleanupPreview, cleanupRun } from '../controllers/cleanup.controller';
 
 const router = Router();
 
@@ -24,5 +25,10 @@ router.post('/logo', auth, adminOnly, uploadLogoFile, setGlobalLogo);
 router.delete('/logo', auth, adminOnly, deleteGlobalLogo);
 router.get('/branding', auth, getResolvedBranding);
 router.get('/branding/public', getPublicBranding);
+
+// Storage cleanup: preview counts, then admin-confirmed delete of temp +
+// orphan files older than 24h. Never touches files with a Media record.
+router.get('/cleanup/preview', auth, adminOnly, cleanupPreview);
+router.post('/cleanup', auth, adminOnly, cleanupRun);
 
 export default router;

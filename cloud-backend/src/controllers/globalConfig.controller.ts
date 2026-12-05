@@ -15,7 +15,7 @@ export const getConfig = async (req: AuthRequest, res: Response): Promise<void> 
 
 export const updateConfig = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, modeExpiryDays } = req.body;
+    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, apkMinVersion, apkForceUpdate, apkRolloutPercent, logoText, maintenanceMode, maintenanceMessage, announcementText, announcementType, modeExpiryDays } = req.body;
 
     // Validate numeric quota fields: must be finite, non-negative numbers.
     const numericFields: Record<string, unknown> = {
@@ -44,6 +44,41 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       res.status(400).json({ error: 'apkUrl must be a string' });
       return;
     }
+    if (apkMinVersion !== undefined && apkMinVersion !== null && typeof apkMinVersion !== 'string') {
+      res.status(400).json({ error: 'apkMinVersion must be a string' });
+      return;
+    }
+    if (apkForceUpdate !== undefined && typeof apkForceUpdate !== 'boolean') {
+      res.status(400).json({ error: 'apkForceUpdate must be a boolean' });
+      return;
+    }
+    if (apkRolloutPercent !== undefined) {
+      const pct = Number(apkRolloutPercent);
+      if (!Number.isInteger(pct) || pct < 0 || pct > 100) {
+        res.status(400).json({ error: 'apkRolloutPercent must be an integer between 0 and 100' });
+        return;
+      }
+    }
+    if (logoText !== undefined && logoText !== null && typeof logoText !== 'string') {
+      res.status(400).json({ error: 'logoText must be a string' });
+      return;
+    }
+    if (maintenanceMode !== undefined && typeof maintenanceMode !== 'boolean') {
+      res.status(400).json({ error: 'maintenanceMode must be a boolean' });
+      return;
+    }
+    if (maintenanceMessage !== undefined && maintenanceMessage !== null && typeof maintenanceMessage !== 'string') {
+      res.status(400).json({ error: 'maintenanceMessage must be a string' });
+      return;
+    }
+    if (announcementText !== undefined && announcementText !== null && typeof announcementText !== 'string') {
+      res.status(400).json({ error: 'announcementText must be a string' });
+      return;
+    }
+    if (announcementType !== undefined && !['info', 'warning', 'critical'].includes(announcementType)) {
+      res.status(400).json({ error: 'announcementType must be info, warning or critical' });
+      return;
+    }
     // Per-mode auto-expiry days: object of non-negative integers, 0 = disabled.
     if (modeExpiryDays !== undefined) {
       if (!modeExpiryDays || typeof modeExpiryDays !== 'object' || Array.isArray(modeExpiryDays)) {
@@ -70,6 +105,14 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     if (archivedMediaRetentionDays !== undefined) config.archivedMediaRetentionDays = archivedMediaRetentionDays;
     if (apkVersion !== undefined) config.apkVersion = apkVersion;
     if (apkUrl !== undefined) config.apkUrl = apkUrl;
+    if (apkMinVersion !== undefined) config.apkMinVersion = typeof apkMinVersion === 'string' ? apkMinVersion.trim() : apkMinVersion;
+    if (apkForceUpdate !== undefined) config.apkForceUpdate = apkForceUpdate;
+    if (apkRolloutPercent !== undefined) config.apkRolloutPercent = Number(apkRolloutPercent);
+    if (logoText !== undefined) config.logoText = typeof logoText === 'string' ? logoText.trim().slice(0, 12) : logoText;
+    if (maintenanceMode !== undefined) config.maintenanceMode = maintenanceMode;
+    if (maintenanceMessage !== undefined) config.maintenanceMessage = typeof maintenanceMessage === 'string' ? maintenanceMessage.trim() : maintenanceMessage;
+    if (announcementText !== undefined) config.announcementText = typeof announcementText === 'string' ? announcementText.trim() : announcementText;
+    if (announcementType !== undefined) config.announcementType = announcementType;
     if (modeExpiryDays !== undefined) {
       config.modeExpiryDays = {
         lan: Number(modeExpiryDays.lan) || 0,

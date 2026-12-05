@@ -12,11 +12,6 @@ import {
   updateDealerProfile,
 } from '../controllers/dealer.controller';
 import {
-  uploadLogoFile,
-  setDealerLogo,
-  deleteDealerLogo,
-} from '../controllers/branding.controller';
-import {
   assignDevices,
   getSubUsers,
   createSubUser,
@@ -54,8 +49,7 @@ router.delete('/customers/:customerId/sub-users/:id', deleteSubUser);
 // Dealer's own profile
 router.put('/profile', updateDealerProfile);
 
-// Dealer branding logo
-router.post('/logo', uploadLogoFile, setDealerLogo);
-router.delete('/logo', deleteDealerLogo);
+// Dealer logo is admin-managed only (AdminUsers → dealer edit) — dealers
+// cannot self-upload to avoid repeated storage writes.
 
 export default router;

@@ -6,6 +6,7 @@ import {
   reduceCmsUpdate,
   reduceUsbState,
   type PlaybackSource,
+  type SourcePolicyState,
 } from "./sourcePolicy";
 import type { UsbState } from "./usbManagerModule";
 
@@ -35,17 +36,7 @@ function createSnapshot(state: InternalState): SourceSnapshot {
   };
 }
 
-type InternalState = {
-  activeSource: PlaybackSource;
-  browserCmsActive: boolean;
-  usbMounted: boolean;
-  usbHasPlayableMedia: boolean;
-  usbPlaylist: MediaItem[];
-  usbMountPath: string;
-  usbSuppressed: boolean;
-  usbSourceType: "usb" | "tvad";
-  cmsOnlyMode: boolean;
-};
+type InternalState = SourcePolicyState;
 
 export class SourceManager {
   private listeners = new Set<SourceListener>();

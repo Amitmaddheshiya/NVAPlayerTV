@@ -4,6 +4,7 @@ import { LayoutDashboard, Monitor, Library, Users, Settings, LogOut, Menu, X, Sh
 import { authAPI } from '../services/api';
 import { BrandLogo } from './BrandLogo';
 import { ToastProvider } from './ui/Toast';
+import { AnnouncementBanner } from './AnnouncementBanner';
 
 interface DealerLayoutProps {
   children: ReactNode;
@@ -89,7 +90,7 @@ export const DealerLayout = ({ children }: DealerLayoutProps) => {
       <div className="flex flex-1">
         {/* Desktop Sidebar */}
         <aside className="hidden lg:flex w-64 bg-gray-900 text-white flex-col fixed h-full">
-          <div className="p-6 border-b border-gray-700">
+          <div className="p-6 border-b border-gray-200" style={{ backgroundColor: '#c9c5c5' }}>
             <h1 className="text-xl font-bold flex items-center gap-2">
               <BrandLogo fallback="Dealer CMS" />
             </h1>
@@ -116,6 +117,7 @@ export const DealerLayout = ({ children }: DealerLayoutProps) => {
 
         {/* Main Content */}
         <main className="flex-1 lg:ml-64">
+          <AnnouncementBanner />
           {children}
         </main>
       </div>

@@ -10,8 +10,22 @@ export interface IGlobalConfig extends Document {
   archivedMediaRetentionDays: number;
   apkVersion: string;
   apkUrl?: string;
+  /** Devices below this semver MUST update (force prompt, non-dismissible). */
+  apkMinVersion?: string;
+  /** When true every device gets the update prompt regardless of version diff. */
+  apkForceUpdate: boolean;
+  /** Staged rollout — % of devices (stable hash of deviceId) that see the update. 0-100. */
+  apkRolloutPercent: number;
   /** Global CMS logo filename served via /api/branding/:file (fallback when no dealer logo). */
   logoUrl?: string;
+  /** Global brand text for the animated BrandLogo live-write (overrides per-page fallback). */
+  logoText?: string;
+  /** When true, non-admin logins are rejected and non-admin mutations return 503. */
+  maintenanceMode: boolean;
+  maintenanceMessage?: string;
+  /** Banner shown at the top of every CMS dashboard. Empty = hidden. */
+  announcementText?: string;
+  announcementType: 'info' | 'warning' | 'critical';
   /** Auto-expiry defaults per device mode (days; 0 = no auto-expiry). Applied on device create/mode change when no manual expiry is set. */
   modeExpiryDays: { lan: number; cloud: number; cloudByos: number; usb: number; adminOnly: number };
   /** Dealer tier thresholds — min valid purchased licenses for silver/gold/platinum. */
@@ -31,7 +45,15 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
     archivedMediaRetentionDays: { type: Number, default: 30 },
     apkVersion: { type: String, default: '1.0.0' },
     apkUrl: { type: String },
+    apkMinVersion: { type: String, trim: true },
+    apkForceUpdate: { type: Boolean, default: false },
+    apkRolloutPercent: { type: Number, default: 100, min: 0, max: 100 },
     logoUrl: { type: String, trim: true },
+    logoText: { type: String, trim: true },
+    maintenanceMode: { type: Boolean, default: false },
+    maintenanceMessage: { type: String, trim: true },
+    announcementText: { type: String, trim: true },
+    announcementType: { type: String, enum: ['info', 'warning', 'critical'], default: 'info' },
     modeExpiryDays: {
       lan: { type: Number, default: 0, min: 0 },
       cloud: { type: Number, default: 0, min: 0 },

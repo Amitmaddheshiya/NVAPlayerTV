@@ -354,7 +354,33 @@ class CloudService {
     }, 180000); // 3 min — status sync only; config/emergency arrive via socket instantly.
   }
 
-  async checkForUpdate(): Promise<{ hasUpdate: boolean; latestVersion: string; apkUrl: string } | null> {
+  /** Stable 0-99 bucket for a device id — used for staged APK rollouts. */
+  private rolloutBucket(seed: string): number {
+    let hash = 0;
+    for (let i = 0; i < seed.length; i++) {
+      hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+    }
+    return hash % 100;
+  }
+
+  /** Semver-ish compare: returns negative when a < b. Non-numeric parts → 0. */
+  private compareVersions(a: string, b: string): number {
+    const pa = String(a || '').split(/[.-]/).map((p) => parseInt(p, 10) || 0);
+    const pb = String(b || '').split(/[.-]/).map((p) => parseInt(p, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const diff = (pa[i] || 0) - (pb[i] || 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  }
+
+  async checkForUpdate(): Promise<{
+    hasUpdate: boolean;
+    latestVersion: string;
+    apkUrl: string;
+    forceUpdate: boolean;
+    maintenance: { enabled: boolean; message: string };
+  } | null> {
     if (!this.config?.enabled || !this.config.apiUrl) return null;
 
     try {
@@ -364,19 +390,39 @@ class CloudService {
         const currentVersion = await DeviceInfo.getVersion();
         const latestVersion = data.apkVersion;
         const apkUrl = data.apkUrl;
+        const maintenance = {
+          enabled: !!data.maintenanceMode,
+          message: data.maintenanceMessage || 'System is under maintenance. Please try again later.',
+        };
 
         console.log('=== APK Update Check ===');
         console.log('Current version:', currentVersion);
         console.log('Latest version:', latestVersion);
-        console.log('Has update:', latestVersion !== currentVersion);
 
-        if (latestVersion && latestVersion !== currentVersion) {
-          return {
-            hasUpdate: true,
-            latestVersion,
-            apkUrl: apkUrl || '',
-          };
+        const hasNewVersion = !!latestVersion && latestVersion !== currentVersion;
+        if (!hasNewVersion || !apkUrl) {
+          return { hasUpdate: false, latestVersion: latestVersion || '', apkUrl: apkUrl || '', forceUpdate: false, maintenance };
         }
+
+        // Staged rollout — only devices inside the % bucket see the update.
+        const rolloutPercent = Number(data.apkRolloutPercent);
+        const percent = Number.isFinite(rolloutPercent) ? Math.min(100, Math.max(0, rolloutPercent)) : 100;
+        if (percent < 100 && this.rolloutBucket(String(this.config.deviceId || '')) >= percent) {
+          return { hasUpdate: false, latestVersion, apkUrl, forceUpdate: false, maintenance };
+        }
+
+        // Force update: global flag OR current version below the minimum.
+        const minVersion = typeof data.apkMinVersion === 'string' ? data.apkMinVersion.trim() : '';
+        const belowMin = !!minVersion && this.compareVersions(currentVersion, minVersion) < 0;
+        const forceUpdate = !!data.apkForceUpdate || belowMin;
+
+        return {
+          hasUpdate: true,
+          latestVersion,
+          apkUrl,
+          forceUpdate,
+          maintenance,
+        };
       }
     } catch (error) {
       console.error('Failed to check for updates:', error);

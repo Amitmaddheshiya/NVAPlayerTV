@@ -39,12 +39,9 @@ const storage = multer.diskStorage({
 
 const supportedMimeTypes: Record<string, string[]> = {
   '.jpg': ['image/jpeg'], '.jpeg': ['image/jpeg'], '.png': ['image/png'],
-  '.gif': ['image/gif'], '.webp': ['image/webp'], '.bmp': ['image/bmp', 'image/x-ms-bmp'],
+  '.webp': ['image/webp'],
   '.mp4': ['video/mp4'], '.m4v': ['video/x-m4v', 'video/mp4'],
-  '.mov': ['video/quicktime'], '.mkv': ['video/x-matroska', 'video/mkv', 'application/x-matroska'],
-  '.webm': ['video/webm'], '.avi': ['video/x-msvideo', 'video/avi', 'video/msvideo'],
-  '.3gp': ['video/3gpp'], '.mpg': ['video/mpeg'], '.mpeg': ['video/mpeg'],
-  '.pdf': ['application/pdf'],
+  '.mov': ['video/quicktime'],
 };
 
 const mediaFileFilter: multer.Options['fileFilter'] = (_req, file, cb) => {
@@ -52,7 +49,7 @@ const mediaFileFilter: multer.Options['fileFilter'] = (_req, file, cb) => {
     const accepted = supportedMimeTypes[extension];
     const mime = String(file.mimetype || '').toLowerCase();
     if (!accepted || (!accepted.includes(mime) && mime !== 'application/octet-stream')) {
-      cb(new Error('Unsupported media type. Use JPG, PNG, GIF, WebP, BMP, MP4, M4V, MOV, MKV, WebM, AVI, 3GP, MPG, MPEG, or PDF.'));
+      cb(new Error('Unsupported media type. Use JPG, JPEG, PNG, WebP, MP4, M4V, or MOV.'));
       return;
     }
     file.mimetype = accepted[0];

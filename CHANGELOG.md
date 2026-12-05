@@ -2,6 +2,126 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-05 (Storage Cleanup tool)
+
+- **Admin → Config → Storage Cleanup card** — "Preview Cleanup" scans and
+  shows counts/sizes, "Delete Now" (with confirm dialog) removes them.
+- **What gets deleted** (only files older than 24h):
+  - *Temp uploads* — incomplete multer/chunked-upload leftovers under
+    `uploads/temp/` (never get a Media record).
+  - *Orphan files* — objects under `users/` (local disk AND S3) whose
+    path has no `Media` document — leftovers from failed deletes.
+- **What is NEVER touched**: any file with a Media record = every user's
+  actual library, including archived (`deletedFromLibrary`) media still
+  referenced by device configs. In-flight uploads (<24h) are safe too.
+- **Backend**: `GET /api/config/cleanup/preview` + `POST /api/config/cleanup`
+  (admin-only), new `services/storageCleanup.ts` (local walk + S3
+  ListObjectsV2/DeleteObjects), audit-logged as `storage_cleanup`.
+- Empty directories under `temp/` and `users/` are pruned after cleanup.
+
+## 2026-12-05 (Upload file-type whitelist)
+
+- **Media uploads restricted to 7 types** — `.jpg .jpeg .png .webp
+  .mp4 .mov .m4v` (covers iPhone `.mov`/`.m4v` and Android `.mp4`).
+  Enforced in both paths: multer `fileFilter` (`media.routes.ts`) and
+  chunked-upload init (`chunkedUpload.controller.ts` extension +
+  canonical MIME map). Removed `.gif .bmp .mkv .webm .avi .3gp .mpg
+  .mpeg .pdf` — formats the TV player can't reliably play.
+- **CMS upload picker** (`UserLibrary`) `accept` attribute updated to
+  match, so unsupported files can't even be selected.
+- **Emergency Alert box synced** — `EmergencyAlertBox` now accepts only
+  the same 7 types (it uploads through the same `/media/upload` API, so
+  `.gif`/`.bmp` would have been rejected server-side anyway).
+
+## 2026-12-05 (Logo text limit + spacing)
+
+- **`logoText` capped at 12 characters** — `maxLength` on both admin
+  inputs (global config + dealer form) plus server-side `.slice(0, 12)`
+  in `updateConfig` and dealer create/update so API bypass can't exceed it.
+- **Brand text moved closer to the orb** — `.brand-text` margin-left
+  -10px → -18px.
+
+## 2026-12-05 (Login page fixed branding)
+
+- **Login page always shows "Signage CMS"** — new `textOnly` prop on
+  `BrandLogo` skips the branding fetch entirely and renders the animated
+  lockup with the fixed fallback text. No logo image, no global/dealer
+  branding leaks onto the sign-in screen; also immune to backend outages.
+
+## 2026-12-05 (Dealer logoText + config-save cache fix)
+
+- **Per-dealer `logoText`** — new `User.logoText` field, editable in
+  Admin → Dealers add/edit form. Branding resolution for dealer and
+  their customers: `dealer.logoText → dealer.businessName →
+  global logoText → layout fallback`. Admin keeps global-only.
+- **Config save now refreshes branding** — `handleSave` in AdminConfig
+  invalidates the BrandLogo module cache and the announcement react-query
+  cache, so `logoText`/announcement changes apply immediately without a
+  page reload.
+
+## 2026-12-05 (Admin Config: logoText, APK rollout, maintenance, announcement)
+
+- **Global `logoText`** — new `GlobalConfig.logoText` field set from
+  Admin → Config → Branding. `GET /api/config/branding` and
+  `/branding/public` now return `logoText`; `BrandLogo` uses it as the
+  animated live-write text everywhere (overrides per-layout fallbacks
+  like "Admin CMS"), including the login page.
+- **APK rollout control** — new fields `apkMinVersion`, `apkForceUpdate`,
+  `apkRolloutPercent` (0-100). Player `checkForUpdate()` now: skips the
+  update for devices outside the staged-rollout bucket (stable hash of
+  deviceId), treats `apkForceUpdate` OR `currentVersion < apkMinVersion`
+  as a non-dismissible "Update Required" prompt (cancel/close/Back all
+  blocked), and still allows normal dismissible updates otherwise.
+- **Maintenance mode** — new `maintenanceMode` + `maintenanceMessage`.
+  Login rejects non-admin roles with 503 + message (admins keep access).
+  New `maintenanceGuard` middleware on `/api` blocks all non-GET requests
+  for non-admin/non-device tokens while GETs, `/api/auth/*`, admin and
+  device traffic pass through. Player shows a full-screen "Under
+  Maintenance" overlay (Back swallowed) when the public config reports
+  maintenance.
+- **Announcement banner** — new `announcementText` + `announcementType`
+  (info/warning/critical). Returned by both branding endpoints; new
+  `AnnouncementBanner` component renders a colored banner at the top of
+  every CMS dashboard (Admin/Dealer/User layouts). Empty text = hidden.
+- **AdminConfig UI** — Branding card gained a Logo Text input; APK card
+  gained Min Version, Rollout %, and Force Update controls; two new
+  cards: Maintenance Mode (toggle + message + impact note) and
+  Announcement Banner (message + type select).
+
+## 2026-12-05 (License-driven limits + settings lockdown)
+
+- **Customer slots = cloud licenses** — dealer customer limit is now 1 per
+  valid `cloud`/`cloudByos` license (was 2 per license of ANY mode).
+  LAN/USB/adminOnly licenses no longer create customer accounts; those
+  devices stay under the dealer's own account.
+- **Sub-user slots = active devices** — manual `subUserLimit` removed
+  from admin/dealer UIs and all create/update endpoints. Limit is now
+  computed: 1 live activated device (`activated`, no `deactivatedReason`,
+  grace not expired) = 1 sub-user. Deactivating/expiring a device frees
+  the slot for NEW sub-users only; existing sub-users are untouched.
+- **Settings are read-only for user accounts** — profile
+  self-edit (`updateProfile`) returns 403 for `user`/`sub-user`
+  roles; phone/businessName are managed by admin/dealer only.
+  Sub-users additionally cannot change password at all.
+- **Password change cooldown** — self-service password changes limited
+  to once per 7 days via new `User.passwordChangedAt`; response includes
+  `nextAllowedAt`. Admin/dealer resets via `updateUser` are unaffected.
+- **Per-user rate limits on settings writes** — new
+  `userScopedRateLimit` middleware (keyed by userId, not IP, so shared
+  office NATs don't share quota): profile update 10/hour, password
+  change 5/hour. Disabled in development like the global limiter.
+- **`/dealer/settings` expanded** — added Change Password card (7-day
+  cooldown + rate limit apply automatically), Account Overview (email,
+  role, tier, member-since), and Usage & Quota card (customers/devices
+  used-vs-limit, per-mode license chips, pending-orders notice).
+- **Dealer logo is admin-managed only** — removed the Dealer Logo card
+  from `/dealer/settings` and deleted the `POST/DELETE /api/dealer/logo`
+  self-service endpoints + handlers. Admins set dealer logos via
+  AdminUsers → dealer edit; prevents repeated storage writes.
+- **Settings page polish** — "Last Password Change" and "Account
+  Created" now show real dates instead of hardcoded "Never"/"Recently";
+  locked password form shows the next allowed date.
+
 ## 2026-12-05 (Audit Round 2) — Device-auth caching + write/read reduction
 
 - **`verifyDeviceToken` uses the 30s device-active cache** — every

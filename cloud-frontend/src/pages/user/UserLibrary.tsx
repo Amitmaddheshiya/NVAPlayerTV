@@ -555,7 +555,7 @@ export const UserLibrary = () => {
                   <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
                     <Input
                       type="file"
-                      accept=".jpg,.jpeg,.png,.gif,.webp,.bmp,.mp4,.m4v,.mov,.mkv,.webm,.avi,.3gp,.mpg,.mpeg,.pdf"
+                      accept=".jpg,.jpeg,.png,.webp,.mp4,.mov,.m4v"
                       multiple
                       onChange={(e) => setSelectedFiles(Array.from(e.target.files || []))}
                       className="text-xs sm:text-sm flex-1"

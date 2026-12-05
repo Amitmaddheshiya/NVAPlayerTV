@@ -322,7 +322,7 @@ export const getMe = async (req: AuthRequest, res: Response): Promise<void> => {
 
 export const createUser = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { email, password, phone, city, businessName, role, deviceLimit, logoUrl } = req.body;
+    const { email, password, phone, city, businessName, role, deviceLimit, logoUrl, logoText } = req.body;
 
     // Validation
     if (!email || !password) {
@@ -367,6 +367,7 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
       // No manual customer limit — customer slots come from cloud licenses (1 per license).
       userData.userLimit = 0;
       if (logoUrl) userData.logoUrl = String(logoUrl).trim();
+      if (logoText) userData.logoText = String(logoText).trim().slice(0, 12);
       // Per-mode device caps are NOT set here — every free slot must go
       // through the audited grant flow (adminLicense grant/mode-limits →
       // order-backed grant licenses). modeLimits stays zeroed.
@@ -406,7 +407,7 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
 
 export const updateUser = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { email, password, phone, city, businessName, role, deviceLimit, logoUrl } = req.body;
+    const { email, password, phone, city, businessName, role, deviceLimit, logoUrl, logoText } = req.body;
     const existingUser = await User.findById(req.params.id);
     if (!existingUser) {
       res.status(404).json({ error: 'User not found' });
@@ -454,6 +455,7 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
       if (deviceLimit !== undefined) updateData.deviceLimit = Math.max(0, parseInt(deviceLimit, 10) || 0);
       // userLimit intentionally ignored — customer slots are license-derived.
       if (logoUrl !== undefined) updateData.logoUrl = logoUrl ? String(logoUrl).trim() : null;
+      if (logoText !== undefined) updateData.logoText = logoText ? String(logoText).trim().slice(0, 12) : null;
       // modeLimits intentionally ignored here — free slots are granted only
       // via the audited license-grant endpoints (order-backed).
     } else {
@@ -461,6 +463,7 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
         updateData.deviceLimit = 0;
         updateData.userLimit = 0;
         updateData.logoUrl = null;
+        updateData.logoText = null;
         updateData.$unset = { ...(updateData.$unset || {}), modeLimits: 1 };
       }
     }
@@ -1148,8 +1151,20 @@ export const unsuspendUser = async (req: AuthRequest, res: Response): Promise<vo
   }
 };
 
+// Self-service password changes are limited to once per 7 days — bcrypt
+// hashing is CPU-costly and repeated changes are almost always abuse or
+// mistakes. Admin/dealer resets via updateUser are NOT affected.
+const PASSWORD_CHANGE_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
 export const updateProfile = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    // Profile self-edit is disabled for user/sub-user accounts — phone and
+    // businessName are managed by the admin/dealer. Only admin/dealer roles
+    // may update their own profile here.
+    if (req.isSubUser || req.userRole === 'user') {
+      res.status(403).json({ error: 'Profile is managed by your admin/dealer. Contact them to make changes.' });
+      return;
+    }
     const { phone, businessName } = req.body;
     const updateData: any = {};
 
@@ -1171,6 +1186,10 @@ export const updateProfile = async (req: AuthRequest, res: Response): Promise<vo
 
 export const changePassword = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    if (req.isSubUser) {
+      res.status(403).json({ error: 'Sub-users cannot change their password. Contact the account owner.' });
+      return;
+    }
     const { currentPassword, newPassword } = req.body;
 
     // Validation
@@ -1191,6 +1210,18 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
+    // 7-day cooldown between self-service password changes.
+    if (user.passwordChangedAt) {
+      const nextAllowedAt = new Date(user.passwordChangedAt.getTime() + PASSWORD_CHANGE_COOLDOWN_MS);
+      if (Date.now() < nextAllowedAt.getTime()) {
+        res.status(429).json({
+          error: `Password can be changed once every 7 days. Next change allowed on ${nextAllowedAt.toISOString().slice(0, 10)}. Contact your admin/dealer for an urgent reset.`,
+          nextAllowedAt: nextAllowedAt.toISOString(),
+        });
+        return;
+      }
+    }
+
     // Verify current password
     const isMatch = await bcrypt.compare(currentPassword, user.password);
     if (!isMatch) {
@@ -1201,8 +1232,9 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
     // Hash new password
     const hashedPassword = await bcrypt.hash(newPassword, 10);
 
-    // Update password
+    // Update password + cooldown timestamp
     user.password = hashedPassword;
+    user.passwordChangedAt = new Date();
     await user.save();
 
     res.json({ success: true, message: 'Password changed successfully' });

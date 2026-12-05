@@ -75,6 +75,39 @@ export const rateLimit = (windowMs: number = env.RATE_LIMIT_WINDOW_MS, maxReques
 // limiter; both must pass.
 export const authRateLimit = rateLimit(env.RATE_LIMIT_WINDOW_MS, 20);
 
+// Per-USER limiter for authenticated self-service endpoints (profile update,
+// password change). Keyed by userId — not IP — so offices sharing one NAT
+// don't share a quota, and one abusive account can't hide behind others.
+// Disabled in development like the global limiter.
+export const userScopedRateLimit = (windowMs: number, maxRequests: number) => {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (env.NODE_ENV === 'development') {
+      return next();
+    }
+    const userId = (req as any).userId || req.ip || 'unknown';
+    const key = `user:${userId}:${req.path}`;
+    const now = Date.now();
+
+    let entry = requestCounts.get(key);
+    if (!entry || now > entry.resetTime) {
+      entry = { count: 0, resetTime: now + windowMs };
+      requestCounts.set(key, entry);
+    }
+    entry.count++;
+
+    if (entry.count > maxRequests) {
+      res.setHeader('Retry-After', Math.ceil((entry.resetTime - now) / 1000).toString());
+      res.status(429).json({
+        error: 'Too many requests',
+        message: 'Rate limit exceeded. Please try again later.',
+        retryAfter: Math.ceil((entry.resetTime - now) / 1000),
+      });
+      return;
+    }
+    next();
+  };
+};
+
 // Clean up expired entries periodically (every 5 minutes)
 setInterval(() => {
   const now = Date.now();

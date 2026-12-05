@@ -107,57 +107,6 @@ export const deleteGlobalLogo = async (_req: AuthRequest, res: Response): Promis
   }
 };
 
-// ---------- Dealer: own logo ----------
-
-export const setDealerLogo = async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    if (req.userRole !== 'dealer') {
-      res.status(403).json({ error: 'Dealer access required' });
-      return;
-    }
-    if (!req.file) {
-      res.status(400).json({ error: 'No logo file uploaded' });
-      return;
-    }
-    const dealer = await User.findById(req.userId).select('logoUrl');
-    if (!dealer) {
-      res.status(404).json({ error: 'Account not found' });
-      return;
-    }
-    const filename = await storeLogo(req.file);
-    const previous = dealer.logoUrl;
-    dealer.logoUrl = filename;
-    await dealer.save();
-    await removeLogoFile(previous && previous !== filename ? previous : null);
-    res.json({ success: true, logoUrl: filename });
-  } catch (error) {
-    console.error('Set dealer logo error:', error);
-    res.status(500).json({ error: 'Failed to upload logo' });
-  }
-};
-
-export const deleteDealerLogo = async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    if (req.userRole !== 'dealer') {
-      res.status(403).json({ error: 'Dealer access required' });
-      return;
-    }
-    const dealer = await User.findById(req.userId).select('logoUrl');
-    if (!dealer) {
-      res.status(404).json({ error: 'Account not found' });
-      return;
-    }
-    const previous = dealer.logoUrl;
-    dealer.logoUrl = undefined;
-    await dealer.save();
-    await removeLogoFile(previous);
-    res.json({ success: true });
-  } catch (error) {
-    console.error('Delete dealer logo error:', error);
-    res.status(500).json({ error: 'Failed to remove logo' });
-  }
-};
-
 // ---------- Admin: per-dealer logo (for dealer accounts) ----------
 
 export const setUserLogo = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -215,19 +164,28 @@ export const getResolvedBranding = async (req: AuthRequest, res: Response): Prom
   try {
     const config: any = await (GlobalConfig as any).getConfig();
     const globalLogo = config?.logoUrl || null;
+    const globalText = config?.logoText || null;
     let logoUrl: string | null = globalLogo;
+    let logoText: string | null = globalText;
 
     if (req.userRole === 'dealer') {
-      const dealer = await User.findById(req.userId).select('logoUrl').lean();
-      logoUrl = (dealer as any)?.logoUrl || globalLogo;
+      const dealer: any = await User.findById(req.userId).select('logoUrl logoText businessName').lean();
+      logoUrl = dealer?.logoUrl || globalLogo;
+      logoText = dealer?.logoText || dealer?.businessName || globalText;
     } else if (req.userRole === 'user' || req.userRole === 'sub-user') {
       const ownerId = req.isSubUser ? String(req.effectiveUserId || '') : String(req.userId || '');
-      const dealer = await resolveDealerForUser(ownerId);
+      const dealer: any = await resolveDealerForUser(ownerId);
       logoUrl = dealer?.logoUrl || globalLogo;
+      logoText = dealer?.logoText || dealer?.businessName || globalText;
     }
-    // admin → global logo only
+    // admin → global logo + text only
 
-    res.json({ logoUrl });
+    res.json({
+      logoUrl,
+      logoText,
+      announcementText: config?.announcementText || null,
+      announcementType: config?.announcementType || 'info',
+    });
   } catch (error) {
     console.error('Get branding error:', error);
     res.status(500).json({ error: 'Failed to fetch branding' });
@@ -239,7 +197,12 @@ export const getResolvedBranding = async (req: AuthRequest, res: Response): Prom
 export const getPublicBranding = async (_req: AuthRequest, res: Response): Promise<void> => {
   try {
     const config: any = await (GlobalConfig as any).getConfig();
-    res.json({ logoUrl: config?.logoUrl || null });
+    res.json({
+      logoUrl: config?.logoUrl || null,
+      logoText: config?.logoText || null,
+      announcementText: config?.announcementText || null,
+      announcementType: config?.announcementType || 'info',
+    });
   } catch (error) {
     console.error('Get public branding error:', error);
     res.status(500).json({ error: 'Failed to fetch branding' });

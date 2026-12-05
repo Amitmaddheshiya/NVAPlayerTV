@@ -62,11 +62,10 @@ export const EmergencyAlertBox = ({ mode, targetId, targetLabel, activeAlert, on
     const selected = event.target.files?.[0];
     event.target.value = '';
     if (!selected) return;
-    const mime = String(selected.type || '');
-    const isImage = mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(selected.name);
-    const isVideo = mime.startsWith('video/') || /\.(mp4|m4v|mov|mkv|webm|avi|3gp|mpg|mpeg)$/i.test(selected.name);
-    if (!isImage && !isVideo) {
-      setError('Only image or video files are allowed for emergency content.');
+    // Must match the server-side media whitelist (media.routes.ts).
+    const isAllowed = /\.(jpe?g|png|webp|mp4|mov|m4v)$/i.test(selected.name);
+    if (!isAllowed) {
+      setError('Only JPG, JPEG, PNG, WebP, MP4, MOV or M4V files are allowed for emergency content.');
       return;
     }
     setError('');
@@ -79,7 +78,7 @@ export const EmergencyAlertBox = ({ mode, targetId, targetLabel, activeAlert, on
       if (!url) throw new Error('Upload finished but no media URL was returned');
       setFile({
         url,
-        mimeType: String(media?.mimeType || mime || ''),
+        mimeType: String(media?.mimeType || selected.type || ''),
         name: String(media?.originalName || selected.name),
       });
       setNotice('File uploaded. Press Send to push it to the TV.');
@@ -148,7 +147,7 @@ export const EmergencyAlertBox = ({ mode, targetId, targetLabel, activeAlert, on
     }
   };
 
-  const isImageFile = file ? (file.mimeType.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name)) : false;
+  const isImageFile = file ? /\.(png|jpe?g|webp)$/i.test(file.name) || ['image/jpeg', 'image/png', 'image/webp'].includes(String(file.mimeType || '').toLowerCase()) : false;
   const FileIcon = isImageFile ? FileImage : FileVideo;
 
   return (
@@ -212,7 +211,7 @@ export const EmergencyAlertBox = ({ mode, targetId, targetLabel, activeAlert, on
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*,video/*"
+            accept=".jpg,.jpeg,.png,.webp,.mp4,.mov,.m4v"
             className="hidden"
             onChange={handleFileSelect}
           />

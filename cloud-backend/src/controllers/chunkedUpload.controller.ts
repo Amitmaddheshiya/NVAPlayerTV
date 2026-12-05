@@ -16,15 +16,12 @@ const MAX_CHUNKS = 1024;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const ACTIVE_UPLOAD_LIMIT = 5;
 const SUPPORTED_EXTENSIONS = new Set([
-  '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.mp4', '.m4v', '.mov',
-  '.mkv', '.webm', '.avi', '.3gp', '.mpg', '.mpeg', '.pdf',
+  '.jpg', '.jpeg', '.png', '.webp', '.mp4', '.m4v', '.mov',
 ]);
 const CANONICAL_MIME_TYPES: Record<string, string> = {
-  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif',
-  '.webp': 'image/webp', '.bmp': 'image/bmp', '.mp4': 'video/mp4', '.m4v': 'video/x-m4v',
-  '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.webm': 'video/webm',
-  '.avi': 'video/x-msvideo', '.3gp': 'video/3gpp', '.mpg': 'video/mpeg',
-  '.mpeg': 'video/mpeg', '.pdf': 'application/pdf',
+  '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+  '.webp': 'image/webp', '.mp4': 'video/mp4', '.m4v': 'video/x-m4v',
+  '.mov': 'video/quicktime',
 };
 
 interface UploadSession {
@@ -161,10 +158,7 @@ export async function initializeChunkedUpload(req: AuthRequest, res: Response): 
     if (
       requestedMimeType.length > 150 ||
       (requestedMimeType !== 'application/octet-stream' && requestedMimeType !== mimeType &&
-        !(extension === '.bmp' && requestedMimeType === 'image/x-ms-bmp') &&
-        !(extension === '.m4v' && requestedMimeType === 'video/mp4') &&
-        !(extension === '.mkv' && requestedMimeType === 'video/mkv') &&
-        !(extension === '.avi' && ['video/avi', 'video/msvideo'].includes(requestedMimeType)))
+        !(extension === '.m4v' && requestedMimeType === 'video/mp4'))
     ) {
       res.status(400).json({ error: 'Invalid media type' });
       return;

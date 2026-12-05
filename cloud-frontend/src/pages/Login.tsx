@@ -43,11 +43,11 @@ export const Login = () => {
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-100">
       <Card className="w-full max-w-md mx-4">
-        <CardHeader className="text-center">
+        <CardHeader className="text-center border-blue-950 text-white rounded-t-lg bg-[#0a1a3f]">
           <div className="flex justify-center mb-3">
-            <BrandLogo fallback="Signage CMS" publicOnly />
+            <BrandLogo fallback="Signage CMS" textOnly />
           </div>
-          <CardTitle>Signage CMS Login</CardTitle>
+          <CardTitle className="text-white">Signage CMS Login</CardTitle>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">

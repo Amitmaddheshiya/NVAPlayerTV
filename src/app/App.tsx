@@ -427,7 +427,9 @@ export default function App() {
     visible: boolean;
     latestVersion: string;
     apkUrl: string;
-  }>({ visible: false, latestVersion: '', apkUrl: '' });
+    forceUpdate: boolean;
+  }>({ visible: false, latestVersion: '', apkUrl: '', forceUpdate: false });
+  const [maintenanceInfo, setMaintenanceInfo] = useState<{ visible: boolean; message: string }>({ visible: false, message: '' });
   const [downloading, setDownloading] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const deviceIdRef = useRef("unknown");
@@ -1331,12 +1333,17 @@ export default function App() {
         const cloudService = (await import('../services/cloudService')).default;
         const updateInfo = await cloudService.checkForUpdate();
 
+        if (updateInfo?.maintenance) {
+          setMaintenanceInfo({ visible: updateInfo.maintenance.enabled, message: updateInfo.maintenance.message });
+        }
+
         if (updateInfo && updateInfo.hasUpdate && updateInfo.apkUrl) {
           console.log('=== Update available ===', updateInfo);
           setUpdatePopup({
             visible: true,
             latestVersion: updateInfo.latestVersion,
             apkUrl: updateInfo.apkUrl,
+            forceUpdate: !!updateInfo.forceUpdate,
           });
         }
       } catch (error) {
@@ -1391,7 +1398,9 @@ export default function App() {
   };
 
   const handleCancelUpdate = () => {
-    setUpdatePopup({ visible: false, latestVersion: '', apkUrl: '' });
+    // Force updates are non-dismissible — the device must update to continue.
+    if (updatePopup.forceUpdate) return;
+    setUpdatePopup({ visible: false, latestVersion: '', apkUrl: '', forceUpdate: false });
     setDownloading(false);
     setDownloadProgress(0);
   };
@@ -1463,8 +1472,10 @@ export default function App() {
   const handleTvBackAction = useCallback(() => {
     // Update popup sits above everything — Back dismisses it first so the
     // remote can cancel without needing to DPAD-focus the Cancel button.
+    if (maintenanceInfo.visible) return true;
     if (updatePopup.visible) {
-      setUpdatePopup({ visible: false, latestVersion: '', apkUrl: '' });
+      if (updatePopup.forceUpdate) return true;
+      setUpdatePopup({ visible: false, latestVersion: '', apkUrl: '', forceUpdate: false });
       setDownloading(false);
       setDownloadProgress(0);
       return true;
@@ -1498,7 +1509,7 @@ export default function App() {
     // Show mode selection screen on back button press
     setShowModeSelection(true);
     return true;
-  }, [appMode, deviceActivated, licenseReady, licensed, returnToModeSelection, showAdmin, showUsbSettings, showModeSelection, updatePopup.visible]);
+  }, [appMode, deviceActivated, licenseReady, licensed, returnToModeSelection, showAdmin, showUsbSettings, showModeSelection, updatePopup.visible, updatePopup.forceUpdate, maintenanceInfo.visible]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", handleTvBackAction);
@@ -4046,11 +4057,18 @@ export default function App() {
         visible={updatePopup.visible}
         latestVersion={updatePopup.latestVersion}
         apkUrl={updatePopup.apkUrl}
+        forceUpdate={updatePopup.forceUpdate}
         onUpdate={handleUpdate}
         onCancel={handleCancelUpdate}
         downloading={downloading}
         downloadProgress={downloadProgress}
       />
+      {maintenanceInfo.visible && (
+        <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center', zIndex: 10000, padding: 40 }}>
+          <Text style={{ color: '#fff', fontSize: 28, fontWeight: 'bold', textAlign: 'center', marginBottom: 16 }}>Under Maintenance</Text>
+          <Text style={{ color: '#9ca3af', fontSize: 18, textAlign: 'center', lineHeight: 26 }}>{maintenanceInfo.message}</Text>
+        </View>
+      )}
       <View
         style={{
           width: containerWidth,

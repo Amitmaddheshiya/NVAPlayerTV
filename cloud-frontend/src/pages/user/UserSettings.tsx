@@ -19,6 +19,15 @@ export const UserSettings = () => {
     confirmPassword: '',
   });
   const [saving, setSaving] = useState(false);
+  // Sub-users get a view-only settings page — the parent manages their account.
+  const isSubUser = !!user.isSubUser || user.role === 'sub-user';
+  // Profile self-edit is disabled for user/sub-user accounts (backend enforced).
+  const profileReadOnly = isSubUser || user.role === 'user';
+  // Self-service password changes are limited to once per 7 days (backend enforced).
+  const PASSWORD_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+  const passwordChangedAt = user.passwordChangedAt ? new Date(user.passwordChangedAt) : null;
+  const nextPasswordChangeAt = passwordChangedAt ? new Date(passwordChangedAt.getTime() + PASSWORD_COOLDOWN_MS) : null;
+  const passwordLocked = !!nextPasswordChangeAt && nextPasswordChangeAt.getTime() > Date.now();
   const [alertState, setAlertState] = useState<{
     isOpen: boolean;
     title: string;
@@ -169,6 +178,7 @@ export const UserSettings = () => {
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
                     placeholder="+91 1234567890"
                     className="text-[10px] sm:text-xs"
+                    disabled={profileReadOnly}
                   />
                 </div>
 
@@ -182,15 +192,22 @@ export const UserSettings = () => {
                     onChange={(e) => setFormData({ ...formData, businessName: e.target.value })}
                     placeholder="Your Business Name"
                     className="text-[10px] sm:text-xs"
+                    disabled={profileReadOnly}
                   />
                 </div>
 
-                <div className="pt-2 sm:pt-3 flex justify-end">
-                  <Button onClick={handleSave} disabled={saving} className="bg-blue-600 hover:bg-blue-700 text-[10px] sm:text-xs">
-                    <Save className="w-3 h-3 sm:w-4 sm:h-4 mr-1" />
-                    {saving ? 'Saving...' : 'Save Changes'}
-                  </Button>
-                </div>
+                {profileReadOnly ? (
+                  <p className="text-[10px] sm:text-xs text-gray-500 pt-1">
+                    Profile is managed by your admin/dealer. Contact them to make changes.
+                  </p>
+                ) : (
+                  <div className="pt-2 sm:pt-3 flex justify-end">
+                    <Button onClick={handleSave} disabled={saving} className="bg-blue-600 hover:bg-blue-700 text-[10px] sm:text-xs">
+                      <Save className="w-3 h-3 sm:w-4 sm:h-4 mr-1" />
+                      {saving ? 'Saving...' : 'Save Changes'}
+                    </Button>
+                  </div>
+                )}
               </CardContent>
             </Card>
 
@@ -203,6 +220,18 @@ export const UserSettings = () => {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 sm:space-y-3">
+                {isSubUser ? (
+                  <p className="text-[10px] sm:text-xs text-gray-500">
+                    Password is managed by the account owner. Contact them to reset it.
+                  </p>
+                ) : passwordLocked ? (
+                  <p className="text-[10px] sm:text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2">
+                    Password can be changed once every 7 days. Next change allowed on{' '}
+                    {nextPasswordChangeAt?.toLocaleDateString()}. Contact your admin/dealer for an urgent reset.
+                  </p>
+                ) : null}
+                {!isSubUser && !passwordLocked && (
+                <>
                 <div>
                   <label className="block text-[10px] sm:text-xs font-medium text-gray-700 mb-1">
                     Current Password
@@ -251,6 +280,8 @@ export const UserSettings = () => {
                     {saving ? 'Changing...' : 'Change Password'}
                   </Button>
                 </div>
+                </>
+                )}
               </CardContent>
             </Card>
           </div>
@@ -331,11 +362,15 @@ export const UserSettings = () => {
                   </div>
                   <div className="flex items-center justify-between p-1.5 sm:p-2 md:p-3 bg-gray-50 rounded">
                     <span className="text-gray-600">Last Password Change</span>
-                    <span className="text-gray-900 font-medium">Never</span>
+                    <span className="text-gray-900 font-medium">
+                      {passwordChangedAt ? passwordChangedAt.toLocaleDateString() : 'Never'}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between p-1.5 sm:p-2 md:p-3 bg-gray-50 rounded">
                     <span className="text-gray-600">Account Created</span>
-                    <span className="text-gray-900 font-medium">Recently</span>
+                    <span className="text-gray-900 font-medium">
+                      {user.createdAt ? new Date(user.createdAt).toLocaleDateString() : '—'}
+                    </span>
                   </div>
                 </div>
               </CardContent>

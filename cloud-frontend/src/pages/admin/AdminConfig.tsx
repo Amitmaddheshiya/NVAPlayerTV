@@ -6,7 +6,7 @@ import { SkeletonCard } from '../../components/ui/Skeleton';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Alert } from '../../components/ui/Alert';
-import { Save, Package, AlertCircle, Image as ImageIcon, Upload, Trash2 } from 'lucide-react';
+import { Save, Package, AlertCircle, Image as ImageIcon, Upload, Trash2, Megaphone, Wrench } from 'lucide-react';
 import { invalidateBrandingCache } from '../../components/BrandLogo';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
@@ -26,7 +26,15 @@ export const AdminConfig = () => {
     archivedMediaRetentionDays: 30,
     apkVersion: '1.0.0',
     apkUrl: '',
+    apkMinVersion: '',
+    apkForceUpdate: false,
+    apkRolloutPercent: 100,
     logoUrl: '',
+    logoText: '',
+    maintenanceMode: false,
+    maintenanceMessage: '',
+    announcementText: '',
+    announcementType: 'info',
   });
   const [alertState, setAlertState] = useState<{
     isOpen: boolean;
@@ -39,6 +47,10 @@ export const AdminConfig = () => {
     message: '',
     type: 'info',
   });
+  const [cleanupPreview, setCleanupPreview] = useState<any | null>(null);
+  const [cleanupScanning, setCleanupScanning] = useState(false);
+  const [cleanupRunning, setCleanupRunning] = useState(false);
+  const [cleanupResult, setCleanupResult] = useState<any | null>(null);
 
   const configQuery = useQuery({
     queryKey: ['admin-config'],
@@ -62,6 +74,10 @@ export const AdminConfig = () => {
     try {
       await configAPI.updateConfig(config);
       queryClient.invalidateQueries({ queryKey: ['admin-config'] });
+      // logoText/announcement live in the branding payload — drop the
+      // module cache + react-query cache so every layout picks them up now.
+      invalidateBrandingCache();
+      queryClient.invalidateQueries({ queryKey: ['branding-announcement'] });
       setAlertState({
         isOpen: true,
         title: 'Success',
@@ -77,6 +93,38 @@ export const AdminConfig = () => {
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCleanupPreview = async () => {
+    setCleanupScanning(true);
+    setCleanupResult(null);
+    try {
+      const res = await configAPI.cleanupPreview();
+      setCleanupPreview(res.data);
+    } catch {
+      setAlertState({ isOpen: true, title: 'Scan Failed', message: 'Failed to scan storage. Please try again.', type: 'error' });
+    } finally {
+      setCleanupScanning(false);
+    }
+  };
+
+  const handleCleanupRun = async () => {
+    if (!cleanupPreview) return;
+    const total = cleanupPreview.tempFiles + cleanupPreview.orphanFiles;
+    if (total === 0) return;
+    const mb = ((cleanupPreview.tempBytes + cleanupPreview.orphanBytes) / (1024 * 1024)).toFixed(1);
+    if (!window.confirm(`Delete ${total} unnecessary file(s) (~${mb} MB)?\n\nOnly temp uploads and orphaned files older than 24 hours are removed. No user library files are touched.`)) return;
+    setCleanupRunning(true);
+    try {
+      const res = await configAPI.runCleanup();
+      setCleanupResult(res.data);
+      setCleanupPreview(null);
+      setAlertState({ isOpen: true, title: 'Cleanup Done', message: `Deleted ${res.data.deletedTemp + res.data.deletedOrphans} file(s).`, type: 'success' });
+    } catch {
+      setAlertState({ isOpen: true, title: 'Cleanup Failed', message: 'Failed to run storage cleanup. Please try again.', type: 'error' });
+    } finally {
+      setCleanupRunning(false);
     }
   };
 
@@ -159,6 +207,47 @@ export const AdminConfig = () => {
                 />
               </div>
 
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                  Min Supported Version
+                </label>
+                <Input
+                  value={config.apkMinVersion || ''}
+                  onChange={(e) => setConfig({ ...config, apkMinVersion: e.target.value })}
+                  placeholder="1.0.0 (blank = no minimum)"
+                  className="text-xs sm:text-sm"
+                />
+                <p className="text-[10px] text-gray-400 mt-1">Devices below this version get a forced update prompt.</p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                    Rollout %
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={config.apkRolloutPercent ?? 100}
+                    onChange={(e) => setConfig({ ...config, apkRolloutPercent: Math.min(100, Math.max(0, parseInt(e.target.value) || 0)) })}
+                    className="text-xs sm:text-sm"
+                  />
+                  <p className="text-[10px] text-gray-400 mt-1">Staged rollout — % of devices that see the update.</p>
+                </div>
+                <div className="flex items-end pb-1">
+                  <label className="flex items-center gap-2 text-xs sm:text-sm text-gray-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={!!config.apkForceUpdate}
+                      onChange={(e) => setConfig({ ...config, apkForceUpdate: e.target.checked })}
+                      className="w-4 h-4"
+                    />
+                    Force update (non-dismissible)
+                  </label>
+                </div>
+              </div>
+
               <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-2 sm:p-3">
                 <div className="flex items-start gap-2">
                   <AlertCircle className="w-3 h-3 sm:w-4 sm:h-4 text-yellow-600 mt-0.5" />
@@ -204,7 +293,142 @@ export const AdminConfig = () => {
                   </Button>
                 )}
               </div>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                  Logo Text
+                </label>
+                <Input
+                  value={config.logoText || ''}
+                  onChange={(e) => setConfig({ ...config, logoText: e.target.value })}
+                  placeholder="e.g. NVA Player (blank = per-page text)"
+                  maxLength={12}
+                  className="text-xs sm:text-sm"
+                />
+                <p className="text-[10px] text-gray-400 mt-1">Animated text in the sidebar logo — max 12 characters. Overrides "Admin CMS"/"User CMS" everywhere.</p>
+              </div>
               <p className="text-[10px] sm:text-xs text-gray-400">PNG, JPG, WEBP, GIF, SVG or ICO — max 2 MB.</p>
+            </CardContent>
+          </Card>
+
+          {/* Maintenance Mode */}
+          <Card className="h-fit">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
+                <Wrench className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
+                Maintenance Mode
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 sm:space-y-3">
+              <label className="flex items-center gap-2 text-xs sm:text-sm text-gray-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={!!config.maintenanceMode}
+                  onChange={(e) => setConfig({ ...config, maintenanceMode: e.target.checked })}
+                  className="w-4 h-4"
+                />
+                Enable maintenance mode
+              </label>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                  Maintenance Message
+                </label>
+                <Input
+                  value={config.maintenanceMessage || ''}
+                  onChange={(e) => setConfig({ ...config, maintenanceMessage: e.target.value })}
+                  placeholder="System is under maintenance. Please try again later."
+                  className="text-xs sm:text-sm"
+                />
+              </div>
+              <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-2 sm:p-3">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-3 h-3 sm:w-4 sm:h-4 text-yellow-600 mt-0.5" />
+                  <div className="text-xs sm:text-sm text-yellow-800">
+                    <p className="font-medium">What happens when ON</p>
+                    <p className="text-yellow-700">
+                      Non-admin logins are rejected, all non-admin changes (uploads, assigns, config) return 503, and devices show a maintenance screen. Admins keep full access. GET requests and device traffic are unaffected.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Announcement Banner */}
+          <Card className="h-fit">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
+                <Megaphone className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
+                Announcement Banner
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 sm:space-y-3">
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                  Message
+                </label>
+                <textarea
+                  value={config.announcementText || ''}
+                  onChange={(e) => setConfig({ ...config, announcementText: e.target.value })}
+                  placeholder="e.g. Scheduled maintenance Sunday 2-4 AM IST"
+                  rows={2}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <p className="text-[10px] text-gray-400 mt-1">Shown at the top of every CMS dashboard. Leave empty to hide.</p>
+              </div>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                  Type
+                </label>
+                <select
+                  value={config.announcementType || 'info'}
+                  onChange={(e) => setConfig({ ...config, announcementType: e.target.value as any })}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                >
+                  <option value="info">Info (blue)</option>
+                  <option value="warning">Warning (amber)</option>
+                  <option value="critical">Critical (red)</option>
+                </select>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Storage Cleanup */}
+          <Card className="h-fit">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
+                <Trash2 className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
+                Storage Cleanup
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 sm:space-y-3">
+              <p className="text-xs sm:text-sm text-gray-600">
+                Removes leftover temp uploads and orphaned files older than 24 hours. Files in any user's library are never touched.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" size="sm" onClick={handleCleanupPreview} disabled={cleanupScanning || cleanupRunning}>
+                  {cleanupScanning ? 'Scanning...' : 'Preview Cleanup'}
+                </Button>
+                {cleanupPreview && (cleanupPreview.tempFiles + cleanupPreview.orphanFiles) > 0 && (
+                  <Button variant="danger" size="sm" onClick={handleCleanupRun} disabled={cleanupRunning}>
+                    {cleanupRunning ? 'Deleting...' : 'Delete Now'}
+                  </Button>
+                )}
+              </div>
+              {cleanupPreview && (
+                <div className="rounded-lg border border-gray-200 bg-gray-50 p-2 sm:p-3 text-xs sm:text-sm">
+                  <div className="flex justify-between py-0.5"><span className="text-gray-600">Temp upload files</span><span className="font-medium">{cleanupPreview.tempFiles} ({((cleanupPreview.tempBytes || 0) / 1048576).toFixed(1)} MB)</span></div>
+                  <div className="flex justify-between py-0.5"><span className="text-gray-600">Orphaned media files</span><span className="font-medium">{cleanupPreview.orphanFiles} ({((cleanupPreview.orphanBytes || 0) / 1048576).toFixed(1)} MB)</span></div>
+                  {cleanupPreview.tempFiles + cleanupPreview.orphanFiles === 0 && (
+                    <p className="text-green-700 font-medium pt-1">Nothing to clean — storage is tidy.</p>
+                  )}
+                </div>
+              )}
+              {cleanupResult && (
+                <div className="rounded-lg border border-green-200 bg-green-50 p-2 sm:p-3 text-xs sm:text-sm text-green-800">
+                  Deleted {cleanupResult.deletedTemp + cleanupResult.deletedOrphans} file(s)
+                  {cleanupResult.errors > 0 && <span className="text-amber-700"> ({cleanupResult.errors} error(s))</span>}
+                </div>
+              )}
             </CardContent>
           </Card>
 

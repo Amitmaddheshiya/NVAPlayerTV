@@ -5,6 +5,7 @@ interface UpdatePopupProps {
   visible: boolean;
   latestVersion: string;
   apkUrl: string;
+  forceUpdate?: boolean;
   onUpdate: () => void;
   onCancel: () => void;
   downloading: boolean;
@@ -17,6 +18,7 @@ export const UpdatePopup: React.FC<UpdatePopupProps> = ({
   visible,
   latestVersion,
   apkUrl,
+  forceUpdate = false,
   onUpdate,
   onCancel,
   downloading,
@@ -29,29 +31,33 @@ export const UpdatePopup: React.FC<UpdatePopupProps> = ({
   return (
     <View style={styles.overlay}>
       <View style={styles.container}>
-        <Pressable
-          style={({ pressed }) => [
-            styles.closeButton,
-            focused === 'close' ? styles.closeButtonFocused : null,
-            pressed ? styles.buttonPressed : null,
-          ]}
-          onPress={onCancel}
-          onFocus={() => setFocused('close')}
-          onBlur={() => setFocused(null)}
-          focusable
-        >
-          <Text style={styles.closeButtonText}>✕</Text>
-        </Pressable>
+        {!forceUpdate && (
+          <Pressable
+            style={({ pressed }) => [
+              styles.closeButton,
+              focused === 'close' ? styles.closeButtonFocused : null,
+              pressed ? styles.buttonPressed : null,
+            ]}
+            onPress={onCancel}
+            onFocus={() => setFocused('close')}
+            onBlur={() => setFocused(null)}
+            focusable
+          >
+            <Text style={styles.closeButtonText}>✕</Text>
+          </Pressable>
+        )}
 
         <View style={styles.iconContainer}>
           <Text style={styles.iconText}>⬇️</Text>
         </View>
 
-        <Text style={styles.title}>Update Available</Text>
+        <Text style={styles.title}>{forceUpdate ? 'Update Required' : 'Update Available'}</Text>
         <Text style={styles.versionText}>Version {latestVersion}</Text>
 
         <Text style={styles.message}>
-          A new version of the app is available. Would you like to update now?
+          {forceUpdate
+            ? 'This update is required to continue using the app. Please update now.'
+            : 'A new version of the app is available. Would you like to update now?'}
         </Text>
 
         {downloading ? (
@@ -77,19 +83,21 @@ export const UpdatePopup: React.FC<UpdatePopupProps> = ({
             >
               <Text style={styles.updateButtonText}>Update Now</Text>
             </Pressable>
-            <Pressable
-              style={({ pressed }) => [
-                styles.cancelButton,
-                focused === 'cancel' ? styles.cancelButtonFocused : null,
-                pressed ? styles.buttonPressed : null,
-              ]}
-              onPress={onCancel}
-              onFocus={() => setFocused('cancel')}
-              onBlur={() => setFocused(null)}
-              focusable
-            >
-              <Text style={styles.cancelButtonText}>Cancel</Text>
-            </Pressable>
+            {!forceUpdate && (
+              <Pressable
+                style={({ pressed }) => [
+                  styles.cancelButton,
+                  focused === 'cancel' ? styles.cancelButtonFocused : null,
+                  pressed ? styles.buttonPressed : null,
+                ]}
+                onPress={onCancel}
+                onFocus={() => setFocused('cancel')}
+                onBlur={() => setFocused(null)}
+                focusable
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </Pressable>
+            )}
           </View>
         )}
       </View>

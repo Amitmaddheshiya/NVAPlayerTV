@@ -7,6 +7,7 @@ import env from './config/env';
 import { errorHandler, notFound } from './middleware/error.middleware';
 import { fileAccessAuth } from './middleware/fileAccess.middleware';
 import { rateLimit } from './middleware/rateLimit.middleware';
+import { maintenanceGuard } from './middleware/maintenance.middleware';
 import { getStorageService } from './config/storage';
 
 import authRoutes from './routes/auth.routes';
@@ -50,6 +51,10 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Apply rate limiting to all API routes
 app.use('/api', rateLimit());
+
+// Maintenance mode: blocks non-admin mutations while GETs and device
+// traffic keep flowing (see middleware for the exact rules).
+app.use('/api', maintenanceGuard);
 
 // Serve uploaded files with authentication. Local files go through
 // express.static (Range-capable); S3 files 302-redirect to a short-lived

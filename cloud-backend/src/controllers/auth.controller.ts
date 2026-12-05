@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import User from '../models/User';
+import GlobalConfig from '../models/GlobalConfig';
 import env from '../config/env';
 import { cacheSet } from '../config/redis';
 import { AuthRequest } from '../middleware/auth.middleware';
@@ -76,6 +77,19 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     if ((user as any).suspended) {
       res.status(403).json({ error: 'This account has been suspended. Contact your administrator.' });
       return;
+    }
+
+    // Maintenance mode: admins keep access so they can disable it; every
+    // other role is locked out until the admin turns it off.
+    if (user.role !== 'admin') {
+      const config: any = await (GlobalConfig as any).getConfig();
+      if (config?.maintenanceMode) {
+        res.status(503).json({
+          error: config.maintenanceMessage || 'System is under maintenance. Please try again later.',
+          maintenance: true,
+        });
+        return;
+      }
     }
 
     const token = jwt.sign(

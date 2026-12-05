@@ -154,8 +154,8 @@ export const DealerBuyLicenses = () => {
         <Card><CardContent className="p-8 text-center text-gray-500">No products available yet.</CardContent></Card>
       ) : (
         <>
-          {/* Mode cards — colorful premium gradients */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-6">
+          {/* Mode cards — one row on desktop, compact */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
             {products.map((p: any) => {
               const meta = MODE_META[p.mode] || MODE_META.usb;
               const Icon = meta.icon;
@@ -167,7 +167,7 @@ export const DealerBuyLicenses = () => {
                   {/* decorative glow */}
                   <div className="absolute -top-10 -right-10 w-40 h-40 rounded-full bg-white/10 blur-2xl" />
                   <div className="absolute -bottom-12 -left-8 w-44 h-44 rounded-full bg-black/10 blur-2xl" />
-                  <div className="relative p-5">
+                  <div className="relative p-4">
                     <div className="flex items-start justify-between mb-3">
                       <div className="flex items-center gap-3">
                         <div className="w-11 h-11 rounded-xl bg-white/20 backdrop-blur flex items-center justify-center">
@@ -198,45 +198,6 @@ export const DealerBuyLicenses = () => {
                         {p.validityDays > 0 ? `${p.validityDays}d validity` : 'Lifetime'}
                       </span>
                     </div>
-                    {/* Live tier price preview — what each tier pays per device */}
-                    <div className="mt-3 grid grid-cols-3 gap-1.5">
-                      {(['silver', 'gold', 'platinum'] as const).map((t) => {
-                        const pct = Number(p.tierDiscounts?.[t] || 0);
-                        const price = Math.round(p.mrp * (1 - pct / 100));
-                        const isCurrent = t === prospectiveTier;
-                        return (
-                          <div
-                            key={t}
-                            className={`rounded-lg px-2 py-1.5 text-center border transition-all ${
-                              isCurrent
-                                ? 'bg-white/25 border-white/60 shadow-sm'
-                                : 'bg-white/10 border-white/20'
-                            }`}
-                          >
-                            <div className="text-[9px] font-bold uppercase tracking-wide text-white/80">
-                              {TIER_META[t].label}{isCurrent ? ' •' : ''}
-                            </div>
-                            <div className="text-[13px] font-extrabold leading-tight">
-                              ₹{price.toLocaleString()}
-                            </div>
-                            <div className={`text-[9px] font-semibold ${pct > 0 ? 'text-green-200' : 'text-white/50'}`}>
-                              {pct > 0 ? `-${pct}%` : 'MRP'}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    {(() => {
-                      const projPrice = priceAt(p, prospectiveTier);
-                      const projPct = prospectiveTier === 'standard' ? 0 : Number(p.tierDiscounts?.[prospectiveTier] || 0);
-                      if (projPct <= 0) return null;
-                      return (
-                        <div className="mt-2 text-[11px] font-medium bg-white/15 rounded-lg px-2 py-1 inline-flex items-center gap-1">
-                          <Sparkles className="w-3 h-3" />
-                          {TIER_META[prospectiveTier]?.label} tier price — you save ₹{(p.mrp - projPrice).toLocaleString()} per device
-                        </div>
-                      );
-                    })()}
                     <div className="flex items-center gap-2 mt-3">
                       <Button size="sm" variant="secondary" onClick={() => setQty(p.sku, (cart[p.sku] || 0) - 1)} disabled={!cart[p.sku]}>−</Button>
                       <span className="w-8 text-center font-bold text-gray-900 bg-white rounded-lg py-1">{cart[p.sku] || 0}</span>

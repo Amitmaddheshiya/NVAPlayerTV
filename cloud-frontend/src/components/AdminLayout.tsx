@@ -5,6 +5,7 @@ import { ToastProvider, useToast } from './ui/Toast';
 import { authAPI } from '../services/api';
 import { connectSocket } from '../services/socket';
 import { BrandLogo } from './BrandLogo';
+import { AnnouncementBanner } from './AnnouncementBanner';
 
 /** Real-time admin alerts (suspicious dealer activity, fingerprint mismatch). */
 const AdminAlertListener = () => {
@@ -111,7 +112,7 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
       <div className="flex flex-1">
         {/* Desktop Sidebar */}
         <aside className="hidden lg:flex w-64 bg-gray-900 text-white flex-col fixed h-full">
-          <div className="p-6 border-b border-gray-700">
+          <div className="p-6 border-b border-gray-200" style={{ backgroundColor: '#c9c5c5' }}>
             <h1 className="text-xl font-bold flex items-center gap-2">
               <BrandLogo fallback="Admin CMS" />
             </h1>
@@ -155,6 +156,7 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
 
         {/* Main Content */}
         <main className="flex-1 lg:ml-64">
+          <AnnouncementBanner />
           {children}
         </main>
       </div>

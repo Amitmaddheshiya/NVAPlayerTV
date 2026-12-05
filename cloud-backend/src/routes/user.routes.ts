@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { auth, adminOnly } from '../middleware/auth.middleware';
 import { requirePermission } from '../middleware/permission.middleware';
+import { userScopedRateLimit } from '../middleware/rateLimit.middleware';
 import {
   getUsers,
   getUser,
@@ -29,9 +30,11 @@ import {
 const router = Router();
 
 // User profile route (for authenticated users to get their own profile)
+// Self-service writes are rate-limited per user — profile 10/hour, password
+// 5/hour (on top of the 7-day cooldown enforced in the controller).
 router.get('/me', auth, getMe);
-router.put('/me', auth, requirePermission('settings'), updateProfile);
-router.post('/me/change-password', auth, requirePermission('settings'), changePassword);
+router.put('/me', auth, requirePermission('settings'), userScopedRateLimit(60 * 60 * 1000, 10), updateProfile);
+router.post('/me/change-password', auth, requirePermission('settings'), userScopedRateLimit(60 * 60 * 1000, 5), changePassword);
 
 // Sub-user management (parent 'user' accounts only; enforced in controller)
 router.get('/me/sub-users', auth, getSubUsers);

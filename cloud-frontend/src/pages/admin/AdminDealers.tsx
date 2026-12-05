@@ -22,9 +22,10 @@ interface DealerForm {
   businessName: string;
   phone: string;
   city: string;
+  logoText: string;
 }
 
-const emptyForm: DealerForm = { email: '', password: '', businessName: '', phone: '', city: '' };
+const emptyForm: DealerForm = { email: '', password: '', businessName: '', phone: '', city: '', logoText: '' };
 
 export const AdminDealers = () => {
   const queryClient = useQueryClient();
@@ -111,6 +112,7 @@ export const AdminDealers = () => {
       businessName: dealer.businessName || '',
       phone: dealer.phone || '',
       city: dealer.city || '',
+      logoText: dealer.logoText || '',
     });
     setLogoFile(null);
     setError('');
@@ -126,6 +128,7 @@ export const AdminDealers = () => {
         businessName: form.businessName,
         phone: form.phone,
         city: form.city,
+        logoText: form.logoText,
       };
       if (form.password) payload.password = form.password;
 
@@ -391,6 +394,14 @@ export const AdminDealers = () => {
                   <ImageIcon className="w-3 h-3" /> Shown in the dealer CMS instead of the default logo.
                 </p>
               </div>
+              <Input
+                label="Logo Text"
+                value={form.logoText}
+                onChange={(e) => setForm({ ...form, logoText: e.target.value })}
+                placeholder={form.businessName || 'e.g. Nextview'}
+                maxLength={12}
+              />
+              <p className="text-xs text-gray-400 -mt-2">Animated sidebar text for this dealer's CMS — max 12 characters. Blank = business name, then global text.</p>
             </div>
             {error && <div className="mt-3 p-2 bg-red-50 text-red-700 rounded text-sm">{error}</div>}
             <div className="flex justify-end gap-2 mt-5">

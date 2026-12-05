@@ -349,6 +349,8 @@ export const deviceLicenseAPI = {
 export const configAPI = {
   getConfig: () => api.get('/config/public'),
   updateConfig: (data: any) => api.put('/config', data),
+  cleanupPreview: () => api.get('/config/cleanup/preview'),
+  runCleanup: () => api.post('/config/cleanup'),
 };
 
 // Branding (white-label logos)
@@ -361,12 +363,6 @@ export const brandingAPI = {
     return api.post('/config/logo', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
   },
   deleteGlobalLogo: () => api.delete('/config/logo'),
-  uploadDealerLogo: (file: File) => {
-    const formData = new FormData();
-    formData.append('file', file);
-    return api.post('/dealer/logo', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-  },
-  deleteDealerLogo: () => api.delete('/dealer/logo'),
   uploadUserLogo: (userId: string, file: File) => {
     const formData = new FormData();
     formData.append('file', file);

@@ -23,6 +23,8 @@ export interface IUser extends Document {
   };
   /** Dealer branding logo filename (served via /api/branding/:file). Admins use GlobalConfig.logoUrl. */
   logoUrl?: string;
+  /** Dealer brand text for the animated BrandLogo — falls back to businessName, then global logoText. */
+  logoText?: string;
   /** Dealer tier auto-derived from active purchased license count (silver/gold/platinum). */
   tier?: 'standard' | 'silver' | 'gold' | 'platinum';
   /** Admin suspension — blocks login + API access; dealers also get tree devices deactivated. */
@@ -30,6 +32,8 @@ export interface IUser extends Document {
   suspendedAt?: Date;
   suspendedBy?: mongoose.Types.ObjectId;
   suspensionReason?: string;
+  /** Last self-service password change — enforces the 7-day cooldown. */
+  passwordChangedAt?: Date;
   parentId?: mongoose.Types.ObjectId;
   permissions?: {
     devices?: boolean;
@@ -71,11 +75,13 @@ const UserSchema = new Schema<IUser>(
       adminOnly: { type: Number, default: 0, min: 0 },
     },
     logoUrl: { type: String, trim: true },
+    logoText: { type: String, trim: true },
     tier: { type: String, enum: ['standard', 'silver', 'gold', 'platinum'], default: 'standard' },
     suspended: { type: Boolean, default: false },
     suspendedAt: { type: Date },
     suspendedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     suspensionReason: { type: String, trim: true },
+    passwordChangedAt: { type: Date },
     parentId: { type: Schema.Types.ObjectId, ref: 'User' },
     permissions: {
       devices: { type: Boolean, default: true },
