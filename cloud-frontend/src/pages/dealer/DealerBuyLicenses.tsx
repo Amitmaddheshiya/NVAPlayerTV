@@ -5,7 +5,7 @@ import { Card, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { useToast } from '../../components/ui/Toast';
-import { ShoppingCart, Package, Crown, Medal, Award, Sparkles, BadgePercent, Usb, Wifi, Cloud, CloudCog } from 'lucide-react';
+import { ShoppingCart, Package, Crown, Medal, Award, Sparkles, BadgePercent, Usb, Wifi, Cloud } from 'lucide-react';
 
 const TIER_META: Record<string, { label: string; icon: any; text: string; badge: string }> = {
   standard: { label: 'Standard', icon: Package, text: 'text-gray-600', badge: 'bg-gray-100 text-gray-600' },
@@ -25,7 +25,7 @@ const MODE_META: Record<string, { label: string; icon: any; gradient: string; de
     label: 'LAN On-Prem',
     icon: Wifi,
     gradient: 'from-blue-500 via-indigo-500 to-violet-600',
-    desc: 'Local network CMS — your own server',
+    desc: 'Local network CMS — on-premise playback',
   },
   cloud: {
     label: 'Cloud Managed',
@@ -33,11 +33,14 @@ const MODE_META: Record<string, { label: string; icon: any; gradient: string; de
     gradient: 'from-violet-500 via-purple-500 to-fuchsia-600',
     desc: 'Fully managed cloud — update from anywhere',
   },
-  cloudByos: {
-    label: 'Cloud BYOS',
-    icon: CloudCog,
-    gradient: 'from-amber-500 via-orange-500 to-rose-500',
-    desc: 'Your own cloud server — full data control',
+};
+
+// Per-SKU overrides — products sharing a mode (e.g. LAN-ONPREM vs
+// LAN-LIFETIME) get their own label/description on the card.
+const SKU_META: Record<string, { label?: string; desc?: string }> = {
+  'LAN-LIFETIME': {
+    label: 'LAN Lifetime',
+    desc: 'Local network CMS — pay once, use forever',
   },
 };
 
@@ -157,7 +160,8 @@ export const DealerBuyLicenses = () => {
           {/* Mode cards — one row on desktop, compact */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
             {products.map((p: any) => {
-              const meta = MODE_META[p.mode] || MODE_META.usb;
+              const baseMeta = MODE_META[p.mode] || MODE_META.usb;
+              const meta = { ...baseMeta, ...(SKU_META[p.sku] || {}) };
               const Icon = meta.icon;
               return (
                 <div

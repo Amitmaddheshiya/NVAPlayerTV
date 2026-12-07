@@ -115,17 +115,16 @@ export interface ClaimResult {
 }
 
 /** SKU prefix for the hidden system products that back admin-granted
- *  (free) mode-slot licenses: FREE-USB, FREE-LAN, FREE-CLOUD, FREE-CLOUDBYOS. */
+ *  (free) mode-slot licenses: FREE-USB, FREE-LAN, FREE-CLOUD. */
 export const FREE_PRODUCT_PREFIX = 'FREE-';
 
 /** Product.mode enum has no 'adminOnly' — those devices need no license. */
-const FREE_PRODUCT_MODES = new Set(['usb', 'lan', 'cloud', 'cloudByos']);
+const FREE_PRODUCT_MODES = new Set(['usb', 'lan', 'cloud']);
 
 const FREE_PRODUCT_NAMES: Record<string, string> = {
   usb: 'Free USB Slot',
   lan: 'Free LAN Slot',
   cloud: 'Free Cloud Slot',
-  cloudByos: 'Free Cloud (BYOS) Slot',
 };
 
 /** Map a License.licenseSource onto the Device.licenseSource enum. */
@@ -274,8 +273,7 @@ export async function releaseMismatchedLicense(device: any): Promise<boolean> {
 /**
  * Claim an unused license key for a device. Validates:
  *   - key exists and is 'unused'
- *   - product.mode matches the device's mode (cloudByos accepts only
- *     cloud-byos product; cloud accepts only cloud product)
+ *   - product.mode matches the device's mode
  *   - license owner is in the device's owner scope (dealer tree or self)
  * On success: binds device, sets startsAt/expiresAt/graceEndsAt, syncs the
  * device's expiry fields, marks license 'active'.

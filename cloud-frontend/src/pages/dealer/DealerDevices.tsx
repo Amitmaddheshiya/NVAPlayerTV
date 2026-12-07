@@ -91,7 +91,7 @@ export const DealerDevices = () => {
     location: '',
     assignedUserId: '',
     activated: false,
-    mode: 'usb' as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly',
+    mode: 'usb' as 'lan' | 'cloud' | 'usb' | 'adminOnly' | 'lan-lifetime',
     licenseKey: '',
   });
 
@@ -112,9 +112,15 @@ export const DealerDevices = () => {
     enabled: showForm,
     staleTime: 30 * 1000,
   });
+  // 'lan-lifetime' is a pseudo-mode: the device still runs mode 'lan', but
+  // the license picker is restricted to lifetime (one_time, validityDays=0)
+  // lan products so only LAN-LIFETIME keys are offered.
+  const isLifetimeLanProduct = (p: any) =>
+    p.mode === 'lan' && p.billingType === 'one_time' && Number(p.validityDays) === 0 && !p.isSystemGrant;
+  const effectiveMode = formData.mode === 'lan-lifetime' ? 'lan' : formData.mode;
   const modeSkus = new Set(
     (licenseOptionsQuery.data?.products || [])
-      .filter((p: any) => p.mode === formData.mode)
+      .filter((p: any) => p.mode === effectiveMode && (formData.mode !== 'lan-lifetime' || isLifetimeLanProduct(p)))
       .map((p: any) => p.sku)
   );
   const availableLicenses = (licenseOptionsQuery.data?.licenses || [])
@@ -124,7 +130,16 @@ export const DealerDevices = () => {
   // can actually buy a license for it (adminOnly never reaches dealers).
   const dealerProducts: any[] = licenseOptionsQuery.data?.products || [];
   const dealerModes = new Set(dealerProducts.map((p: any) => p.mode));
-  const modeOptions = DEVICE_MODE_OPTIONS.filter((o) => dealerModes.size === 0 || dealerModes.has(o.value));
+  // Order matches the product catalog (sortOrder): usb, lan, lan-lifetime,
+  // cloud — so the dropdown reads like the Buy Licenses page.
+  const baseModes = DEVICE_MODE_OPTIONS.filter((o) => dealerModes.size === 0 || dealerModes.has(o.value));
+  const modeOptions: { value: string; label: string; hint: string }[] = [
+    ...baseModes.filter((o) => o.value === 'usb' || o.value === 'lan'),
+    ...(dealerProducts.some(isLifetimeLanProduct)
+      ? [{ value: 'lan-lifetime', label: 'LAN Lifetime', hint: 'LAN mode — pay once, never expires' }]
+      : []),
+    ...baseModes.filter((o) => o.value === 'cloud' || o.value === 'adminOnly'),
+  ];
 
   // Debounce search input -> URL param (400ms)
   useEffect(() => {
@@ -181,6 +196,8 @@ export const DealerDevices = () => {
     try {
       const res = await deviceAPI.createDevice({
         ...formData,
+        // 'lan-lifetime' is a UI pseudo-mode — the device always runs 'lan'.
+        mode: formData.mode === 'lan-lifetime' ? 'lan' : formData.mode,
         deviceId: trimmedId,
         name: trimmedName,
         licenseKey: formData.licenseKey.trim() || undefined,
@@ -425,7 +442,7 @@ export const DealerDevices = () => {
                   label="Playback Mode"
                   options={modeOptions.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
                   value={formData.mode}
-                  onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly', licenseKey: '' })}
+                  onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'usb' | 'adminOnly' | 'lan-lifetime', licenseKey: '' })}
                 />
                 {formData.mode !== 'adminOnly' && (
                   <Select
@@ -524,7 +541,7 @@ export const DealerDevices = () => {
                       <div className="text-sm font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
                       <div className="text-[11px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
                         {device.deviceId}
-                        <DeviceModeBadge mode={device.mode} />
+                        <DeviceModeBadge mode={device.mode} licenseSku={device.licenseProductSku} />
                       </div>
                       {(device.contactName || device.mobileNo) && (
                         <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>
@@ -601,7 +618,7 @@ export const DealerDevices = () => {
                       <div className="text-xs font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
                       <div className="text-[10px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
                         {device.deviceId}
-                        <DeviceModeBadge mode={device.mode} />
+                        <DeviceModeBadge mode={device.mode} licenseSku={device.licenseProductSku} />
                       </div>
                       {(device.contactName || device.mobileNo) && (
                         <div className="text-[10px] text-gray-400 truncate" title={[device.contactName, device.mobileNo].filter(Boolean).join(' · ')}>

@@ -364,7 +364,7 @@ export const AdminUsers = () => {
                   disabled={!!(editingUser && isSubUser(editingUser))}
                 />
                 {formData.role === 'dealer' && (
-                  <p className="text-xs text-gray-400 sm:col-span-2">Customer accounts are license-driven — 1 per valid cloud/cloudByos license. Sub-users are device-derived (1 active device = 1 sub-user). No manual limits needed.</p>
+                  <p className="text-xs text-gray-400 sm:col-span-2">Customer accounts are license-driven — 1 per valid cloud license. Sub-users are device-derived (1 active device = 1 sub-user). No manual limits needed.</p>
                 )}
               </div>
               {formData.role === 'dealer' && editingUser && (

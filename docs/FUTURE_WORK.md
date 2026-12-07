@@ -20,11 +20,11 @@ Items intentionally deferred from the dynamic licensing implementation (2026-12-
 
 **Why deferred:** Manual confirm is enough for launch; gateway adds PCI/compliance surface + webhook infra.
 
-## 2. BYOS Customer Server Setup Flow
+## 2. BYOS Customer Server Setup Flow — REMOVED (2026-12-07)
 
-**Current:** `cloudByos` mode stores `cloudServerUrl` on the device; the APK connects to whatever URL is set. Admin/dealer sets it manually in CMS.
+**Status:** `cloudByos` mode was fully removed from the codebase (backend, CMS, APK) and replaced by the **LAN Lifetime** product (`LAN-LIFETIME`: mode `lan`, `billingType: one_time`, `validityDays: 0` → never expires). `Device.cloudServerUrl` and all BYOS routing were deleted. If customer-hosted servers are ever needed again, this section is the starting point.
 
-**Future:** Self-serve BYOS onboarding — customer/dealer provisions their own signage server and the platform validates + registers it.
+**Original plan (kept for reference):**
 
 **What it needs:**
 - BYOS server registration endpoint (customer runs a small agent/installer that calls `POST /api/byos/register` with a pairing code)

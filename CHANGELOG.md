@@ -2,6 +2,41 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-07 (cloudByos removed + LAN Lifetime product)
+
+- **`cloudByos` mode fully removed** — the mode, `Device.cloudServerUrl`
+  field, and all BYOS server-URL routing are gone from backend models,
+  services, controllers, CMS frontend, and the APK. Final device modes:
+  `usb`, `lan`, `cloud`, `adminOnly`. No data migration needed (no
+  cloudByos devices existed in dev).
+- **New `LAN-LIFETIME` product** — seeded in `scripts/seed-products.js`:
+  mode `lan` (identical LAN player/CMS behaviour as `LAN-ONPREM`),
+  `billingType: 'one_time'`, `validityDays: 0` → license `expiresAt: null`
+  (never expires). MRP ₹4,999 (admin-editable like any product); same
+  dealer tier discounts as LAN-ONPREM. Devices activated with a
+  LAN-LIFETIME license run the LAN player and never expire.
+- **Cleanup** — `FREE-CLOUDBYOS` grant SKU removed from
+  `license.service.ts`/`seed-products.js`; mode lists, badges, filters,
+  quota keys, `modeExpiryDays`, `modeLimits`, and dealer/admin UI updated
+  everywhere (AdminProducts, AdminDevices, AdminDeviceEdit, AdminDealers,
+  AdminDashboard, AdminUsers, DealerDevices, DealerDashboard,
+  DealerBuyLicenses, DeviceModeBadge, api.ts, deviceModeService,
+  cloudService, App.tsx). One-time `scripts/migrate-*.js` files keep
+  their historical cloudByos references (already executed; not re-run).
+- **"LAN Lifetime" pseudo-mode in device forms** — Admin/Dealer device
+  create forms now show a `LAN Lifetime` option in the Playback Mode
+  dropdown (only when a lifetime lan product exists in the catalog). It
+  is UI-only: the device is always created with `mode: 'lan'`; the plan/
+  license picker is restricted to one_time + validityDays=0 lan products
+  (LAN-LIFETIME). `getDevices` now attaches `licenseProductSku` and
+  `DeviceModeBadge` renders a teal **LAN Lifetime** badge for lan devices
+  bound to a LAN-LIFETIME license (AdminDevices, DealerDevices,
+  UserDevices). DealerBuyLicenses cards got per-SKU label/desc overrides
+  so LAN-LIFETIME no longer shows the "LAN On-Prem" subtitle.
+- **DB migration** — `scripts/migrate-byos-to-lanlifetime.js` rewrote the
+  existing CLOUD-BYOS product doc to LAN-LIFETIME and stripped
+  `modeLimits.cloudByos` / `modeExpiryDays.cloudByos` keys.
+
 ## 2026-12-07 (Security & Session settings)
 
 - **Unified password policy** — every role (admin/dealer/user/sub-user)

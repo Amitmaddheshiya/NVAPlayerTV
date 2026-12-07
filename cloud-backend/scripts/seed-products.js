@@ -36,6 +36,20 @@ const PRODUCTS = [
     sortOrder: 2,
   },
   {
+    // Lifetime LAN license — same lan mode/player as LAN-ONPREM, but
+    // one-time payment: validityDays 0 → expiresAt null (never expires).
+    sku: 'LAN-LIFETIME',
+    name: 'LAN Lifetime',
+    mode: 'lan',
+    billingType: 'one_time',
+    mrp: 4999,
+    dealerDiscounts: { silver: 50, gold: 60, platinum: 70 },
+    graceDays: 7,
+    validityDays: 0,
+    isActive: true,
+    sortOrder: 3,
+  },
+  {
     sku: 'CLOUD-MANAGED',
     name: 'Cloud Managed',
     mode: 'cloud',
@@ -44,18 +58,6 @@ const PRODUCTS = [
     dealerDiscounts: { silver: 10, gold: 20, platinum: 30 },
     graceDays: 7,
     validityDays: 365,
-    isActive: true,
-    sortOrder: 3,
-  },
-  {
-    sku: 'CLOUD-BYOS',
-    name: 'Cloud BYOS (Bring Your Own Server)',
-    mode: 'cloudByos',
-    billingType: 'one_time',
-    mrp: 16999,
-    dealerDiscounts: { silver: 10, gold: 20, platinum: 30 },
-    graceDays: 7,
-    validityDays: 0,
     isActive: true,
     sortOrder: 4,
   },
@@ -77,7 +79,7 @@ const PRODUCTS = [
 
 /** Hidden system products backing admin-granted licenses — flagged so they
  *  never appear in product lists or orders. */
-const SYSTEM_GRANT_SKUS = ['FREE-USB', 'FREE-LAN', 'FREE-CLOUD', 'FREE-CLOUDBYOS'];
+const SYSTEM_GRANT_SKUS = ['FREE-USB', 'FREE-LAN', 'FREE-CLOUD'];
 
 async function seed() {
   const force = process.argv.includes('--force');

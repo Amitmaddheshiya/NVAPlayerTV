@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { NativeModules } from "react-native";
 import { DEFAULT_TEST_CLOUD_API_URL } from "./cloudRuntimeConfig";
 
-export type DeviceMode = "lan" | "cloud" | "cloudByos" | "usb" | "adminOnly";
+export type DeviceMode = "lan" | "cloud" | "usb" | "adminOnly";
 export type DeviceCurrentMode = "lan" | "cloud";
 export type AppModeTarget = "tvMode" | "cloudMode" | "adminOnlyMode";
 
@@ -11,8 +11,6 @@ export interface DeviceModeInfo {
   exists: boolean;
   mode: DeviceMode;
   effectiveMode: DeviceCurrentMode;
-  /** BYOS devices: customer's own server URL (null for managed cloud). */
-  cloudServerUrl?: string | null;
   capabilities: {
     lanPlayer: boolean;
     cloudPlayer: boolean;
@@ -27,9 +25,9 @@ const MODE_KEY = "@device_mode_info_v1";
 const MODE_UPDATED_AT_KEY = "@device_mode_updated_at";
 
 const isDeviceMode = (v: unknown): v is DeviceMode =>
-  v === "lan" || v === "cloud" || v === "cloudByos" || v === "usb" || v === "adminOnly";
+  v === "lan" || v === "cloud" || v === "usb" || v === "adminOnly";
 const isCurrentMode = (v: unknown): v is DeviceCurrentMode => v === "lan" || v === "cloud";
-const isCloudFamilyMode = (v: unknown): boolean => v === "cloud" || v === "cloudByos";
+const isCloudFamilyMode = (v: unknown): boolean => v === "cloud";
 
 const normalize = (raw: any): DeviceModeInfo | null => {
   if (!raw || typeof raw !== "object") return null;
@@ -45,7 +43,6 @@ const normalize = (raw: any): DeviceModeInfo | null => {
     exists: raw.exists !== false,
     mode,
     effectiveMode,
-    cloudServerUrl: typeof raw.cloudServerUrl === "string" && raw.cloudServerUrl ? raw.cloudServerUrl : null,
     capabilities: {
       lanPlayer: !!caps.lanPlayer,
       cloudPlayer: !!caps.cloudPlayer,
@@ -131,9 +128,6 @@ export async function applyDeviceModePayload(payload: any): Promise<DeviceModeIn
     exists: cached?.exists ?? true,
     mode,
     effectiveMode: isCloudFamilyMode(mode) ? "cloud" : "lan",
-    cloudServerUrl: typeof payload.cloudServerUrl === "string" && payload.cloudServerUrl
-      ? payload.cloudServerUrl
-      : cached?.cloudServerUrl ?? null,
     capabilities: {
       lanPlayer: mode === "lan" || mode === "usb",
       cloudPlayer: isCloudFamilyMode(mode),
@@ -152,7 +146,6 @@ export async function applyDeviceModePayload(payload: any): Promise<DeviceModeIn
     cached &&
     cached.mode === next.mode &&
     cached.effectiveMode === next.effectiveMode &&
-    cached.cloudServerUrl === next.cloudServerUrl &&
     cached.activated === next.activated &&
     cached.exists === next.exists
   ) {
@@ -178,7 +171,7 @@ export function isUsbModeDevice(info: DeviceModeInfo | null | undefined): boolea
  * - usb:      USB only — always allowed.
  * - lan:      local hybrid — USB/storage plays with priority, LAN CMS is the
  *             fallback (and the cmsOnly toggle can force CMS-only).
- * - cloud / cloudByos / adminOnly: never.
+ * - cloud / adminOnly: never.
  * - legacy (null info or exists === false): unmanaged device — keep the
  *   historical combined USB+CMS behaviour.
  */
@@ -190,7 +183,7 @@ export function isUsbPlaybackAllowed(info: DeviceModeInfo | null | undefined): b
 
 /**
  * Whether the device may serve the embedded LAN CMS. Only lan-mode devices
- * expose it; usb/cloud/cloudByos/adminOnly keep it locked. Legacy devices
+ * expose it; usb/cloud/adminOnly keep it locked. Legacy devices
  * (no CMS record) are unmanaged and keep CMS access.
  */
 export function isEmbeddedCmsAllowed(info: DeviceModeInfo | null | undefined): boolean {
@@ -206,7 +199,7 @@ export function effectiveModeToAppMode(effective: DeviceCurrentMode | undefined)
 /**
  * Full mapping from the device mode record to the APK screen. 'adminOnly'
  * devices open the admin CMS surface; 'usb'/'lan' open the LAN player;
- * 'cloud'/'cloudByos' open the cloud player.
+ * 'cloud' opens the cloud player.
  */
 export function deviceModeInfoToAppMode(info: DeviceModeInfo): AppModeTarget {
   if (info.mode === "adminOnly") return "adminOnlyMode";

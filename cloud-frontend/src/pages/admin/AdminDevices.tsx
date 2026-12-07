@@ -80,7 +80,7 @@ export const AdminDevices = () => {
     location: '',
     assignedUserId: '',
     activated: true,
-    mode: 'usb' as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly',
+    mode: 'usb' as 'lan' | 'cloud' | 'usb' | 'adminOnly' | 'lan-lifetime',
     planSku: '',
   });
 
@@ -95,9 +95,26 @@ export const AdminDevices = () => {
   });
   const catalogProducts: any[] = productsQuery.data || [];
   const catalogModes = new Set(catalogProducts.map((p: any) => p.mode));
-  const modeOptions = DEVICE_MODE_OPTIONS.filter((o) => catalogModes.size === 0 || catalogModes.has(o.value));
+  // 'lan-lifetime' is a pseudo-mode: the device still runs mode 'lan', but
+  // the plan picker is restricted to lifetime (one_time, validityDays=0)
+  // lan products so the admin can pick LAN-LIFETIME explicitly.
+  const isLifetimeLanProduct = (p: any) =>
+    p.mode === 'lan' && p.billingType === 'one_time' && Number(p.validityDays) === 0 && !p.isSystemGrant;
+  const lifetimeLanProducts = catalogProducts.filter(isLifetimeLanProduct);
+  // Order matches the product catalog (sortOrder): usb, lan, lan-lifetime,
+  // cloud, adminOnly — so the dropdown reads like the Products page.
+  const baseModes = DEVICE_MODE_OPTIONS.filter((o) => catalogModes.size === 0 || catalogModes.has(o.value));
+  const modeOptions: { value: string; label: string; hint: string }[] = [
+    ...baseModes.filter((o) => o.value === 'usb' || o.value === 'lan'),
+    ...(lifetimeLanProducts.length > 0
+      ? [{ value: 'lan-lifetime', label: 'LAN Lifetime', hint: 'LAN mode — pay once, never expires' }]
+      : []),
+    ...baseModes.filter((o) => o.value === 'cloud' || o.value === 'adminOnly'),
+  ];
+  const effectiveMode = formData.mode === 'lan-lifetime' ? 'lan' : formData.mode;
   const planOptions = catalogProducts
-    .filter((p: any) => p.mode === formData.mode && p.mode !== 'adminOnly')
+    .filter((p: any) => p.mode === effectiveMode && p.mode !== 'adminOnly')
+    .filter((p: any) => formData.mode !== 'lan-lifetime' || isLifetimeLanProduct(p))
     .map((p: any) => ({
       value: p.sku,
       label: `${p.name} — ${Number(p.validityDays) > 0 ? `${p.validityDays} days` : 'Lifetime'}`,
@@ -106,8 +123,11 @@ export const AdminDevices = () => {
   // Auto-pick the first plan for the selected mode so the admin doesn't
   // have to choose manually. Runs whenever mode/catalog changes.
   useEffect(() => {
-    if (formData.mode === 'adminOnly') {
-      if (formData.planSku) setFormData((f) => ({ ...f, planSku: '' }));
+    if (formData.mode === 'adminOnly' || formData.mode === 'lan-lifetime') {
+      if (formData.mode === 'adminOnly' && formData.planSku) setFormData((f) => ({ ...f, planSku: '' }));
+      if (formData.mode === 'lan-lifetime' && planOptions.length > 0 && !planOptions.some((o) => o.value === formData.planSku)) {
+        setFormData((f) => ({ ...f, planSku: planOptions[0].value }));
+      }
       return;
     }
     if (planOptions.length > 0 && !planOptions.some((o) => o.value === formData.planSku)) {
@@ -172,6 +192,8 @@ export const AdminDevices = () => {
     try {
       const res = await deviceAPI.createDevice({
         ...formData,
+        // 'lan-lifetime' is a UI pseudo-mode — the device always runs 'lan'.
+        mode: formData.mode === 'lan-lifetime' ? 'lan' : formData.mode,
         deviceId: trimmedId,
         name: trimmedName,
         planSku: formData.planSku || undefined,
@@ -468,7 +490,7 @@ export const AdminDevices = () => {
                   label="Playback Mode"
                   options={modeOptions.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
                   value={formData.mode}
-                  onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly', planSku: '' })}
+                  onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'usb' | 'adminOnly' | 'lan-lifetime', planSku: '' })}
                 />
                 {formData.mode !== 'adminOnly' && (
                   <div>
@@ -587,7 +609,7 @@ export const AdminDevices = () => {
                       <div className="text-sm font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
                       <div className="text-[11px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
                         {device.deviceId}
-                        <DeviceModeBadge mode={device.mode} />
+                        <DeviceModeBadge mode={device.mode} licenseSku={device.licenseProductSku} />
                       </div>
                       {device.licenseKey && (
                         <div className="text-[10px] font-mono text-gray-400 truncate" title={`License: ${device.licenseKey}`}>
@@ -669,7 +691,7 @@ export const AdminDevices = () => {
                       <div className="text-xs font-medium text-gray-900 truncate" title={device.name}>{device.name}</div>
                       <div className="text-[10px] text-gray-500 truncate flex items-center gap-1" title={device.deviceId}>
                         {device.deviceId}
-                        <DeviceModeBadge mode={device.mode} />
+                        <DeviceModeBadge mode={device.mode} licenseSku={device.licenseProductSku} />
                       </div>
                       {device.licenseKey && (
                         <div className="text-[10px] font-mono text-gray-400 truncate" title={`License: ${device.licenseKey}`}>

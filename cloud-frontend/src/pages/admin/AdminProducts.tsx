@@ -8,7 +8,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { useToast } from '../../components/ui/Toast';
 import { Package, Plus, Pencil, Trash2, Medal, Award, Crown, Save, Power } from 'lucide-react';
 
-const MODES = ['usb', 'lan', 'cloud', 'cloudByos', 'adminOnly'] as const;
+const MODES = ['usb', 'lan', 'cloud', 'adminOnly'] as const;
 const BILLING = ['one_time', 'annual', 'yearly'] as const;
 
 const emptyForm = {

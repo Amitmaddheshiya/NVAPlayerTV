@@ -57,18 +57,7 @@ class CloudService {
       managedActive = !!cached && cached.exists !== false && cached.activated === true;
     } catch { managedActive = false; }
     const enabled = appMode === 'cloudMode' || managedActive || (appMode == null && enabledFlag === 'true');
-    // BYOS devices route all cloud traffic to the customer's own server.
-    // The URL arrives via the device mode record (heartbeat/activation);
-    // fall back to the compiled-in default for managed cloud.
-    let byosUrl: string | null = null;
-    try {
-      const modeRaw = await AsyncStorage.getItem('@device_mode_info_v1');
-      const modeInfo = modeRaw ? JSON.parse(modeRaw) : null;
-      if (modeInfo?.mode === 'cloudByos' && typeof modeInfo?.cloudServerUrl === 'string' && modeInfo.cloudServerUrl) {
-        byosUrl = modeInfo.cloudServerUrl.replace(/\/+$/, '');
-      }
-    } catch { byosUrl = null; }
-    const apiUrl = (byosUrl || DEFAULT_TEST_CLOUD_API_URL).replace(/\/+$/, '');
+    const apiUrl = DEFAULT_TEST_CLOUD_API_URL.replace(/\/+$/, '');
     // Always resolve through getOrCreateDeviceId so a stale cached id can
     // never override the native ANDROID_ID.
     const deviceId = await this.getOrCreateDeviceId();

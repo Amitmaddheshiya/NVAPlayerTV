@@ -374,7 +374,7 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
       // Per-mode device caps are NOT set here — every free slot must go
       // through the audited grant flow (adminLicense grant/mode-limits →
       // order-backed grant licenses). modeLimits stays zeroed.
-      userData.modeLimits = { lan: 0, cloud: 0, cloudByos: 0, usb: 0, adminOnly: 0 };
+      userData.modeLimits = { lan: 0, cloud: 0, usb: 0, adminOnly: 0 };
     }
     // subUserLimit intentionally not set — sub-user slots are device-derived
     // (1 live assigned device = 1 sub-user), enforced in createSubUser.

@@ -78,7 +78,7 @@ auto-delete. `action` values: `upload_media`, `delete_media`,
 
 ### `products`
 License catalog (admin-managed). Key fields: `sku` (unique), `name`, `mode`
-(usb/lan/cloud/cloudByos), `billingType` (one_time/annual/yearly), `mrp`,
+(usb/lan/cloud/adminOnly), `billingType` (one_time/annual/yearly), `mrp`,
 `dealerDiscounts` {silver,gold,platinum} %, `graceDays`, `validityDays`
 (0=lifetime), `sortOrder`, `isActive`.
 
@@ -110,7 +110,7 @@ Quota fields (all admin-tunable via `PUT /api/config`):
 - `archivedMediaRetentionDays` — days before archived media is purged
   (default 30; in-use files are never purged)
 - `modeExpiryDays` — per-mode auto-expiry days on device create/mode change
-  (lan/cloud/cloudByos/usb/adminOnly; 0 = no auto-expiry)
+  (lan/cloud/usb/adminOnly; 0 = no auto-expiry)
 - `tierThresholds` — dealer tier license-count thresholds
   `{silver, gold, platinum}` (defaults 10/25/50; admin-editable via
   `PUT /api/admin/tier-thresholds`)

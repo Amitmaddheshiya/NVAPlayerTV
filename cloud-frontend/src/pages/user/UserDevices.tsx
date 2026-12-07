@@ -257,7 +257,7 @@ export const UserDevices = () => {
                             </div>
                           </td>
                           <td className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 whitespace-nowrap">
-                            <DeviceModeBadge mode={device.mode} />
+                            <DeviceModeBadge mode={device.mode} licenseSku={device.licenseProductSku} />
                           </td>
                           <td className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 whitespace-nowrap"><DeviceExpiryBadge device={device} /></td>
                           <td className="px-2 sm:px-3 md:px-4 py-1.5 sm:py-2 whitespace-nowrap text-[10px] sm:text-xs text-gray-900">

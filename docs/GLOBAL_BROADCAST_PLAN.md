@@ -8,7 +8,7 @@
 ## 1. Feature Overview
 
 - Admin creates a broadcast: **text** OR **image** OR **video** + **duration (minutes)** + optional schedule.
-- On save → overlay appears fullscreen on every active device (any mode: cloud, cloudByos, lan, usb, adminOnly).
+- On save → overlay appears fullscreen on every active device (any mode: cloud, lan, usb, adminOnly).
 - Duration completes → overlay auto-hides on device; server records ack.
 - "Clear Broadcast" → removes overlay from all devices instantly.
 - **Monetization:** brand ads billed per minute of broadcast; admin's own notices use text (near-zero cost).
@@ -27,7 +27,7 @@
   - `POST /api/broadcasts/:id/clear` — deactivate + push clear to devices
   - `GET /api/broadcasts/active` — device-facing: returns current active broadcast (used in heartbeat/config response)
 - **Delivery — two channels:**
-  1. **Socket push** for online cloud/cloudByos devices: `io.emit('broadcast:show', payload)` + `broadcast:hide`. Instant.
+  1. **Socket push** for online cloud devices: `io.emit('broadcast:show', payload)` + `broadcast:hide`. Instant.
   2. **Heartbeat/config payload** for lan/usb/adminOnly + offline devices: include `activeBroadcast` in heartbeat response; device picks it up on next connect/sync. NOT instant for these modes — acceptable (they are local-first).
 - **Ack tracking:** device POSTs ack after showing for full duration → `ackStats` (sent/shown/completed counts) for billing proof.
 

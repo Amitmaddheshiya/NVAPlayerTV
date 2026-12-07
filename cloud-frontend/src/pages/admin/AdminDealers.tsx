@@ -8,13 +8,13 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Store, Plus, Pencil, Trash2, Search, Image as ImageIcon, Ban, CheckCircle, History, SlidersHorizontal } from 'lucide-react';
 import { validatePassword, PASSWORD_REQUIREMENTS } from '../../utils/passwordPolicy';
 
-const MODES = ['lan', 'cloud', 'cloudByos', 'usb', 'adminOnly'] as const;
+const MODES = ['lan', 'cloud', 'usb', 'adminOnly'] as const;
 // adminOnly devices need no license — it can never be granted/sold.
-const GRANT_MODES = ['lan', 'cloud', 'cloudByos', 'usb'] as const;
+const GRANT_MODES = ['lan', 'cloud', 'usb'] as const;
 type ModeKey = typeof MODES[number];
 
 const MODE_LABELS: Record<ModeKey, string> = {
-  lan: 'LAN', cloud: 'Cloud', cloudByos: 'BYOS', usb: 'USB', adminOnly: 'Admin',
+  lan: 'LAN', cloud: 'Cloud', usb: 'USB', adminOnly: 'Admin',
 };
 
 interface DealerForm {

@@ -317,7 +317,7 @@ export const AdminDashboard = () => {
               const dist: any[] = modeDistQuery.data?.distribution || [];
               const maxTotal = Math.max(1, ...dist.map((d) => d.total));
               const MODE_COLORS: Record<string, string> = {
-                lan: 'bg-sky-500', cloud: 'bg-indigo-500', cloudByos: 'bg-cyan-500', usb: 'bg-amber-500', adminOnly: 'bg-rose-500',
+                lan: 'bg-sky-500', cloud: 'bg-indigo-500', usb: 'bg-amber-500', adminOnly: 'bg-rose-500',
               };
               return dist.every((d) => d.total === 0) ? (
                 <div className="text-center py-4 text-gray-500 text-sm">No devices yet</div>
@@ -326,7 +326,7 @@ export const AdminDashboard = () => {
                   {dist.map((d) => (
                     <div key={d.mode} className="flex items-center gap-3">
                       <div className="w-16 sm:w-20 text-xs sm:text-sm font-medium text-gray-700 shrink-0">
-                        {d.mode === 'adminOnly' ? 'Admin' : d.mode === 'cloudByos' ? 'BYOS' : d.mode.toUpperCase()}
+                        {d.mode === 'adminOnly' ? 'Admin' : d.mode.toUpperCase()}
                       </div>
                       <div className="flex-1 bg-gray-100 rounded-full h-5 sm:h-6 overflow-hidden relative">
                         <div

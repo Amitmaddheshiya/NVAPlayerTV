@@ -35,7 +35,7 @@ export interface IGlobalConfig extends Document {
   /** CMS idle-logout after this many minutes without activity. 0 = disabled. */
   sessionIdleMinutes: number;
   /** Auto-expiry defaults per device mode (days; 0 = no auto-expiry). Applied on device create/mode change when no manual expiry is set. */
-  modeExpiryDays: { lan: number; cloud: number; cloudByos: number; usb: number; adminOnly: number };
+  modeExpiryDays: { lan: number; cloud: number; usb: number; adminOnly: number };
   /** Dealer tier thresholds — min valid purchased licenses for silver/gold/platinum. */
   tierThresholds: { silver: number; gold: number; platinum: number };
   createdAt: Date;
@@ -69,7 +69,6 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
     modeExpiryDays: {
       lan: { type: Number, default: 0, min: 0 },
       cloud: { type: Number, default: 0, min: 0 },
-      cloudByos: { type: Number, default: 0, min: 0 },
       usb: { type: Number, default: 0, min: 0 },
       adminOnly: { type: Number, default: 0, min: 0 },
     },

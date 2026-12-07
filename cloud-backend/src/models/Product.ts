@@ -15,7 +15,7 @@ export interface IProduct extends Document {
   name: string;
   /** Device mode this product licenses. 'adminOnly' products exist for
    *  catalog completeness — they are never sellable or claimable. */
-  mode: 'usb' | 'lan' | 'cloud' | 'cloudByos' | 'adminOnly';
+  mode: 'usb' | 'lan' | 'cloud' | 'adminOnly';
   billingType: 'one_time' | 'annual' | 'yearly';
   /** MRP in INR rupees (integer). Dealers below Silver pay this. */
   mrp: number;
@@ -39,7 +39,7 @@ const ProductSchema = new Schema<IProduct>(
   {
     sku: { type: String, required: true, unique: true, trim: true, uppercase: true },
     name: { type: String, required: true, trim: true },
-    mode: { type: String, enum: ['usb', 'lan', 'cloud', 'cloudByos', 'adminOnly'], required: true, index: true },
+    mode: { type: String, enum: ['usb', 'lan', 'cloud', 'adminOnly'], required: true, index: true },
     billingType: { type: String, enum: ['one_time', 'annual', 'yearly'], required: true },
     mrp: { type: Number, required: true, min: 0 },
     dealerDiscounts: {

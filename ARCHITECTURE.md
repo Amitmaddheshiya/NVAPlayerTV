@@ -25,7 +25,7 @@ Three deployables + two data stores:
 - **React Native 0.83 / React 19 / TypeScript** player app for Android TV.
 - CMS-assigned device modes (`docs/MODE_SYSTEM_PLAN.md`): **usb** (default;
   LAN player + USB/storage + embedded CMS), **lan**, **cloud**,
-  **cloudByos** (customer-hosted server), **adminOnly**. The APK boots
+  **adminOnly**. The APK boots
   straight into the assigned screen; unmanaged/unactivated devices see a
   Device ID + support lock page. Every activated managed device keeps
   heartbeat + socket connectivity regardless of mode.

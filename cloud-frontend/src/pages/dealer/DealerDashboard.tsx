@@ -60,13 +60,12 @@ export const DealerDashboard = () => {
   const unusedKeysByMode = (() => {
     const skuToMode = new Map<string, string>();
     for (const p of licensesQuery.data?.products || []) skuToMode.set(String(p.sku).toUpperCase(), p.mode);
-    const counts: Record<string, number> = { lan: 0, cloud: 0, cloudByos: 0, usb: 0 };
+    const counts: Record<string, number> = { lan: 0, cloud: 0, usb: 0 };
     for (const [sku, count] of Object.entries(licensesQuery.data?.unusedBySku || {})) {
       const upper = String(sku).toUpperCase();
       let mode = skuToMode.get(upper);
       if (!mode && upper.startsWith('FREE-')) {
-        const m = upper.slice(5).toLowerCase();
-        mode = m === 'cloudbyos' ? 'cloudByos' : m;
+        mode = upper.slice(5).toLowerCase();
       }
       if (mode && mode in counts) counts[mode] += Number(count) || 0;
     }
@@ -203,7 +202,7 @@ export const DealerDashboard = () => {
             </div>
             <p className="text-[10px] sm:text-xs text-gray-500 mt-1">
               {(usageQuery.data?.customers?.limit ?? 0) === 0
-                ? 'No cloud licenses yet — customer slots come from cloud/cloudByos licenses (1 per license).'
+                ? 'No cloud licenses yet — customer slots come from cloud licenses (1 per license).'
                 : `${Math.max(0, (usageQuery.data?.customers?.limit ?? 0) - (usageQuery.data?.customers?.used ?? 0))} slot(s) remaining — 1 per valid cloud license.`}
             </p>
           </CardContent>
@@ -285,12 +284,12 @@ export const DealerDashboard = () => {
               <p className="text-xs sm:text-sm text-gray-500">No unused keys — buy licenses or ask admin for grants.</p>
             ) : (
               <div className="flex flex-wrap gap-2">
-                {(['lan', 'cloud', 'cloudByos', 'usb'] as const).map((m) => (
+                {(['lan', 'cloud', 'usb'] as const).map((m) => (
                   <span
                     key={m}
                     className={`px-2 py-1 rounded text-[10px] sm:text-xs font-medium ${unusedKeysByMode[m] > 0 ? 'bg-blue-100 text-blue-700' : 'bg-gray-100 text-gray-400'}`}
                   >
-                    {m === 'cloudByos' ? 'BYOS' : m.toUpperCase()}: {unusedKeysByMode[m]}
+                    {m.toUpperCase()}: {unusedKeysByMode[m]}
                   </span>
                 ))}
                 <span className="px-2 py-1 rounded text-[10px] sm:text-xs font-semibold bg-gray-800 text-white">

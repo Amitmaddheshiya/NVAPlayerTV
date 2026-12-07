@@ -186,7 +186,7 @@ export const createDealerCustomer = async (req: AuthRequest, res: Response): Pro
       return;
     }
 
-    // Customer slots are license-derived: 1 per valid cloud/cloudByos
+    // Customer slots are license-derived: 1 per valid cloud
     // license. LAN/USB devices stay under the dealer's own account.
     // Hard cap — a dealer with 0 cloud licenses cannot create customers.
     const userLimit = await getEffectiveUserLimit(req.userId!);

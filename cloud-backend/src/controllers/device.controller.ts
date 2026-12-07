@@ -117,7 +117,7 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
     const { status, group, includeUnassigned, assignedUserId, excludeAssignedUserId, search, page = '1', limit = '10', sortBy, sortOrder, mode } = req.query;
     const filter: any = {};
 
-    // Mode filter (usb | lan | cloud | cloudByos | adminOnly)
+    // Mode filter (usb | lan | cloud | adminOnly)
     if (mode && isDeviceMode(mode)) {
       filter.mode = mode;
     }
@@ -290,13 +290,17 @@ export const getDevices = async (req: AuthRequest, res: Response): Promise<void>
       };
     });
 
-    // Attach the bound license key for display — one batched lookup per page.
+    // Attach the bound license key + product sku for display — one batched
+    // lookup per page. licenseProductSku lets the UI badge lifetime-plan
+    // devices (e.g. LAN-LIFETIME) whose mode is shared with other products.
     const licenseIds = [...new Set(devicesWithActivation.map((d: any) => d.licenseId).filter(Boolean).map(String))];
     if (licenseIds.length) {
-      const licDocs = await License.find({ _id: { $in: licenseIds } }).select('licenseKey').lean();
-      const keyMap = new Map(licDocs.map((l: any) => [String(l._id), l.licenseKey]));
+      const licDocs = await License.find({ _id: { $in: licenseIds } }).select('licenseKey productSku').lean();
+      const licMap = new Map(licDocs.map((l: any) => [String(l._id), l]));
       for (const d of devicesWithActivation as any[]) {
-        d.licenseKey = d.licenseId ? keyMap.get(String(d.licenseId)) || null : null;
+        const lic = d.licenseId ? licMap.get(String(d.licenseId)) : null;
+        d.licenseKey = lic?.licenseKey || null;
+        d.licenseProductSku = lic?.productSku || null;
       }
     }
 
@@ -468,7 +472,7 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       { deviceId },
       { $set: update },
       { new: true, runValidators: true }
-    ).select('deviceId name assignedUserId createdBy status lastSeen appVersion storage cacheInfo.configVersion emergencyAlert mode cloudServerUrl expiresAt graceEndsAt deactivatedReason licenseId licenseSource +fingerprintHash');
+    ).select('deviceId name assignedUserId createdBy status lastSeen appVersion storage cacheInfo.configVersion emergencyAlert mode expiresAt graceEndsAt deactivatedReason licenseId licenseSource +fingerprintHash');
 
     if (!device) {
       // Device not found - reject connection for security
@@ -523,7 +527,6 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       mode: device.mode,
       effectiveMode: resolveEffectiveMode(device.mode),
       capabilities: getDeviceCapabilities(device.mode),
-      cloudServerUrl: device.mode === 'cloudByos' ? device.cloudServerUrl || null : null,
       // Expiry meta — APK uses serverTime (not local clock) to compute the
       // warning badge, so device clock tampering cannot hide expiry.
       serverTime: now.toISOString(),
@@ -1010,7 +1013,7 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
     }
 
     if (mode !== undefined && !isDeviceMode(mode)) {
-      res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, cloudByos, usb, adminOnly' });
+      res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, usb, adminOnly' });
       return;
     }
 
@@ -1491,26 +1494,12 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
         return;
       }
       if (!isDeviceMode(updates.mode)) {
-        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, cloudByos, usb, adminOnly' });
+        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, usb, adminOnly' });
         return;
       }
       if (device.mode !== updates.mode) {
         device.mode = updates.mode;
         modeChanged = true;
-      }
-    }
-    // BYOS server URL — only meaningful for cloudByos devices; cleared when
-    // the mode moves away from cloudByos.
-    if (updates.cloudServerUrl !== undefined || (modeChanged && device.mode !== 'cloudByos')) {
-      if (device.mode === 'cloudByos' && updates.cloudServerUrl !== undefined) {
-        const url = String(updates.cloudServerUrl || '').trim().replace(/\/+$/, '');
-        if (url && !/^https?:\/\//i.test(url)) {
-          res.status(400).json({ error: 'cloudServerUrl must start with http:// or https://' });
-          return;
-        }
-        device.cloudServerUrl = url || undefined;
-      } else if (device.mode !== 'cloudByos') {
-        device.cloudServerUrl = undefined;
       }
     }
 
@@ -1675,7 +1664,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
 export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const deviceId = req.params.id;
-    const { mode, cloudServerUrl } = req.body || {};
+    const { mode } = req.body || {};
 
     const device = await Device.findOne({ deviceId });
     if (!device) {
@@ -1700,26 +1689,11 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
         return;
       }
       if (!isDeviceMode(mode)) {
-        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, cloudByos, usb, adminOnly' });
+        res.status(400).json({ error: 'Invalid mode. Allowed values: lan, cloud, usb, adminOnly' });
         return;
       }
       if (device.mode !== mode) {
         device.mode = mode;
-        changed = true;
-      }
-    }
-
-    if (cloudServerUrl !== undefined || (changed && device.mode !== 'cloudByos')) {
-      if (device.mode === 'cloudByos' && cloudServerUrl !== undefined) {
-        const url = String(cloudServerUrl || '').trim().replace(/\/+$/, '');
-        if (url && !/^https?:\/\//i.test(url)) {
-          res.status(400).json({ error: 'cloudServerUrl must start with http:// or https://' });
-          return;
-        }
-        device.cloudServerUrl = url || undefined;
-        changed = true;
-      } else if (device.mode !== 'cloudByos' && device.cloudServerUrl) {
-        device.cloudServerUrl = undefined;
         changed = true;
       }
     }
@@ -1767,7 +1741,6 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
           deviceName: device.name,
           previousMode: prevMode,
           newMode: device.mode,
-          cloudServerUrl: device.cloudServerUrl || null,
         },
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
@@ -1852,7 +1825,6 @@ export const checkDeviceActivation = async (req: Request, res: Response): Promis
       mode: device.mode,
       effectiveMode: resolveEffectiveMode(device.mode),
       capabilities: getDeviceCapabilities(device.mode),
-      cloudServerUrl: device.mode === 'cloudByos' ? device.cloudServerUrl || null : null,
       expiresAt: device.expiresAt || null,
       graceEndsAt: device.graceEndsAt || null,
       deactivatedReason: device.deactivatedReason || null,
@@ -2307,7 +2279,7 @@ export const getModeDistribution = async (req: AuthRequest, res: Response): Prom
       },
     ]);
     const byMode = new Map(rows.map((r: any) => [r._id, r]));
-    const modes = ['lan', 'cloud', 'cloudByos', 'usb', 'adminOnly'];
+    const modes = ['lan', 'cloud', 'usb', 'adminOnly'];
     const distribution = modes.map((mode) => {
       const r: any = byMode.get(mode) || {};
       return {

@@ -27,8 +27,7 @@ export const AdminDeviceEdit = () => {
     mobileNo: '',
     assignedUserId: '',
     location: '',
-    mode: 'usb' as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly',
-    cloudServerUrl: '',
+    mode: 'usb' as 'lan' | 'cloud' | 'usb' | 'adminOnly',
     planSku: '',
     activated: false,
   });
@@ -91,8 +90,7 @@ export const AdminDeviceEdit = () => {
         mobileNo: device.mobileNo || '',
         assignedUserId: device.assignedUserId || '',
         location: device.location || '',
-        mode: (device.mode === 'lan' || device.mode === 'cloud' || device.mode === 'cloudByos' || device.mode === 'usb' || device.mode === 'adminOnly' ? device.mode : 'usb') as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly',
-        cloudServerUrl: device.cloudServerUrl || '',
+        mode: (device.mode === 'lan' || device.mode === 'cloud' || device.mode === 'usb' || device.mode === 'adminOnly' ? device.mode : 'usb') as 'lan' | 'cloud' | 'usb' | 'adminOnly',
         planSku: '',
         activated: !!device.activated,
       });
@@ -245,33 +243,18 @@ export const AdminDeviceEdit = () => {
               <Select
                 options={modeOptions.map((o) => ({ value: o.value, label: `${o.label} — ${o.hint}` }))}
                 value={formData.mode}
-                onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly', planSku: '' })}
+                onChange={(e) => setFormData({ ...formData, mode: e.target.value as 'lan' | 'cloud' | 'usb' | 'adminOnly', planSku: '' })}
               />
               <p className="mt-1 text-[11px] text-gray-500">
                 {formData.mode === 'cloud'
                   ? 'TV plays managed cloud CMS content only.'
-                  : formData.mode === 'cloudByos'
-                    ? 'TV plays cloud content from the customer\'s own server (BYOS).'
-                    : formData.mode === 'adminOnly'
-                      ? 'TV opens the admin CMS surface only — no player screen.'
-                      : formData.mode === 'usb'
-                        ? 'TV plays USB / Storage content only — no CMS.'
-                        : 'TV plays the local hybrid player — USB/Storage priority with LAN CMS fallback.'}
+                  : formData.mode === 'adminOnly'
+                    ? 'TV opens the admin CMS surface only — no player screen.'
+                    : formData.mode === 'usb'
+                      ? 'TV plays USB / Storage content only — no CMS.'
+                      : 'TV plays the local hybrid player — USB/Storage priority with LAN CMS fallback.'}
               </p>
             </div>
-            {formData.mode === 'cloudByos' && (
-              <div>
-                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">BYOS Server URL</label>
-                <Input
-                  type="text"
-                  placeholder="https://customer-server.example.com"
-                  value={formData.cloudServerUrl}
-                  onChange={(e) => setFormData({ ...formData, cloudServerUrl: e.target.value })}
-                  className="text-xs sm:text-sm"
-                />
-                <p className="mt-1 text-[11px] text-gray-500">The customer's own CMS/cloud server. The TV routes all cloud traffic here.</p>
-              </div>
-            )}
             {formData.mode !== 'adminOnly' && (
               <div>
                 <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">License Plan</label>

@@ -1,7 +1,7 @@
-export type DeviceMode = 'lan' | 'cloud' | 'cloudByos' | 'usb' | 'adminOnly';
+export type DeviceMode = 'lan' | 'cloud' | 'usb' | 'adminOnly';
 export type DeviceCurrentMode = 'lan' | 'cloud';
 
-export const DEVICE_MODES: DeviceMode[] = ['lan', 'cloud', 'cloudByos', 'usb', 'adminOnly'];
+export const DEVICE_MODES: DeviceMode[] = ['lan', 'cloud', 'usb', 'adminOnly'];
 export const DEVICE_CURRENT_MODES: DeviceCurrentMode[] = ['lan', 'cloud'];
 
 export const isDeviceMode = (value: unknown): value is DeviceMode =>
@@ -10,9 +10,9 @@ export const isDeviceMode = (value: unknown): value is DeviceMode =>
 export const isDeviceCurrentMode = (value: unknown): value is DeviceCurrentMode =>
   typeof value === 'string' && (DEVICE_CURRENT_MODES as string[]).includes(value);
 
-/** Modes that play through the cloud player screen (managed or BYOS). */
+/** Modes that play through the cloud player screen. */
 export const isCloudFamilyMode = (mode: DeviceMode | string | undefined): boolean =>
-  mode === 'cloud' || mode === 'cloudByos';
+  mode === 'cloud';
 
 /**
  * Capabilities derived from the assigned mode. Single source of truth —
@@ -22,8 +22,6 @@ export const isCloudFamilyMode = (mode: DeviceMode | string | undefined): boolea
  *              priority (local hybrid). No cloud player.
  * - usb:       LAN player screen (USB/storage only). Default mode.
  * - cloud:     Cloud player screen only (managed cloud).
- * - cloudByos: Cloud player screen only — routes to the customer's own
- *              server via device.cloudServerUrl.
  * - adminOnly: Admin-only CMS surface, no player screen.
  */
 export const getDeviceCapabilities = (mode: DeviceMode) => ({

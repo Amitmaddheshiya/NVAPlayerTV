@@ -1,8 +1,11 @@
 # License & Mode System — Detailed Implementation Plan
 
-Status: **IMPLEMENTED** (2026-12-04) — kept as design reference; §11 BYOS
-future phase is still pending. See `CHANGELOG.md` for as-built details
-(incl. license renewal `POST /devices/:id/license/renew`).
+Status: **IMPLEMENTED** (2026-12-04) — kept as design reference.
+**Update 2026-12-07:** `cloudByos` mode was later fully removed (see
+`CHANGELOG.md`); final modes are `usb`, `lan`, `cloud`, `adminOnly`, and a
+`LAN-LIFETIME` product (mode `lan`, one-time, `validityDays: 0`) was added.
+See `CHANGELOG.md` for as-built details (incl. license renewal
+`POST /devices/:id/license/renew`).
 Date: 2026-12-03
 
 ---

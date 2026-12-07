@@ -1164,7 +1164,7 @@ export default function App() {
 
   // Keep the native embedded-CMS lock flag in sync with the device mode.
   // Only lan devices (and unmanaged legacy devices) expose the LAN
-  // CMS; usb/cloud/cloudByos/adminOnly devices must not serve it to the LAN. The
+  // CMS; usb/cloud/adminOnly devices must not serve it to the LAN. The
   // flag flips the HTTP gate and LAN discovery instantly.
   useEffect(() => {
     deviceModeInfoRef.current = deviceModeInfo;
@@ -1627,7 +1627,7 @@ export default function App() {
         // USB/storage playback gate — single source of truth in
         // deviceModeService.isUsbPlaybackAllowed:
         //   usb: always; lan: local hybrid (USB priority + CMS fallback);
-        //   legacy: allowed; cloud/cloudByos/adminOnly: never.
+        //   legacy: allowed; cloud/adminOnly: never.
         if (!isUsbPlaybackAllowed(deviceModeInfoRef.current)) {
           if (!mounted) return;
           sourceManagerRef.current.onUsbState({

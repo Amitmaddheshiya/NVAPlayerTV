@@ -6,14 +6,14 @@ import { getDealerModeLicenseBreakdown } from '../utils/dealerModeQuota';
  * Per-mode DEVICE quotas live in utils/dealerModeQuota.ts (license-driven).
  * This service only handles the customer-account entitlement.
  *
- * Rule: only CLOUD-family licenses (cloud + cloudByos) grant customer
+ * Rule: only CLOUD licenses grant customer
  * slots — 1 license = 1 customer account. LAN/USB/adminOnly devices are
  * self-managed (embedded CMS / plug-play) and stay under the dealer's own
  * account, so their licenses never create customer slots.
  */
 
 /** Modes whose licenses earn customer accounts. */
-const CUSTOMER_LICENSE_MODES = ['cloud', 'cloudByos'] as const;
+const CUSTOMER_LICENSE_MODES = ['cloud'] as const;
 
 /**
  * Customer slots earned from the dealer's valid cloud-family licenses
@@ -27,7 +27,7 @@ export async function getLicenseCustomerBonus(dealerId: string | object): Promis
 }
 
 /**
- * Effective customer limit = valid cloud/cloudByos licenses. This is a
+ * Effective customer limit = valid cloud licenses. This is a
  * HARD cap — a dealer with 0 cloud licenses can create 0 customer accounts.
  */
 export async function getEffectiveUserLimit(dealerId: string | object): Promise<number> {

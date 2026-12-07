@@ -11,13 +11,12 @@ export interface IUser extends Document {
   subUserLimit: number;
   /** Dealer-only: max devices across the dealer's whole customer tree. 0 = unlimited. */
   deviceLimit: number;
-  /** Dealer-only: LEGACY manual customer cap — no longer used; customer slots are license-derived (1 per valid cloud/cloudByos license). */
+  /** Dealer-only: LEGACY manual customer cap — no longer used; customer slots are license-derived (1 per valid cloud license). */
   userLimit: number;
   /** Dealer-only: per-mode device caps across the customer tree. Missing/0 = none allowed. */
   modeLimits?: {
     lan: number;
     cloud: number;
-    cloudByos: number;
     usb: number;
     adminOnly: number;
   };
@@ -74,7 +73,6 @@ const UserSchema = new Schema<IUser>(
     modeLimits: {
       lan: { type: Number, default: 0, min: 0 },
       cloud: { type: Number, default: 0, min: 0 },
-      cloudByos: { type: Number, default: 0, min: 0 },
       usb: { type: Number, default: 0, min: 0 },
       adminOnly: { type: Number, default: 0, min: 0 },
     },
