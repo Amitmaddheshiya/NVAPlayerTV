@@ -14,6 +14,7 @@ import { escapeRegExp } from '../utils/regex';
 import { getDealerModeUsage, invalidateDealerQuota } from '../utils/dealerModeQuota';
 import { DEVICE_MODES } from '../utils/deviceMode';
 import { getEffectiveUserLimit } from '../services/entitlement.service';
+import { validatePassword } from '../utils/passwordPolicy';
 
 /**
  * Dealer (sub-admin) endpoints. A dealer only ever sees and manages accounts
@@ -179,8 +180,9 @@ export const createDealerCustomer = async (req: AuthRequest, res: Response): Pro
       res.status(400).json({ error: 'Invalid email format' });
       return;
     }
-    if (String(password).length < 6) {
-      res.status(400).json({ error: 'Password must be at least 6 characters' });
+    const passwordError = validatePassword(password);
+    if (passwordError) {
+      res.status(400).json({ error: passwordError });
       return;
     }
 
@@ -270,11 +272,15 @@ export const updateDealerCustomer = async (req: AuthRequest, res: Response): Pro
     if (city !== undefined) updateData.city = city;
     if (businessName !== undefined) updateData.businessName = businessName;
     if (password) {
-      if (String(password).length < 6) {
-        res.status(400).json({ error: 'Password must be at least 6 characters' });
+      const passwordError = validatePassword(password);
+      if (passwordError) {
+        res.status(400).json({ error: passwordError });
         return;
       }
       updateData.password = await bcrypt.hash(String(password), 10);
+      // Dealer-initiated password reset clears login lockout (same recovery path as admin).
+      updateData.failedLoginAttempts = 0;
+      updateData.lockedUntil = null;
     }
 
     const updated = await User.findByIdAndUpdate(customer._id, updateData, { new: true }).select('-password');

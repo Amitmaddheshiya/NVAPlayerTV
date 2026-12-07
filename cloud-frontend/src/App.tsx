@@ -36,6 +36,7 @@ import { DealerUsers } from './pages/dealer/DealerUsers';
 import { DealerSubUsers } from './pages/dealer/DealerSubUsers';
 import { DealerSettings } from './pages/dealer/DealerSettings';
 import { USER_AREAS, getUserArea, areaHomePath, areaBasePath, type UserArea } from './utils/userArea';
+import { SessionTimeout } from './components/SessionTimeout';
 
 // User-area route table — rendered once per account-area prefix
 // (/user, /duser, /sub-user, /dsub-user) so every account type has its
@@ -131,6 +132,7 @@ function App() {
 
   return (
     <Router>
+      <SessionTimeout />
       <Routes>
         <Route path="/login" element={<Login />} />
         

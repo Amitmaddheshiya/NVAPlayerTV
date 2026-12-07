@@ -11,7 +11,10 @@ Status as of fixes-first track completion. Verify each item at deploy time.
 - [x] Device activation flow issues short-lived device tokens (`ensureDeviceAuthToken`, 1h TTL, refresh on expiry)
 - [x] Deactivated/unregistered devices get 404 → APK shows activation screen
 - [x] Passwords bcrypt-hashed (cost 10 user auth, 12 test admin)
-- [x] Public signup cannot grant admin role
+- [x] Public signup cannot grant admin role; `ALLOW_PUBLIC_REGISTER=false` by default
+- [x] Unified password policy (6-15 chars, upper+digit+symbol) enforced at every password set/change endpoint via `utils/passwordPolicy.ts`; CMS forms mirror it
+- [x] Account lockout: `loginMaxAttempts` failed logins → `loginLockoutMinutes` freeze (HTTP 423); password resets clear the lock (2026-12-07)
+- [x] Session controls: JWT lifetime = `sessionTimeoutHours`; CMS idle logout after `sessionIdleMinutes` via `SessionTimeout` + `/auth/logout` token blacklist (2026-12-07)
 - [x] Dealer device lockdown — update whitelisted to assign/activate only; delete, expiry, mode, grace admin-only; expired reactivation admin-only; quota counts unexpired devices only (2026-12-03)
 - [ ] JWT secret rotation procedure documented (see RUNBOOK)
 - [ ] Token revocation on password change / device unassign (verify behavior)

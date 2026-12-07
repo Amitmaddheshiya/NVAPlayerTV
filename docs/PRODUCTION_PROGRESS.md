@@ -1,5 +1,11 @@
 # Production Progress Tracker
 
+> **Status: fixes-first track COMPLETE (as of 2026-12).** All 37 tracked
+> items are IMPLEMENTED/VERIFIED/DECIDED. This file is kept as the
+> historical record of the production-readiness program — new feature work
+> is tracked in `CHANGELOG.md` instead. Master plan phases remain the
+> authoritative gates for any future scale-up work.
+
 This file tracks execution status for the enterprise production roadmap.
 Read `ENTERPRISE_PRODUCTION_MASTER_PLAN.md` first — it is the authoritative brief.
 
@@ -83,7 +89,7 @@ Status values: `NOT STARTED`, `IN PROGRESS`, `IMPLEMENTED`, `TESTED`, `VERIFIED`
 | `docs/AWS_DEPLOYMENT_GUIDE.md` | EXISTS — locked lean setup + scale-up phases |
 | `docs/DATABASE_MIGRATION_GUIDE.md` | EXISTS — index verify + backfill for prod DB |
 | `docs/SECURITY_CHECKLIST.md` | EXISTS |
-| `docs/LOAD_TEST_REPORT.md` | EXISTS — harness usage + baseline numbers |
+| `docs/LOAD_TEST_REPORT.md` | REMOVED (point-in-time report deleted; harness usage in `TESTING.md`) |
 | `docs/ROLLBACK_AND_DISASTER_RECOVERY.md` | EXISTS |
 | `docs/ENVIRONMENT_VARIABLES.md` | EXISTS |
 | `docs/PRODUCTION_OPERATIONS_RUNBOOK.md` | EXISTS |

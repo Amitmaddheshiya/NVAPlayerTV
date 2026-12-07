@@ -22,6 +22,7 @@ AWS Secrets Manager / Parameter Store in production. **Never commit `.env`.**
 | `SERVER_URL` | `http://localhost:3000` | Public backend URL (used in generated links) |
 | `RATE_LIMIT_WINDOW_MS` | `900000` (15 min) | Rate-limit window |
 | `RATE_LIMIT_MAX_REQUESTS` | `100` | Max requests per window per IP |
+| `ALLOW_PUBLIC_REGISTER` | `false` | `true` re-enables public `/api/auth/register` self-signup (off by default — accounts are created by admin/dealers). Auth endpoints additionally use a stricter `authRateLimit` (20 req/15min/IP). |
 
 ## Storage
 

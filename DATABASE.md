@@ -6,10 +6,17 @@ for production; `autoIndex` creates indexes on boot.
 ## Collections
 
 ### `users`
-CMS accounts. Roles: `admin`, `user` (owner), sub-users (`parentId` → owner,
-`resourceAccess` scoping devices/groups/media/schedules).
+CMS accounts. Roles: `admin`, `dealer` (sub-admin — provisions devices and
+customer accounts, buys licenses), `user` (owner), `sub-user` (`parentId` →
+owner, `resourceAccess` scoping devices/groups/media/schedules). Dealer
+customers are normal `user` accounts with `parentId` → dealer.
 Key fields: `email`, `password` (bcrypt), `role`, `parentId`,
-`resourceAccess`, `permissions`.
+`resourceAccess`, `permissions`, `modeLimits` (free per-mode device limits),
+`deviceLimit`/`userLimit` (dealer caps), `logoUrl`/`logoText` (dealer
+branding), `suspended`.
+Login-security fields: `failedLoginAttempts` (counter), `lockedUntil`
+(timestamp — account frozen until then; cleared on successful login or any
+admin/dealer/parent password reset).
 
 Quota/usage fields (enforced by `src/utils/quota.ts`, limits live in
 `globalconfigs`). NOTE: the legacy `monthlyUploadLimit` field was removed —
@@ -107,6 +114,12 @@ Quota fields (all admin-tunable via `PUT /api/config`):
 - `tierThresholds` — dealer tier license-count thresholds
   `{silver, gold, platinum}` (defaults 10/25/50; admin-editable via
   `PUT /api/admin/tier-thresholds`)
+- Branding: `logoUrl`, `logoText` (global CMS logo + sidebar text)
+- Maintenance: `maintenanceMode`, `maintenanceMessage`
+- Announcement: `announcementText`, `announcementType` (info/warning/critical)
+- Security/session: `loginMaxAttempts` (default 5), `loginLockoutMinutes`
+  (default 15), `sessionTimeoutHours` (JWT lifetime, default 168),
+  `sessionIdleMinutes` (CMS idle logout, default 30; 0 = disabled)
 
 ## Indexes (auto-created on backend restart)
 

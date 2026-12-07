@@ -1,6 +1,8 @@
 # License & Mode System — Detailed Implementation Plan
 
-Status: **PLAN — awaiting approval before coding**
+Status: **IMPLEMENTED** (2026-12-04) — kept as design reference; §11 BYOS
+future phase is still pending. See `CHANGELOG.md` for as-built details
+(incl. license renewal `POST /devices/:id/license/renew`).
 Date: 2026-12-03
 
 ---

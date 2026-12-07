@@ -8,6 +8,7 @@ import { Input } from '../../components/ui/Input';
 import { Alert } from '../../components/ui/Alert';
 import { ArrowLeft, Plus, Edit, Trash2, Users, ShieldCheck } from 'lucide-react';
 import { RoleBadge } from '../../components/ui/RoleBadge';
+import { validatePassword, PASSWORD_REQUIREMENTS } from '../../utils/passwordPolicy';
 
 const PERMISSION_OPTIONS = [
   { key: 'devices', label: 'Devices', description: 'View and manage devices & configuration' },
@@ -91,6 +92,14 @@ export const DealerSubUsers = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Password policy — required on create, optional on edit (blank keeps current).
+    if (formData.password) {
+      const passwordError = validatePassword(formData.password);
+      if (passwordError) {
+        setAlertState({ isOpen: true, title: 'Invalid Password', message: passwordError, type: 'error' });
+        return;
+      }
+    }
     setSaving(true);
     try {
       if (editing) {
@@ -196,6 +205,7 @@ export const DealerSubUsers = () => {
                   value={formData.password}
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                   required={!editing}
+                  placeholder={editing ? '' : PASSWORD_REQUIREMENTS}
                   showPasswordToggle
                 />
               </div>

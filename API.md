@@ -7,24 +7,35 @@ Base URL: `SERVER_URL` (e.g. `http://192.168.1.9:3000`). All routes under
 
 - **User JWT** — CMS login (`/api/auth/login`); carries `userId`, `role`
   (`admin`/`dealer`/`user`/`sub-user`), permissions, resourceAccess.
+  Login response also returns `session: { timeoutHours, idleMinutes }`
+  (from GlobalConfig) which the CMS caches for idle-logout.
 - **Device JWT** — issued at activation/refresh; `deviceAuth` middleware;
   1h TTL, auto-refreshed by APK.
 - **Media file auth** — `/api/media/file/*` accepts user bearer OR
   `?deviceToken=` query param (for Range-capable players).
+
+## Password policy & lockout
+
+Password policy (all roles, enforced server-side by
+`utils/passwordPolicy.ts`): 6-15 chars, ≥1 uppercase, ≥1 digit, ≥1 symbol.
+Failed logins beyond `loginMaxAttempts` (GlobalConfig, default 5) lock the
+account for `loginLockoutMinutes` (default 15) → HTTP 423. Admin/dealer/
+parent password resets clear the lock.
 
 ## Endpoints
 
 ### Auth — `/api/auth`
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/register` | rate-limited | Create account (cannot self-grant admin) |
-| POST | `/login` | rate-limited | Login → JWT |
+| POST | `/register` | rate-limited + `ALLOW_PUBLIC_REGISTER` | Create account (cannot self-grant admin; off by default) |
+| POST | `/login` | rate-limited | Login → JWT + `session` info. 423 when account locked |
 | POST | `/logout` | user JWT | Blacklist the presented token in Redis until its natural expiry — the session is invalidated server-side |
 
 ### Devices — `/api/devices`
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | GET | `/stats` | user | Device stats |
+| GET | `/mode-distribution` | user | Mode-wise device counts |
 | GET | `/` | user + `devices` perm | Paginated device list (non-admin: assigned only). Admin params: `assignedUserId`, `excludeAssignedUserId`, `status` (online/offline/30D+), `search`, `page`, `limit` |
 | GET | `/:id` | user + perm | Device detail (sub-user scope checked) |
 | GET | `/:id/media` | user + perm | Device media list |
@@ -40,6 +51,12 @@ Base URL: `SERVER_URL` (e.g. `http://192.168.1.9:3000`). All routes under
 | POST | `/:id/emergency/clear` | user + perm | Clear emergency alert |
 | POST | `/:id/retry-cloud-sync` | user + perm | Force cloud sync |
 | POST | `/:id/command` | user + perm | Send command (restart/sync/clear-cache) |
+| POST | `/:id/device-secret` | user + perm | Generate device secret |
+| DELETE | `/:id/device-secret` | user + perm | Revoke device secret |
+| POST | `/:id/fingerprint/reset` | user + perm | Reset hardware-fingerprint binding |
+| GET | `/:id/license` | user | Device license info |
+| POST | `/:id/license` | user | Claim a license key onto the device |
+| POST | `/:id/license/renew` | user | Renew license (consumes a new unused key; reactivates only `expired` devices) |
 | PUT | `/:id` | admin (full) / dealer (whitelist) | Update device. Dealers may ONLY send `assignedUserId` + `activated` — any other field → 403. `expiryPlan`/`graceDays`/`mode` are admin-only. Dealers cannot reactivate expired devices |
 | PATCH | `/:id/mode` | admin (`mode`) / scoped user (`currentMode` on multi) | Playback-mode change is admin-only; `currentMode` LAN⇄Cloud toggle allowed for in-scope users on multi-mode devices |
 | DELETE | `/:id` | admin | Delete device (dealers → 403; they deactivate instead — expired devices free quota automatically) |
@@ -94,10 +111,15 @@ Base URL: `SERVER_URL` (e.g. `http://192.168.1.9:3000`). All routes under
 | PUT | `/me/sub-users/:id` | user | Update sub-user |
 | DELETE | `/me/sub-users/:id` | user | Delete sub-user |
 | GET | `/` | admin | All users — each row includes effective `monthlyUploadLimit` (from GlobalConfig; `null` for admins), month-reset `currentMonthUpload`, and parent-account `storageUsed`/`currentMonthUpload` for sub-users |
+| GET | `/dealers/usage` | admin | Dealer usage summary |
 | GET | `/:id` | admin | User detail |
 | GET | `/:id/stats` | admin | User stats |
-| POST | `/` | admin | Create user |
-| PUT | `/:id` | admin | Update user |
+| POST | `/:id/logo` | admin | Upload dealer logo (multipart) |
+| DELETE | `/:id/logo` | admin | Remove dealer logo |
+| POST | `/` | admin | Create user (any role; password policy enforced) |
+| PUT | `/:id` | admin | Update user (password changes policy-checked; resets clear login lock) |
+| POST | `/:id/suspend` | admin | Suspend user |
+| POST | `/:id/unsuspend` | admin | Unsuspend user |
 | DELETE | `/:id` | admin | Delete user |
 | POST | `/:id/devices` | admin | Assign devices — rejected with `400` when the FINAL assigned count would exceed `maxDevicesPerUser` (devices not in the list are unassigned, so swaps within the limit are allowed) |
 
@@ -110,17 +132,56 @@ Base URL: `SERVER_URL` (e.g. `http://192.168.1.9:3000`). All routes under
 | PUT | `/customers/:id` | dealer | Update own customer |
 | DELETE | `/customers/:id` | dealer | Delete own customer |
 | POST | `/customers/:id/devices` | dealer | Assign devices to own customer (scope + `deviceLimit` + per-mode quota enforced) |
+| GET/POST/PUT/DELETE | `/customers/:customerId/sub-users[/:id]` | dealer | Manage a customer's sub-users (same logic as customer CMS, scope-checked) |
+| GET | `/users`, `/users/:id` | dealer | Tree view: customers + their sub-users |
+| PUT | `/profile` | dealer | Update own profile (incl. password change — policy enforced) |
 
 Dealer device permissions (enforced server-side, see Devices table):
 create + assign/unassign + activate/deactivate only. No edit, no delete,
 no expiry/mode/grace changes, no expired-device reactivation.
 
+### Dealer licensing — `/api/dealer` (same mount, `dealerOnly`)
+| Method | Path | Description |
+|---|---|---|
+| GET | `/products` | Buyable products with dealer-tier pricing |
+| POST | `/orders` | Place order (manual payment → pending) |
+| GET | `/orders` | Own orders |
+| POST | `/orders/:id/cancel` | Cancel pending order |
+| GET | `/licenses` | Own licenses (unused/active/expired) |
+| GET | `/entitlements` | Effective mode limits (free + purchased) |
+
+### Admin licensing — `/api/admin` (adminOnly)
+| Method | Path | Description |
+|---|---|---|
+| GET/POST/PUT/DELETE | `/products[/:id]` | Product catalog CRUD (sku, mode, price, discounts, grace, validity) |
+| GET/PUT | `/tier-thresholds` | Dealer tier license-count thresholds |
+| GET | `/orders` | All orders |
+| POST | `/orders/:id/confirm` | Confirm payment → auto-generate licenses |
+| POST | `/orders/:id/refund` | Refund order → revoke its licenses |
+| DELETE | `/orders/:id` | Delete order record |
+| GET | `/dealers/:id/entitlements` | Dealer effective limits |
+| POST | `/dealers/:id/grant` | Grant free mode limit |
+| PATCH | `/dealers/:id/mode-limits` | Set dealer free mode limits |
+| GET/DELETE | `/licenses` | List / bulk-delete licenses |
+
+### Audit — `/api/audit-logs`
+| Method | Path | Auth | Description |
+|---|---|---|---|
+| GET | `/` | admin | Audit log list (90-day TTL) |
+
 ### Global config — `/api/config`
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | GET | `/public` | public | Basic limits (no auth) |
-| GET | `/` | admin | Full config |
-| PUT | `/` | admin | Update config (APK version, quota limits). Numeric quota fields validated: must be finite non-negative numbers (`400` otherwise) |
+| GET | `/` | admin | Full config (incl. security/session + branding + announcement fields) |
+| PUT | `/` | admin | Update config (APK version, quota limits, security/session, maintenance, announcement). Numeric fields validated: finite non-negative (`400` otherwise) |
+| POST/DELETE | `/logo` | admin | Upload/remove global branding logo (multipart) |
+| GET | `/branding` | user | Resolved branding for caller's role (dealer logo → global fallback) |
+| GET | `/branding/public` | public | Public branding payload |
+| GET | `/cleanup/preview` | admin | Storage cleanup scan (temp + orphan files >24h) |
+| POST | `/cleanup` | admin | Run storage cleanup |
+
+Public branding assets: `GET /api/branding/:key` (no auth — for `<img>` tags).
 
 ## Quotas & usage
 

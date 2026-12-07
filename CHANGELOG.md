@@ -2,6 +2,33 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-07 (Security & Session settings)
+
+- **Unified password policy** — every role (admin/dealer/user/sub-user)
+  now requires 6-15 chars + 1 uppercase + 1 number + 1 symbol. Single
+  validator `utils/passwordPolicy.ts` (backend) mirrored in
+  `cloud-frontend/src/utils/passwordPolicy.ts`. Applied at ALL password
+  touchpoints — previously `register` and admin `updateUser` had NO
+  validation, and 6 other spots only checked length ≥6. Frontend forms
+  (AdminUsers, DealerUsers, UserSubUsers, DealerSubUsers, UserSettings,
+  DealerSettings) validate before submit and show the rule in placeholders.
+- **Account lockout** — `User.failedLoginAttempts` + `User.lockedUntil`.
+  After `loginMaxAttempts` (default 5) failed logins the account freezes
+  for `loginLockoutMinutes` (default 15) → HTTP 423 with retry time.
+  Successful login resets the counter; admin/dealer/parent password resets
+  clear the lock so no account gets stuck.
+- **Config-driven session** — `GlobalConfig` gains `loginMaxAttempts`,
+  `loginLockoutMinutes`, `sessionTimeoutHours` (JWT lifetime, default
+  168h = 7d, was hardcoded `'7d'`), `sessionIdleMinutes` (default 30,
+  0 = off). All editable in Admin → Config → new "Security & Session"
+  card; JWT expiry applies to NEW logins only.
+- **Idle logout (CMS)** — new `SessionTimeout` component tracks activity
+  (mouse/key/scroll/touch, throttled), logs out + blacklists the JWT via
+  `/auth/logout` after `sessionIdleMinutes` of inactivity. Login response
+  now returns `session: { timeoutHours, idleMinutes }`.
+- **Hardening** — `createUser` now normalizes email (trim+lowercase)
+  before the duplicate check, closing a case-variant duplicate gap.
+
 ## 2026-12-05 (Storage Cleanup tool)
 
 - **Admin → Config → Storage Cleanup card** — "Preview Cleanup" scans and

@@ -6,7 +6,7 @@ import { SkeletonCard } from '../../components/ui/Skeleton';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Alert } from '../../components/ui/Alert';
-import { Save, Package, AlertCircle, Image as ImageIcon, Upload, Trash2, Megaphone, Wrench } from 'lucide-react';
+import { Save, Package, AlertCircle, Image as ImageIcon, Upload, Trash2, Megaphone, Wrench, Shield } from 'lucide-react';
 import { invalidateBrandingCache } from '../../components/BrandLogo';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
@@ -35,6 +35,10 @@ export const AdminConfig = () => {
     maintenanceMessage: '',
     announcementText: '',
     announcementType: 'info',
+    loginMaxAttempts: 5,
+    loginLockoutMinutes: 15,
+    sessionTimeoutHours: 168,
+    sessionIdleMinutes: 30,
   });
   const [alertState, setAlertState] = useState<{
     isOpen: boolean;
@@ -388,6 +392,87 @@ export const AdminConfig = () => {
                   <option value="warning">Warning (amber)</option>
                   <option value="critical">Critical (red)</option>
                 </select>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Security & Session */}
+          <Card className="h-fit">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
+                <Shield className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
+                Security &amp; Session
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 sm:space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                    Max Login Attempts
+                  </label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={config.loginMaxAttempts ?? 5}
+                    onChange={(e) => setConfig({ ...config, loginMaxAttempts: Math.min(20, Math.max(1, parseInt(e.target.value) || 1)) })}
+                    className="text-xs sm:text-sm"
+                  />
+                  <p className="text-[10px] text-gray-400 mt-1">Failed logins before account lock (per account).</p>
+                </div>
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                    Lockout (minutes)
+                  </label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={config.loginLockoutMinutes ?? 15}
+                    onChange={(e) => setConfig({ ...config, loginLockoutMinutes: Math.min(1440, Math.max(1, parseInt(e.target.value) || 1)) })}
+                    className="text-xs sm:text-sm"
+                  />
+                  <p className="text-[10px] text-gray-400 mt-1">How long a locked account stays frozen.</p>
+                </div>
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                    Session Timeout (hours)
+                  </label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={8760}
+                    value={config.sessionTimeoutHours ?? 168}
+                    onChange={(e) => setConfig({ ...config, sessionTimeoutHours: Math.min(8760, Math.max(1, parseInt(e.target.value) || 1)) })}
+                    className="text-xs sm:text-sm"
+                  />
+                  <p className="text-[10px] text-gray-400 mt-1">JWT lifetime — applies to new logins only.</p>
+                </div>
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                    Idle Logout (minutes)
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={1440}
+                    value={config.sessionIdleMinutes ?? 30}
+                    onChange={(e) => setConfig({ ...config, sessionIdleMinutes: Math.min(1440, Math.max(0, parseInt(e.target.value) || 0)) })}
+                    className="text-xs sm:text-sm"
+                  />
+                  <p className="text-[10px] text-gray-400 mt-1">Auto-logout after inactivity. 0 = disabled.</p>
+                </div>
+              </div>
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-2 sm:p-3">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-3 h-3 sm:w-4 sm:h-4 text-blue-600 mt-0.5" />
+                  <div className="text-xs sm:text-sm text-blue-800">
+                    <p className="font-medium">Notes</p>
+                    <p className="text-blue-700">
+                      Password policy (6-15 chars, uppercase + number + symbol) applies to every account role. Admin/dealer password resets unlock locked accounts automatically.
+                    </p>
+                  </div>
+                </div>
               </div>
             </CardContent>
           </Card>

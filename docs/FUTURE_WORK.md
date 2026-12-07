@@ -2,6 +2,8 @@
 
 Items intentionally deferred from the dynamic licensing implementation (2026-12-04).
 
+> **Other deferred features:** See `docs/GLOBAL_BROADCAST_PLAN.md` — admin-only fullscreen overlay broadcast (text/image/video + duration billing) across all devices.
+
 ## 1. Online Payment Gateway
 
 **Current:** Orders are `pending` → admin manually confirms payment (UPI/bank ref) → licenses auto-generate. No money moves through the platform.

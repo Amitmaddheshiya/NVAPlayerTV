@@ -26,6 +26,14 @@ export interface IGlobalConfig extends Document {
   /** Banner shown at the top of every CMS dashboard. Empty = hidden. */
   announcementText?: string;
   announcementType: 'info' | 'warning' | 'critical';
+  /** Failed logins before the account locks (per-account, not per-IP). */
+  loginMaxAttempts: number;
+  /** How long a locked account stays frozen, in minutes. */
+  loginLockoutMinutes: number;
+  /** JWT lifetime for CMS logins, in hours (applies to NEW logins only). */
+  sessionTimeoutHours: number;
+  /** CMS idle-logout after this many minutes without activity. 0 = disabled. */
+  sessionIdleMinutes: number;
   /** Auto-expiry defaults per device mode (days; 0 = no auto-expiry). Applied on device create/mode change when no manual expiry is set. */
   modeExpiryDays: { lan: number; cloud: number; cloudByos: number; usb: number; adminOnly: number };
   /** Dealer tier thresholds — min valid purchased licenses for silver/gold/platinum. */
@@ -54,6 +62,10 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
     maintenanceMessage: { type: String, trim: true },
     announcementText: { type: String, trim: true },
     announcementType: { type: String, enum: ['info', 'warning', 'critical'], default: 'info' },
+    loginMaxAttempts: { type: Number, default: 5, min: 1 },
+    loginLockoutMinutes: { type: Number, default: 15, min: 1 },
+    sessionTimeoutHours: { type: Number, default: 168, min: 1 },
+    sessionIdleMinutes: { type: Number, default: 30, min: 0 },
     modeExpiryDays: {
       lan: { type: Number, default: 0, min: 0 },
       cloud: { type: Number, default: 0, min: 0 },

@@ -12,6 +12,7 @@ import { useUrlParam, useUrlNumberParam, useSortParam } from '../../hooks/useUrl
 import { SortableTh } from '../../components/admin/SortableTh';
 import { Plus, Edit, Trash2, Monitor, HardDrive, Upload } from 'lucide-react';
 import { RoleBadge } from '../../components/ui/RoleBadge';
+import { validatePassword, PASSWORD_REQUIREMENTS } from '../../utils/passwordPolicy';
 
 export const DealerUsers = () => {
   const navigate = useNavigate();
@@ -92,6 +93,14 @@ export const DealerUsers = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
+    // Password policy — required on create, optional on edit (blank keeps current).
+    if (formData.password) {
+      const passwordError = validatePassword(formData.password);
+      if (passwordError) {
+        setAlertState({ isOpen: true, title: 'Invalid Password', message: passwordError, type: 'error' });
+        return;
+      }
+    }
     try {
       if (editingUser) {
         if (isSubUser(editingUser)) {
@@ -279,7 +288,7 @@ export const DealerUsers = () => {
                   value={formData.password}
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                   required={!editingUser}
-                  placeholder={editingUser ? 'Leave blank to keep current' : ''}
+                  placeholder={editingUser ? 'Leave blank to keep current' : PASSWORD_REQUIREMENTS}
                   className="text-xs sm:text-sm"
                   showPasswordToggle
                 />

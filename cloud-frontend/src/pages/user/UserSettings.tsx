@@ -6,6 +6,7 @@ import { Input } from '../../components/ui/Input';
 import { Alert } from '../../components/ui/Alert';
 import { User, Mail, Phone, Building, Lock, Save, Shield, Clock, HardDrive } from 'lucide-react';
 import { userAPI } from '../../services/api';
+import { validatePassword, PASSWORD_REQUIREMENTS } from '../../utils/passwordPolicy';
 
 export const UserSettings = () => {
   const queryClient = useQueryClient();
@@ -101,11 +102,12 @@ export const UserSettings = () => {
       return;
     }
 
-    if (formData.newPassword.length < 6) {
+    const passwordError = validatePassword(formData.newPassword);
+    if (passwordError) {
       setAlertState({
         isOpen: true,
         title: 'Invalid Password',
-        message: 'Password must be at least 6 characters',
+        message: passwordError,
         type: 'error',
       });
       return;
@@ -254,7 +256,7 @@ export const UserSettings = () => {
                     type="password"
                     value={formData.newPassword}
                     onChange={(e) => setFormData({ ...formData, newPassword: e.target.value })}
-                    placeholder="Enter new password (min 6 characters)"
+                    placeholder={`New password (${PASSWORD_REQUIREMENTS})`}
                     className="text-[10px] sm:text-xs"
                     showPasswordToggle
                   />

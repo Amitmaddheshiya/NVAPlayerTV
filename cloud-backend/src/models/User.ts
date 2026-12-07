@@ -34,6 +34,10 @@ export interface IUser extends Document {
   suspensionReason?: string;
   /** Last self-service password change — enforces the 7-day cooldown. */
   passwordChangedAt?: Date;
+  /** Consecutive failed login attempts — resets on success or admin/dealer password reset. */
+  failedLoginAttempts?: number;
+  /** Account frozen until this time after too many failed logins (GlobalConfig.loginMaxAttempts/loginLockoutMinutes). */
+  lockedUntil?: Date;
   parentId?: mongoose.Types.ObjectId;
   permissions?: {
     devices?: boolean;
@@ -82,6 +86,8 @@ const UserSchema = new Schema<IUser>(
     suspendedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     suspensionReason: { type: String, trim: true },
     passwordChangedAt: { type: Date },
+    failedLoginAttempts: { type: Number, default: 0, min: 0 },
+    lockedUntil: { type: Date },
     parentId: { type: Schema.Types.ObjectId, ref: 'User' },
     permissions: {
       devices: { type: Boolean, default: true },

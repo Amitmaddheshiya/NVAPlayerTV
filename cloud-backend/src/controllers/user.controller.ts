@@ -25,6 +25,7 @@ import { getEffectiveUserLimit } from '../services/entitlement.service';
 import { refreshDealerTier } from '../services/pricing.service';
 import { revokeDeviceSockets } from '../socket/socket';
 import { invalidateDeviceActive } from '../utils/fileAccessCache';
+import { validatePassword } from '../utils/passwordPolicy';
 
 // Sub-user is an explicit role. Dealer customers also carry parentId but are
 // full 'user' accounts — they must NOT be treated as sub-users.
@@ -335,8 +336,9 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
       return;
     }
 
-    if (password.length < 6) {
-      res.status(400).json({ error: 'Password must be at least 6 characters' });
+    const passwordError = validatePassword(password);
+    if (passwordError) {
+      res.status(400).json({ error: passwordError });
       return;
     }
 
@@ -345,7 +347,8 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
       return;
     }
 
-    const existingUser = await User.findOne({ email });
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
       res.status(400).json({ error: 'User already exists' });
       return;
@@ -355,7 +358,7 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
     const effectiveRole = role || 'user';
 
     const userData: any = {
-      email,
+      email: normalizedEmail,
       password: hashedPassword,
       phone,
       city,
@@ -468,7 +471,16 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
       }
     }
     if (password) {
+      const passwordError = validatePassword(password);
+      if (passwordError) {
+        res.status(400).json({ error: passwordError });
+        return;
+      }
       updateData.password = await bcrypt.hash(password, 10);
+      // Admin/dealer password reset also clears any login lockout so a
+      // locked account is never stuck — the new password is the recovery path.
+      updateData.failedLoginAttempts = 0;
+      updateData.lockedUntil = null;
     }
 
     // Normalize legacy child accounts the next time an admin edits them —
@@ -1198,8 +1210,9 @@ export const changePassword = async (req: AuthRequest, res: Response): Promise<v
       return;
     }
 
-    if (newPassword.length < 6) {
-      res.status(400).json({ error: 'New password must be at least 6 characters' });
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) {
+      res.status(400).json({ error: passwordError });
       return;
     }
 
@@ -1361,8 +1374,9 @@ export const createSubUser = async (req: AuthRequest, res: Response): Promise<vo
       res.status(400).json({ error: 'Invalid email format' });
       return;
     }
-    if (String(password).length < 6) {
-      res.status(400).json({ error: 'Password must be at least 6 characters' });
+    const passwordError = validatePassword(password);
+    if (passwordError) {
+      res.status(400).json({ error: passwordError });
       return;
     }
 
@@ -1434,11 +1448,15 @@ export const updateSubUser = async (req: AuthRequest, res: Response): Promise<vo
       subUser.email = normalizedEmail;
     }
     if (password) {
-      if (String(password).length < 6) {
-        res.status(400).json({ error: 'Password must be at least 6 characters' });
+      const passwordError = validatePassword(password);
+      if (passwordError) {
+        res.status(400).json({ error: passwordError });
         return;
       }
       subUser.password = await bcrypt.hash(password, 10);
+      // Parent-initiated password reset clears login lockout (same recovery path as admin).
+      subUser.failedLoginAttempts = 0;
+      subUser.lockedUntil = undefined;
     }
     if (permissions !== undefined) {
       subUser.permissions = sanitizePermissions(permissions);

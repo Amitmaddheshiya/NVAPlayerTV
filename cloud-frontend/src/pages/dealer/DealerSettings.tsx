@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Alert } from '../../components/ui/Alert';
 import { Lock, Mail, Shield, Users, Monitor, FileText, Building } from 'lucide-react';
+import { validatePassword, PASSWORD_REQUIREMENTS } from '../../utils/passwordPolicy';
 
 const PASSWORD_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -68,8 +69,9 @@ export const DealerSettings = () => {
       setAlertState({ isOpen: true, title: 'Password Mismatch', message: 'Passwords do not match', type: 'error' });
       return;
     }
-    if (pwdForm.newPassword.length < 6) {
-      setAlertState({ isOpen: true, title: 'Invalid Password', message: 'Password must be at least 6 characters', type: 'error' });
+    const passwordError = validatePassword(pwdForm.newPassword);
+    if (passwordError) {
+      setAlertState({ isOpen: true, title: 'Invalid Password', message: passwordError, type: 'error' });
       return;
     }
     setPwdSaving(true);
@@ -201,7 +203,7 @@ export const DealerSettings = () => {
           ) : (
             <>
               <Input type="password" label="Current Password" value={pwdForm.currentPassword} onChange={(e) => setPwdForm({ ...pwdForm, currentPassword: e.target.value })} placeholder="Enter current password" showPasswordToggle />
-              <Input type="password" label="New Password" value={pwdForm.newPassword} onChange={(e) => setPwdForm({ ...pwdForm, newPassword: e.target.value })} placeholder="Min 6 characters" showPasswordToggle />
+              <Input type="password" label="New Password" value={pwdForm.newPassword} onChange={(e) => setPwdForm({ ...pwdForm, newPassword: e.target.value })} placeholder={PASSWORD_REQUIREMENTS} showPasswordToggle />
               <Input type="password" label="Confirm New Password" value={pwdForm.confirmPassword} onChange={(e) => setPwdForm({ ...pwdForm, confirmPassword: e.target.value })} placeholder="Confirm new password" showPasswordToggle />
               <div className="flex justify-end">
                 <Button onClick={handlePasswordChange} disabled={pwdSaving}>

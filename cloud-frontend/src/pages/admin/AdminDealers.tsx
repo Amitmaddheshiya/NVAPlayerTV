@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Store, Plus, Pencil, Trash2, Search, Image as ImageIcon, Ban, CheckCircle, History, SlidersHorizontal } from 'lucide-react';
+import { validatePassword, PASSWORD_REQUIREMENTS } from '../../utils/passwordPolicy';
 
 const MODES = ['lan', 'cloud', 'cloudByos', 'usb', 'adminOnly'] as const;
 // adminOnly devices need no license — it can never be granted/sold.
@@ -122,6 +123,15 @@ export const AdminDealers = () => {
   const handleSave = async () => {
     setSaving(true);
     setError('');
+    // Password policy — required on create, optional on edit (blank keeps current).
+    if (form.password) {
+      const passwordError = validatePassword(form.password);
+      if (passwordError) {
+        setError(passwordError);
+        setSaving(false);
+        return;
+      }
+    }
     try {
       const payload: any = {
         email: form.email,
@@ -366,6 +376,7 @@ export const AdminDealers = () => {
                 type="password"
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
+                placeholder={editing ? 'Leave blank to keep current' : PASSWORD_REQUIREMENTS}
                 showPasswordToggle
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

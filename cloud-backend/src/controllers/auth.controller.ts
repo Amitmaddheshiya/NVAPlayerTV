@@ -8,6 +8,7 @@ import env from '../config/env';
 import { cacheSet } from '../config/redis';
 import { AuthRequest } from '../middleware/auth.middleware';
 import { resolveAccountType } from './user.controller';
+import { validatePassword } from '../utils/passwordPolicy';
 
 export const register = async (req: Request, res: Response): Promise<void> => {
   try {
@@ -22,6 +23,12 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
     if (!email || !password) {
       res.status(400).json({ error: 'Email and password are required' });
+      return;
+    }
+
+    const passwordError = validatePassword(password);
+    if (passwordError) {
+      res.status(400).json({ error: passwordError });
       return;
     }
 
@@ -62,16 +69,52 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 
     // Lowercase email to match schema lowercase requirement
     const normalizedEmail = String(email).toLowerCase();
+
+    // Global config drives lockout thresholds and JWT lifetime. Fetched once
+    // (30s cached) — also reused for the maintenance-mode check below.
+    const config: any = await (GlobalConfig as any).getConfig();
+    const maxAttempts = Math.max(1, Number(config?.loginMaxAttempts) || 5);
+    const lockoutMinutes = Math.max(1, Number(config?.loginLockoutMinutes) || 15);
+    const sessionTimeoutHours = Math.min(8760, Math.max(1, Number(config?.sessionTimeoutHours) || 168));
+    const sessionIdleMinutes = Math.max(0, Number(config?.sessionIdleMinutes ?? 30));
+
     const user = await User.findOne({ email: normalizedEmail });
     if (!user) {
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
 
+    // Account lockout: too many failed attempts freezes the account for
+    // lockoutMinutes. Checked BEFORE password verify so a locked account
+    // cannot be probed further. Admin/dealer password resets clear these
+    // fields (see updateUser / updateDealerCustomer / updateSubUser).
+    if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+      const retryAfterSeconds = Math.ceil((user.lockedUntil.getTime() - Date.now()) / 1000);
+      res.status(423).json({
+        error: `Too many failed login attempts. Account locked. Try again in ${Math.ceil(retryAfterSeconds / 60)} minute(s), or contact your administrator.`,
+        lockedUntil: user.lockedUntil.toISOString(),
+        retryAfterSeconds,
+      });
+      return;
+    }
+
     const isValidPassword = await bcrypt.compare(password, user.password);
     if (!isValidPassword) {
+      user.failedLoginAttempts = (user.failedLoginAttempts || 0) + 1;
+      if (user.failedLoginAttempts >= maxAttempts) {
+        user.lockedUntil = new Date(Date.now() + lockoutMinutes * 60 * 1000);
+        user.failedLoginAttempts = 0;
+      }
+      await user.save();
       res.status(401).json({ error: 'Invalid credentials' });
       return;
+    }
+
+    // Successful login clears any prior failed-attempt state.
+    if (user.failedLoginAttempts || user.lockedUntil) {
+      user.failedLoginAttempts = 0;
+      user.lockedUntil = undefined;
+      await user.save();
     }
 
     if ((user as any).suspended) {
@@ -82,7 +125,6 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     // Maintenance mode: admins keep access so they can disable it; every
     // other role is locked out until the admin turns it off.
     if (user.role !== 'admin') {
-      const config: any = await (GlobalConfig as any).getConfig();
       if (config?.maintenanceMode) {
         res.status(503).json({
           error: config.maintenanceMessage || 'System is under maintenance. Please try again later.',
@@ -95,11 +137,15 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     const token = jwt.sign(
       { userId: user._id.toString(), role: user.role },
       env.JWT_SECRET,
-      { expiresIn: '7d' }
+      { expiresIn: `${sessionTimeoutHours}h` }
     );
 
     res.json({
       token,
+      session: {
+        timeoutHours: sessionTimeoutHours,
+        idleMinutes: sessionIdleMinutes,
+      },
       user: {
         id: user._id,
         email: user.email,

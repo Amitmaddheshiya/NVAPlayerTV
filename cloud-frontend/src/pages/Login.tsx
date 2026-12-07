@@ -23,6 +23,10 @@ export const Login = () => {
       const response = await authAPI.login(email, password);
       localStorage.setItem('token', response.data.token);
       localStorage.setItem('user', JSON.stringify(response.data.user));
+      // Session policy from backend (idle logout uses this; JWT expiry is enforced server-side)
+      if (response.data.session) {
+        localStorage.setItem('session', JSON.stringify(response.data.session));
+      }
       // Redirect based on role / account area
       const userRole = response.data.user.role;
       if (userRole === 'admin') {

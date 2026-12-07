@@ -6,7 +6,7 @@
 
 ```bash
 cd cloud-backend
-npm test          # Jest + ts-jest + supertest, 41 tests / 6 suites
+npm test          # Jest + ts-jest + supertest (see jest output for counts)
 ```
 
 Runs against dedicated `signage_test` DB (same Mongo instance, collections
@@ -48,7 +48,8 @@ npm run load-test -- --cleanup
 ```
 
 Simulates device heartbeats + ranged media GETs (same as Android player).
-Latest results in `docs/LOAD_TEST_REPORT.md`.
+Baseline numbers were recorded during the production-readiness track —
+rerun against `npm start` (compiled build) for current figures.
 
 ## Manual / smoke verification
 

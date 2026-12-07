@@ -15,7 +15,7 @@ export const getConfig = async (req: AuthRequest, res: Response): Promise<void> 
 
 export const updateConfig = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, apkMinVersion, apkForceUpdate, apkRolloutPercent, logoText, maintenanceMode, maintenanceMessage, announcementText, announcementType, modeExpiryDays } = req.body;
+    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, apkMinVersion, apkForceUpdate, apkRolloutPercent, logoText, maintenanceMode, maintenanceMessage, announcementText, announcementType, modeExpiryDays, loginMaxAttempts, loginLockoutMinutes, sessionTimeoutHours, sessionIdleMinutes } = req.body;
 
     // Validate numeric quota fields: must be finite, non-negative numbers.
     const numericFields: Record<string, unknown> = {
@@ -79,6 +79,24 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       res.status(400).json({ error: 'announcementType must be info, warning or critical' });
       return;
     }
+    // Security/session fields: bounded integers. sessionIdleMinutes=0 disables idle logout.
+    const securityFields: Record<string, { min: number; max: number }> = {
+      loginMaxAttempts: { min: 1, max: 20 },
+      loginLockoutMinutes: { min: 1, max: 1440 },
+      sessionTimeoutHours: { min: 1, max: 8760 },
+      sessionIdleMinutes: { min: 0, max: 1440 },
+    };
+    for (const [field, bounds] of Object.entries(securityFields)) {
+      const value = (req.body as any)[field];
+      if (value !== undefined) {
+        const num = Number(value);
+        if (!Number.isInteger(num) || num < bounds.min || num > bounds.max) {
+          res.status(400).json({ error: `${field} must be an integer between ${bounds.min} and ${bounds.max}` });
+          return;
+        }
+      }
+    }
+
     // Per-mode auto-expiry days: object of non-negative integers, 0 = disabled.
     if (modeExpiryDays !== undefined) {
       if (!modeExpiryDays || typeof modeExpiryDays !== 'object' || Array.isArray(modeExpiryDays)) {
@@ -113,6 +131,10 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     if (maintenanceMessage !== undefined) config.maintenanceMessage = typeof maintenanceMessage === 'string' ? maintenanceMessage.trim() : maintenanceMessage;
     if (announcementText !== undefined) config.announcementText = typeof announcementText === 'string' ? announcementText.trim() : announcementText;
     if (announcementType !== undefined) config.announcementType = announcementType;
+    if (loginMaxAttempts !== undefined) config.loginMaxAttempts = Number(loginMaxAttempts);
+    if (loginLockoutMinutes !== undefined) config.loginLockoutMinutes = Number(loginLockoutMinutes);
+    if (sessionTimeoutHours !== undefined) config.sessionTimeoutHours = Number(sessionTimeoutHours);
+    if (sessionIdleMinutes !== undefined) config.sessionIdleMinutes = Number(sessionIdleMinutes);
     if (modeExpiryDays !== undefined) {
       config.modeExpiryDays = {
         lan: Number(modeExpiryDays.lan) || 0,

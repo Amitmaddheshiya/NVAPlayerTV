@@ -4,7 +4,19 @@
 
 - **User JWT** — bcrypt passwords (cost 10; 12 for test admin), JWT signed
   with `JWT_SECRET` (**mandatory in production** — app refuses to start
-  without it). Login/register rate-limited.
+  without it). Login/register rate-limited (IP-level `authRateLimit`).
+- **Password policy** — enforced by `utils/passwordPolicy.ts` at every
+  password set/change endpoint (register, admin/dealer/parent create+update,
+  self change-password): 6-15 chars, ≥1 uppercase, ≥1 digit, ≥1 symbol.
+  Same rule for all roles; CMS forms validate client-side first.
+- **Account lockout** — `loginMaxAttempts` (default 5) failed logins →
+  account frozen for `loginLockoutMinutes` (default 15), HTTP 423.
+  Password resets by admin/dealer/parent clear the lock.
+- **Session controls** — JWT lifetime = `sessionTimeoutHours` (default
+  168h, new logins only); CMS idle logout after `sessionIdleMinutes`
+  (default 30, 0=off) via `SessionTimeout` component + `/auth/logout`
+  token blacklist. All four values editable in Admin → Config →
+  Security & Session.
 - **Device JWT** — issued on activation; 1h TTL; APK auto-refreshes via
   `ensureDeviceAuthToken`. Deactivated/unregistered devices → 404 → APK
   shows activation screen.

@@ -13,6 +13,7 @@ import { SortableTh } from '../../components/admin/SortableTh';
 import { Plus, Edit, Trash2, Monitor, HardDrive, Upload, Image as ImageIcon } from 'lucide-react';
 import { RoleBadge } from '../../components/ui/RoleBadge';
 import { invalidateBrandingCache } from '../../components/BrandLogo';
+import { validatePassword, PASSWORD_REQUIREMENTS } from '../../utils/passwordPolicy';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
 
@@ -95,6 +96,21 @@ export const AdminUsers = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Password policy applies to every role — required on create, optional
+    // on edit (blank keeps the current password).
+    if (formData.password) {
+      const passwordError = validatePassword(formData.password);
+      if (passwordError) {
+        setAlertState({
+          isOpen: true,
+          title: 'Invalid Password',
+          message: passwordError,
+          type: 'error',
+        });
+        return;
+      }
+    }
 
     try {
       if (editingUser) {
@@ -318,7 +334,7 @@ export const AdminUsers = () => {
                   value={formData.password}
                   onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                   required={!editingUser}
-                  placeholder={editingUser ? 'Leave blank to keep current' : ''}
+                  placeholder={editingUser ? 'Leave blank to keep current' : PASSWORD_REQUIREMENTS}
                   className="text-xs sm:text-sm"
                   showPasswordToggle
                 />
