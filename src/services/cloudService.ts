@@ -5,6 +5,7 @@ import { NativeModules } from 'react-native';
 import RNFS from 'react-native-fs';
 import { DEFAULT_TEST_CLOUD_API_URL } from './cloudRuntimeConfig';
 import { applyDeviceModePayload } from './deviceModeService';
+import offlineGuard from './offlineGuardService';
 
 const CLOUD_MODE_KEY = '@signage_cloud_mode';
 const CLOUD_API_URL_KEY = '@signage_cloud_api_url';
@@ -139,6 +140,8 @@ class CloudService {
         return '';
       }
       this.handleExpiryPayload(data);
+      // Successful server contact — resets the offline-enforcement clock.
+      void offlineGuard.markContact();
       await AsyncStorage.setItem(DEVICE_TOKEN_KEY, data.deviceToken);
       const ttlSeconds = Math.max(60, Number(data.deviceTokenExpiresIn || 3600));
       await AsyncStorage.setItem(DEVICE_TOKEN_EXPIRY_KEY, String(Date.now() + ttlSeconds * 1000));
@@ -234,6 +237,7 @@ class CloudService {
         eventEmitter.emit('device:deactivated', { deactivatedReason: data.deactivatedReason || 'expired' });
       } else if (data?.activated === true) {
         this.deactivatedEmitted = false;
+        void offlineGuard.markContact();
         const eventEmitter = require('../utils/EventEmitter').default;
         eventEmitter.emit('device:reactivated');
       }
@@ -282,6 +286,9 @@ class CloudService {
       if (response.ok) {
         const data = await response.json();
         this.handleExpiryPayload(data);
+        // Successful heartbeat — the device is reachable, so the
+        // offline-enforcement clock resets (clears banner/lock overlay).
+        void offlineGuard.markContact();
         // Only newer config versions are returned by the backend.
         // LAN-screen devices still need mode/emergency sync below, so skip
         // only the config apply — not the whole response.

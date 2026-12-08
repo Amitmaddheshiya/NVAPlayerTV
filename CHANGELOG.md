@@ -2,6 +2,25 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-08 (Offline enforcement + brand splash)
+
+- **APK offline guard** (APK-side only, zero backend cost) —
+  `offlineGuardService` tracks the last successful server contact
+  (heartbeat / device-token / activation check). After
+  `OFFLINE_GUARD_BANNER_DAYS` (75) a slim warning banner shows over
+  playback; after `OFFLINE_GUARD_LOCK_DAYS` (90) a full-screen
+  "Internet Connection Required" overlay blocks playback with a
+  **Connect to Wi-Fi** button (`DeviceIdModule.openNetworkSettings`
+  native method → Android Wi-Fi/network settings intents). Any
+  successful heartbeat auto-clears the overlay; a high-water clock mark
+  prevents date-change bypass. Thresholds live in
+  `cloudRuntimeConfig.ts` (fractional values allowed for testing).
+- **Brand splash on boot** — first ~6s of every cold start shows
+  `SplashScreen`, an RN port of the CMS `BrandLogo` lockup: red/white/blue
+  orb (first letter), dotted ">" arrow, and live-write "NVA Player" text
+  with the same red/blue two-tone and stagger timing. Fixed brand text —
+  no API calls, identical on every device online or offline.
+
 ## 2026-12-07 (Self-serve QR TV activation)
 
 - **APK lock screen QR** — `DeviceActivationScreen` now shows a QR code

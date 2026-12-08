@@ -117,6 +117,32 @@ public class DeviceIdModule extends ReactContextBaseJavaModule implements Activi
         EmbeddedCmsRuntime.ensureStarted(reactContext.getApplicationContext());
     }
 
+    /**
+     * Opens the Android network settings so an offline-locked TV can be
+     * connected to Wi-Fi/Ethernet. Tries Wi-Fi settings first, then the
+     * generic wireless panel, then the main Settings app as a fallback.
+     */
+    @ReactMethod
+    public void openNetworkSettings() {
+        Activity activity = getCurrentActivity();
+        Context ctx = activity != null ? activity : reactContext;
+        String[] actions = {
+                Settings.ACTION_WIFI_SETTINGS,
+                "android.settings.WIFI_IP_SETTINGS",
+                Settings.ACTION_SETTINGS
+        };
+        for (String action : actions) {
+            try {
+                Intent intent = new Intent(action);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(intent);
+                return;
+            } catch (Exception ignored) {
+                // Try the next fallback action.
+            }
+        }
+    }
+
     @ReactMethod
     public void resetPlayerControlSession() {
         EmbeddedCmsRuntime.resetPlayerControlSession();

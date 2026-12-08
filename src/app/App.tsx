@@ -26,6 +26,8 @@ import ModeSelectionScreen from "../setup/ModeSelectionScreen";
 import DeviceActivationScreen, { isDeviceActivated, setDeviceActivated } from "../setup/DeviceActivationScreen";
 import { UpdatePopup } from "../components/UpdatePopup";
 import ExpiryBadge from "../components/ExpiryBadge";
+import OfflineGuard from "../components/OfflineGuard";
+import SplashScreen from "../components/SplashScreen";
 import { loadConfig, reportCloudConfigSync } from "../services/configService";
 import { addCloudDeviceAccess } from "../services/cloudMediaUrl";
 import { writeConfig } from "../utils/fileSystem";
@@ -3695,6 +3697,18 @@ export default function App() {
     setNonPriorityThrottleMs(120);
   }, []);
 
+  // Brand splash — first ~5s of every cold start shows the CMS-style brand
+  // lockup. Fixed "NVA Player" text — no network, identical on every device.
+  const [splashDone, setSplashDone] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSplashDone(true), 5000);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (!splashDone) {
+    return <SplashScreen />;
+  }
+
   if (!bootReady) {
     return (
       <View style={styles.connectRoot}>
@@ -3798,6 +3812,7 @@ export default function App() {
           expiryInfo={deviceExpiryInfo}
           onClearEmergencyAlert={() => clearEmergencyAlertState(true)}
         />
+        <OfflineGuard />
         {showModeSelection && appMode && (
           <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 9999 }}>
             <ModeSelectionScreen
@@ -4221,6 +4236,7 @@ export default function App() {
           />
         </View>
       )}
+      <OfflineGuard />
     </View>
   );
 }
