@@ -4407,6 +4407,67 @@ body.tv-compact-mode.tv-screen-portrait .right-col {
   font-size: 11px;
   font-weight: 600;
 }
+.enterprise-group-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 680px;
+  overflow: auto;
+  padding: 4px;
+}
+
+.enterprise-group-device-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid rgba(126, 205, 255, 0.22);
+  border-radius: 12px;
+  background: #0f1f2e;
+}
+
+.enterprise-group-device-row.is-locked {
+  opacity: 0.62;
+}
+
+.enterprise-group-device-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.enterprise-group-device-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #fff;
+  font-weight: 700;
+}
+
+.enterprise-group-device-rename {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.enterprise-group-device-rename input {
+  width: 120px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(126, 205, 255, 0.3);
+  background: #0a1620;
+  color: #fff;
+  font-size: 12px;
+}
+
+.enterprise-group-device-rename button {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
 
 .enterprise-meta {
   margin-top: 10px;

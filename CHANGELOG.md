@@ -2,6 +2,42 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-08 (Mode panel cleanup + conditional device secret)
+
+- **"Mode Locked" box removed** — CMS-managed devices no longer see a
+  pointless lock notice on the TV-remote back panel; it is now a clean
+  Device Info panel (CMS access / cloud status + Device ID + Close).
+  Legacy unmanaged devices keep the LAN/Cloud/Admin mode buttons.
+- **Device Secret box is now conditional** — shown only when the CMS
+  actually requires a secret (`secretRequired` flag persisted from the
+  activation-check response) AND the device is in cloud mode. LAN/USB
+  devices never see it.
+- **Auto-close pause on secret focus** — the panel's 8s auto-hide timer
+  holds while the secret `TextInput` is focused (remote typing is slow),
+  and resets cleanly when the panel closes.
+- **Panel UI redesign** — branded header (NVA orb + "Device Panel"),
+  card-based layout, ambient glows, responsive scaling (`sp()` units)
+  and ScrollView so it fits phones, tablets and TVs in both orientations.
+- **QR + IP chip in USB/Storage Settings header** — a small QR code
+  (LAN CMS URL) with the TV IP underneath now sits next to the
+  Refresh App / Close buttons, so a remote-less user can open this panel
+  via mouse click and scan it to reach the CMS.
+- **Group Manager redesign (embedded CMS)** — the group editor now shows
+  every discovered device in one scrollable list: membership checkbox,
+  online badge and an inline rename field per row. Devices already in a
+  group are locked (checked + disabled, "In: <group>" badge) so they
+  cannot join a second group; the group being edited stays editable.
+  `saveGroup` also filters locked IDs server-side as a safety net.
+- **USB/nvsign playback animation = none** — `buildUsbConfig` now forces
+  `animation: "none"` so USB/Storage slides cut directly between items in
+  USB and LAN modes (previously the CMS `"slide"` default leaked in via
+  the base-config spread). Cloud mode was already hardcoded to none.
+- **Embedded CMS "Reopen OFF" now closes the app** — the button sends
+  `closeApp: true` to `/config/auto-reopen`; the server then runs the
+  same path as long-press BACK (auto-reopen off + alarms cancelled +
+  `finishAndRemoveTask`). The file-picker pre-step still only disables
+  auto-reopen without closing.
+
 ## 2026-12-08 (Offline enforcement + brand splash)
 
 - **APK offline guard** (APK-side only, zero backend cost) —

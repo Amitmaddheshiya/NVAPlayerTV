@@ -16,6 +16,7 @@ const DEVICE_TOKEN_EXPIRY_KEY = '@signage_device_token_expiry';
 const DEVICE_FINGERPRINT_KEY = '@signage_device_fingerprint_v1';
 const DEVICE_SECRET_KEY = '@signage_device_secret';
 const CLOUD_CONFIG_VERSION_KEY = '@cloud_config_version';
+const SECRET_REQUIRED_KEY = '@signage_secret_required';
 
 interface CloudConfig {
   enabled: boolean;
@@ -142,6 +143,11 @@ class CloudService {
       this.handleExpiryPayload(data);
       // Successful server contact — resets the offline-enforcement clock.
       void offlineGuard.markContact();
+      // Remember whether the CMS demands a device secret — the mode panel
+      // only shows the secret box when this is true (cloud mode only).
+      if (typeof data.secretRequired === 'boolean') {
+        void AsyncStorage.setItem(SECRET_REQUIRED_KEY, data.secretRequired ? '1' : '0');
+      }
       await AsyncStorage.setItem(DEVICE_TOKEN_KEY, data.deviceToken);
       const ttlSeconds = Math.max(60, Number(data.deviceTokenExpiresIn || 3600));
       await AsyncStorage.setItem(DEVICE_TOKEN_EXPIRY_KEY, String(Date.now() + ttlSeconds * 1000));
@@ -224,6 +230,15 @@ class CloudService {
     eventEmitter.emit('device:expiry', this.expiryInfo);
   }
 
+  /** True when the CMS requires a device secret for cloud token issuance. */
+  async isSecretRequired(): Promise<boolean> {
+    try {
+      return (await AsyncStorage.getItem(SECRET_REQUIRED_KEY)) === '1';
+    } catch {
+      return false;
+    }
+  }
+
   /** Confirm deactivation via the public activation endpoint, then notify UI once. */
   private async confirmAndEmitDeactivated(): Promise<void> {
     if (this.deactivatedEmitted || !this.config?.apiUrl || !this.config.deviceId) return;
@@ -231,6 +246,9 @@ class CloudService {
       const response = await fetch(`${this.config.apiUrl}/api/devices/${this.config.deviceId}/activation`);
       if (!response.ok) return;
       const data = await response.json();
+      if (typeof data?.secretRequired === 'boolean') {
+        void AsyncStorage.setItem(SECRET_REQUIRED_KEY, data.secretRequired ? '1' : '0');
+      }
       if (data?.exists && data?.activated === false) {
         this.deactivatedEmitted = true;
         const eventEmitter = require('../utils/EventEmitter').default;

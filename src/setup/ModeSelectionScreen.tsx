@@ -5,6 +5,7 @@ import {
   StyleSheet,
   Pressable,
   Image,
+  ScrollView,
   Dimensions,
   NativeModules,
   TextInput,
@@ -16,6 +17,9 @@ import { DEFAULT_TEST_CLOUD_API_URL } from "../services/cloudRuntimeConfig";
 
 const { width, height } = Dimensions.get("window");
 const isPortrait = height > width;
+// Global scale — keeps the panel readable on phones, tablets and TVs.
+const S = Math.max(0.6, Math.min(1.3, Math.min(width, height) / 900));
+const sp = (n: number) => Math.round(n * S);
 
 export default function ModeSelectionScreen({
   currentMode,
@@ -24,6 +28,7 @@ export default function ModeSelectionScreen({
   switchable = true,
   onSwitchMode,
   onClose,
+  onSecretFocusChange,
 }: {
   currentMode: AppMode;
   deviceMode?: string;
@@ -31,12 +36,17 @@ export default function ModeSelectionScreen({
   switchable?: boolean;
   onSwitchMode: (mode: AppMode) => void;
   onClose: () => void;
+  onSecretFocusChange?: (focused: boolean) => void;
 }) {
   const [cmsInfo] = useState(() => getCmsAccessInfo());
   const [cloudApiUrl, setCloudApiUrl] = useState<string | null>(null);
   const [deviceId, setDeviceId] = useState<string>("");
   const [deviceSecret, setDeviceSecret] = useState<string>("");
   const [secretSaved, setSecretSaved] = useState<boolean | null>(null);
+  // Secret box only appears when the CMS actually demands a device secret
+  // (flag written by cloudService from the activation response) AND the
+  // device is in cloud mode — LAN/USB never need cloud tokens.
+  const [secretRequired, setSecretRequired] = useState(false);
   const [cloudConnectionStatus, setCloudConnectionStatus] = useState<'checking' | 'connected' | 'offline'>('checking');
   const [focused, setFocused] = useState<"lan" | "cloud" | "admin" | "close" | null>(null);
   // USB-mode devices must not advertise the LAN CMS — show a USB panel
@@ -58,6 +68,7 @@ export default function ModeSelectionScreen({
       const savedSecret = await AsyncStorage.getItem("@signage_device_secret");
       setDeviceSecret(savedSecret || "");
       setSecretSaved(!!savedSecret);
+      setSecretRequired((await AsyncStorage.getItem("@signage_secret_required")) === "1");
     })();
   }, []);
 
@@ -105,203 +116,230 @@ export default function ModeSelectionScreen({
     onSwitchMode("adminOnlyMode");
   };
 
+  const qrSize = Math.min(Math.round(width * 0.26), Math.round(height * 0.2), 150);
+
   return (
     <View style={styles.container}>
-      <View style={[styles.content, isPortrait ? styles.portraitContent : styles.landscapeContent]}>
-        {/* QR Code Section - Only show for LAN/Admin mode, not Cloud mode */}
-        {currentMode !== "cloudMode" && (
-          <View style={[styles.qrSection, isPortrait ? styles.portraitQrSection : styles.landscapeQrSection]}>
-            <View style={styles.qrRow}>
-              {/* Left Column - Usage Tips */}
-              <View style={styles.qrLeftCol}>
-                <Text style={styles.tipsTitle}>{isUsbMode ? "USB Mode" : "Usage Tips"}</Text>
-                {isUsbMode ? (
-                  <>
-                    <Text style={styles.tipText}>
-                      <Text style={styles.tipBold}>USB Mode:</Text> Plays content directly from USB / internal Storage drives (nvsign/section1-3). No CMS needed.
-                    </Text>
-                    <Text style={styles.tipText}>
-                      <Text style={styles.tipBold}>LAN CMS:</Text> Disabled on USB-mode devices. Take a LAN subscription and switch this device to LAN mode for remote management.
-                    </Text>
-                  </>
-                ) : (
-                  <>
-                    <Text style={styles.tipText}>
-                      <Text style={styles.tipBold}>LAN Mode:</Text> Use for offline playback. Content is stored locally on the TV. Access via IP address shown above.
-                    </Text>
-                    <Text style={styles.tipText}>
-                      <Text style={styles.tipBold}>Cloud Mode:</Text> Use for remote management. Content is managed via cloud backend. Requires internet connection.
-                    </Text>
-                    <Text style={styles.tipText}>
-                      <Text style={styles.tipBold}>Admin Only:</Text> Use to manage other TVs via their CMS. No local playback.
-                    </Text>
-                  </>
-                )}
-              </View>
-              {/* Right Column - QR Code or USB badge */}
+      {/* Ambient background glows */}
+      <View style={styles.bgGlowTop} />
+      <View style={styles.bgGlowBottom} />
+
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={[styles.panel, isPortrait ? styles.panelPortrait : styles.panelLandscape]}>
+          {/* ── Brand header ─────────────────────────────────────── */}
+          <View style={styles.brandRow}>
+            <View style={styles.brandOrb}>
+              <View style={styles.brandOrbRowRed} />
+              <View style={styles.brandOrbRowWhite} />
+              <View style={styles.brandOrbRowBlue} />
+              <Text style={styles.brandOrbLetter}>N</Text>
+            </View>
+            <View style={styles.brandTextCol}>
+              <Text style={styles.brandTitle}>NVA Player</Text>
+              <Text style={styles.brandSub}>Device Panel</Text>
+            </View>
+            <Pressable
+              onPress={onClose}
+              onFocus={() => setFocused("close")}
+              onBlur={() => setFocused(null)}
+              style={({ pressed }) => [
+                styles.closeChip,
+                focused === "close" ? styles.chipFocused : null,
+                pressed ? styles.buttonPressed : null,
+              ]}
+              focusable
+            >
+              <Text style={styles.closeChipText}>✕ Close</Text>
+            </Pressable>
+          </View>
+
+          {/* ── Access card (LAN/USB) or Cloud status card ────────── */}
+          {currentMode !== "cloudMode" ? (
+            <View style={styles.card}>
               {isUsbMode ? (
-                <View style={styles.qrRightCol}>
-                  <Text style={styles.qrAccessTitle}>Device Mode</Text>
-                  <View style={[styles.usbBadge, isPortrait ? styles.portraitQrImage : styles.landscapeQrImage]}>
+                <>
+                  <Text style={styles.cardTitle}>USB Mode Active</Text>
+                  <Text style={styles.cardBody}>
+                    This device plays content directly from a USB drive.{"\n"}
+                    No CMS connection is used in USB mode.
+                  </Text>
+                  <View style={[styles.usbBadge, { width: qrSize, height: qrSize }]}>
                     <Text style={styles.usbBadgeIcon}>USB</Text>
                   </View>
                   <Text style={styles.usbModeLabel}>USB MODE</Text>
                   <Text style={styles.usbModeHint}>LAN CMS locked</Text>
-                </View>
+                </>
               ) : (
-                <View style={styles.qrRightCol}>
-                  <Text style={styles.qrAccessTitle}>Access CMS</Text>
-                  {cmsInfo.qrDataUri ? (
-                    <Image source={{ uri: cmsInfo.qrDataUri }} style={[styles.qrImage, isPortrait ? styles.portraitQrImage : styles.landscapeQrImage]} />
-                  ) : (
-                    <View style={[styles.qrPlaceholder, isPortrait ? styles.portraitQrImage : styles.landscapeQrImage]}>
-                      <Text style={styles.qrPlaceholderText}>QR Code</Text>
+                <>
+                  <Text style={styles.cardTitle}>Scan to Open CMS</Text>
+                  <Text style={styles.cardBody}>
+                    Scan this QR code with your phone to access the CMS for this device.
+                  </Text>
+                  <View style={styles.qrWrap}>
+                    {cmsInfo.qrDataUri ? (
+                      <Image source={{ uri: cmsInfo.qrDataUri }} style={{ width: qrSize, height: qrSize }} resizeMode="contain" />
+                    ) : (
+                      <View style={[styles.qrPlaceholder, { width: qrSize, height: qrSize }]}>
+                        <Text style={styles.qrPlaceholderText}>QR Code</Text>
+                      </View>
+                    )}
+                  </View>
+                  <View style={styles.infoGrid}>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.infoLabel}>CMS URL</Text>
+                      <Text style={styles.infoValue} numberOfLines={1}>{cmsInfo.localUrl || "—"}</Text>
                     </View>
-                  )}
-                  <Text style={styles.ipText}>IP: {cmsInfo.ipAddress || "Loading..."}</Text>
-                  <Text style={styles.urlText}>URL: {cmsInfo.localUrl}</Text>
-                </View>
+                    <View style={styles.infoItem}>
+                      <Text style={styles.infoLabel}>Local IP</Text>
+                      <Text style={styles.infoValue}>{cmsInfo.ipAddress || "Loading..."}</Text>
+                    </View>
+                  </View>
+                  <View style={styles.tipBox}>
+                    <Text style={styles.tipTitle}>Usage Tips</Text>
+                    <Text style={styles.tipText}>
+                      <Text style={styles.tipBold}>LAN Mode:</Text> Offline playback, content stored locally. Access via IP above.
+                    </Text>
+                    <Text style={styles.tipText}>
+                      <Text style={styles.tipBold}>Cloud Mode:</Text> Remote management via cloud backend. Requires internet.
+                    </Text>
+                    <Text style={styles.tipText}>
+                      <Text style={styles.tipBold}>Admin Only:</Text> Manage other TVs via their CMS. No local playback.
+                    </Text>
+                  </View>
+                </>
               )}
             </View>
-          </View>
-        )}
-
-        {/* Cloud URL Section - Only show for Cloud mode */}
-        {currentMode === "cloudMode" && (
-          <View style={[styles.qrSection, isPortrait ? styles.portraitQrSection : styles.landscapeQrSection]}>
-            <View style={styles.cloudInfoRow}>
-              <View style={styles.cloudInfoCol}>
-                <Text style={styles.tipsTitle}>Cloud Connection</Text>
-                <Text style={styles.tipText}>
-                  <Text style={styles.tipBold}>Connected to:</Text> {cloudApiUrl || "Not connected"}
-                </Text>
-                <Text style={styles.tipText}>
-                  <Text style={styles.tipBold}>Status:</Text> {cloudConnectionStatus === 'connected' ? 'Connected' : cloudConnectionStatus === 'offline' ? 'Offline — check the TV-reachable API URL' : 'Checking connection…'}
-                </Text>
+          ) : (
+            <View style={styles.card}>
+              <View style={styles.cloudHeaderRow}>
+                <Text style={styles.cardTitle}>Cloud Connection</Text>
+                <View style={[
+                  styles.statusDot,
+                  cloudConnectionStatus === 'connected' ? styles.statusConnected :
+                  cloudConnectionStatus === 'offline' ? styles.statusOffline : styles.statusChecking
+                ]} />
+              </View>
+              <View style={styles.infoGrid}>
+                <View style={styles.infoItem}>
+                  <Text style={styles.infoLabel}>Connected to</Text>
+                  <Text style={styles.infoValue} numberOfLines={1}>{cloudApiUrl || "Not connected"}</Text>
+                </View>
+                <View style={styles.infoItem}>
+                  <Text style={styles.infoLabel}>Status</Text>
+                  <Text style={[
+                    styles.infoValue,
+                    cloudConnectionStatus === 'connected' ? styles.statusTextConnected :
+                    cloudConnectionStatus === 'offline' ? styles.statusTextOffline : styles.statusTextChecking
+                  ]}>
+                    {cloudConnectionStatus === 'connected' ? 'Connected' :
+                     cloudConnectionStatus === 'offline' ? 'Offline — check the TV-reachable API URL' : 'Checking connection…'}
+                  </Text>
+                </View>
               </View>
             </View>
-          </View>
-        )}
+          )}
 
-        {/* Mode Buttons — only unmanaged legacy devices may switch screens
-            locally. CMS-managed devices see a lock notice instead. */}
-        {!switchable ? (
-          <View style={[styles.modesContainer, isPortrait ? styles.portraitModes : styles.landscapeModes]}>
-            <View style={styles.modeButton}>
-              <Text style={styles.modeButtonTitle}>Mode Locked</Text>
-              <Text style={styles.modeButtonHint}>
-                {deviceMode === "usb"
-                  ? "USB Mode is assigned by your administrator."
-                  : `${currentMode === "cloudMode" ? "Cloud Mode" : "LAN Mode"} is assigned by your administrator.`}
+          {/* ── Mode buttons — only unmanaged legacy devices ──────── */}
+          {switchable && (
+            <View style={[styles.modesRow, isPortrait ? styles.modesCol : styles.modesRowLandscape]}>
+              <Pressable
+                onPress={handleLanMode}
+                onFocus={() => setFocused("lan")}
+                onBlur={() => setFocused(null)}
+                style={({ pressed }) => [
+                  styles.modeBtn,
+                  focused === "lan" ? styles.btnFocused : null,
+                  pressed ? styles.buttonPressed : null,
+                ]}
+                focusable
+                hasTVPreferredFocus
+              >
+                <Text style={styles.modeBtnTitle}>LAN Mode</Text>
+                <Text style={styles.modeBtnHint}>Offline with embedded CMS</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={handleCloudMode}
+                onFocus={() => setFocused("cloud")}
+                onBlur={() => setFocused(null)}
+                style={({ pressed }) => [
+                  styles.modeBtn,
+                  styles.modeBtnCloud,
+                  focused === "cloud" ? styles.btnFocused : null,
+                  pressed ? styles.buttonPressed : null,
+                ]}
+                focusable
+              >
+                <Text style={styles.modeBtnTitle}>Cloud Mode</Text>
+                <Text style={styles.modeBtnHint}>Remote management via cloud</Text>
+              </Pressable>
+
+              {showAdminMode && (
+                <Pressable
+                  onPress={handleAdminMode}
+                  onFocus={() => setFocused("admin")}
+                  onBlur={() => setFocused(null)}
+                  style={({ pressed }) => [
+                    styles.modeBtn,
+                    styles.modeBtnAdmin,
+                    focused === "admin" ? styles.btnFocused : null,
+                    pressed ? styles.buttonPressed : null,
+                  ]}
+                  focusable
+                >
+                  <Text style={styles.modeBtnTitle}>Admin Only</Text>
+                  <Text style={styles.modeBtnHint}>Manage a TV CMS</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+
+          {/* ── Device ID chip ────────────────────────────────────── */}
+          {deviceId ? (
+            <View style={styles.deviceIdChip}>
+              <Text style={styles.deviceIdChipLabel}>DEVICE ID</Text>
+              <Text style={styles.deviceIdChipValue} selectable>{deviceId}</Text>
+            </View>
+          ) : null}
+
+          {/* ── Device Secret — only when CMS requires it (cloud) ──── */}
+          {currentMode === "cloudMode" && secretRequired && (
+            <View style={styles.secretCard}>
+              <Text style={styles.secretLabel}>
+                🔐 Device Secret {secretSaved ? "· saved" : "· required by admin"}
+              </Text>
+              <View style={styles.secretRow}>
+                <TextInput
+                  style={styles.secretInput}
+                  value={deviceSecret}
+                  onChangeText={(v) => { setDeviceSecret(v); setSecretSaved(null); }}
+                  onFocus={() => onSecretFocusChange?.(true)}
+                  onBlur={() => onSecretFocusChange?.(false)}
+                  placeholder="Paste secret from CMS"
+                  placeholderTextColor="#64748b"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                />
+                <Pressable
+                  onPress={handleSaveSecret}
+                  style={({ pressed }) => [styles.secretSaveBtn, pressed ? styles.buttonPressed : null]}
+                  focusable
+                >
+                  <Text style={styles.secretSaveText}>Save</Text>
+                </Pressable>
+              </View>
+              <Text style={styles.secretHint}>
+                Required by your admin — paste the Device Secret from the CMS.
               </Text>
             </View>
-          </View>
-        ) : (
-        <View style={[styles.modesContainer, isPortrait ? styles.portraitModes : styles.landscapeModes]}>
-          <Pressable
-            onPress={handleLanMode}
-            onFocus={() => setFocused("lan")}
-            onBlur={() => setFocused(null)}
-            style={({ pressed }) => [
-              styles.modeButton,
-              styles.lanButton,
-              focused === "lan" ? styles.buttonFocused : null,
-              pressed ? styles.buttonPressed : null,
-            ]}
-            focusable
-            hasTVPreferredFocus
-          >
-            <Text style={styles.modeButtonTitle}>LAN Mode</Text>
-            <Text style={styles.modeButtonHint}>Offline with embedded CMS</Text>
-          </Pressable>
-
-          <Pressable
-            onPress={handleCloudMode}
-            onFocus={() => setFocused("cloud")}
-            onBlur={() => setFocused(null)}
-            style={({ pressed }) => [
-              styles.modeButton,
-              styles.cloudButton,
-              focused === "cloud" ? styles.buttonFocused : null,
-              pressed ? styles.buttonPressed : null,
-            ]}
-            focusable
-          >
-            <Text style={styles.modeButtonTitle}>Cloud Mode</Text>
-            <Text style={styles.modeButtonHint}>Remote management via cloud</Text>
-          </Pressable>
-
-          {showAdminMode && <Pressable
-            onPress={handleAdminMode}
-            onFocus={() => setFocused("admin")}
-            onBlur={() => setFocused(null)}
-            style={({ pressed }) => [
-              styles.modeButton,
-              styles.adminButton,
-              focused === "admin" ? styles.buttonFocused : null,
-              pressed ? styles.buttonPressed : null,
-            ]}
-            focusable
-          >
-            <Text style={styles.modeButtonTitle}>Admin Only</Text>
-            <Text style={styles.modeButtonHint}>Manage a TV CMS</Text>
-          </Pressable>}
+          )}
         </View>
-        )}
-
-        {/* Device ID — visible in every mode so support can identify the TV */}
-        {deviceId ? (
-          <View style={styles.deviceIdRow}>
-            <Text style={styles.deviceIdLabel}>Device ID</Text>
-            <Text style={styles.deviceIdValue} selectable>{deviceId}</Text>
-          </View>
-        ) : null}
-
-        {/* Device Secret — optional; required only when CMS → Device Security
-            has a secret generated for this device (cloud token issuance). */}
-        <View style={styles.secretBox}>
-          <Text style={styles.secretLabel}>
-            Device Secret {secretSaved ? "(set)" : "(optional)"}
-          </Text>
-          <View style={styles.secretRow}>
-            <TextInput
-              style={styles.secretInput}
-              value={deviceSecret}
-              onChangeText={(v) => { setDeviceSecret(v); setSecretSaved(null); }}
-              placeholder="Paste secret from CMS"
-              placeholderTextColor="#64748b"
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry
-            />
-            <Pressable
-              onPress={handleSaveSecret}
-              style={({ pressed }) => [styles.secretSaveBtn, pressed ? styles.buttonPressed : null]}
-              focusable
-            >
-              <Text style={styles.secretSaveText}>Save</Text>
-            </Pressable>
-          </View>
-          <Text style={styles.secretHint}>
-            Only needed if your admin generated a Device Secret in the CMS.
-          </Text>
-        </View>
-
-        {/* Close Button */}
-        <Pressable
-          onPress={onClose}
-          onFocus={() => setFocused("close")}
-          onBlur={() => setFocused(null)}
-          style={({ pressed }) => [
-            styles.closeButton,
-            focused === "close" ? styles.buttonFocused : null,
-            pressed ? styles.buttonPressed : null,
-          ]}
-          focusable
-        >
-          <Text style={styles.closeButtonText}>Close</Text>
-        </Pressable>
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -313,90 +351,182 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: "#0f172a",
+    backgroundColor: "#020617",
   },
-  content: {
+  bgGlowTop: {
+    position: "absolute",
+    top: -140 * S,
+    left: -90 * S,
+    width: 460 * S,
+    height: 460 * S,
+    borderRadius: 999,
+    backgroundColor: "rgba(59,130,246,0.14)",
+  },
+  bgGlowBottom: {
+    position: "absolute",
+    bottom: -160 * S,
+    right: -90 * S,
+    width: 500 * S,
+    height: 500 * S,
+    borderRadius: 999,
+    backgroundColor: "rgba(239,68,68,0.12)",
+  },
+  scroll: {
     flex: 1,
-    backgroundColor: "#1e293b",
-    borderRadius: 0,
-    padding: 24,
-    gap: 16,
   },
-  portraitContent: {
+  scrollContent: {
+    flexGrow: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: sp(16),
+  },
+  panel: {
     width: "100%",
-    height: "100%",
+    backgroundColor: "rgba(15,23,42,0.94)",
+    borderRadius: sp(20),
+    borderWidth: 1,
+    borderColor: "rgba(148,163,184,0.18)",
+    padding: sp(20),
+    gap: sp(14),
+    shadowColor: "#000",
+    shadowOpacity: 0.5,
+    shadowRadius: 30,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 12,
   },
-  landscapeContent: {
-    width: "100%",
-    height: "100%",
+  panelPortrait: {
+    maxWidth: Math.min(width - sp(24), 560 * S + 160),
   },
-  title: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#f8fafc",
-    textAlign: "center",
-    marginBottom: 8,
+  panelLandscape: {
+    maxWidth: Math.min(width * 0.7, 680 * S + 240),
   },
-  qrSection: {
-    backgroundColor: "#0f172a",
-    borderRadius: 10,
-    padding: 12,
-    gap: 4,
-  },
-  portraitQrSection: {
-    width: "100%",
-  },
-  landscapeQrSection: {
-    width: "100%",
-  },
-  qrRow: {
+
+  // ── Brand header ────────────────────────────────────────────────
+  brandRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 16,
+    alignItems: "center",
+    gap: sp(12),
+    paddingBottom: sp(12),
+    borderBottomWidth: 1,
+    borderBottomColor: "rgba(148,163,184,0.14)",
   },
-  qrLeftCol: {
+  brandOrb: {
+    width: sp(44),
+    height: sp(44),
+    borderRadius: sp(22),
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#ffffff",
+  },
+  brandOrbRowRed: {
+    position: "absolute", top: 0, left: 0, right: 0, height: "33.4%",
+    backgroundColor: "#ef4444",
+  },
+  brandOrbRowWhite: {
+    position: "absolute", top: "33.3%", left: 0, right: 0, height: "33.4%",
+    backgroundColor: "#ffffff",
+  },
+  brandOrbRowBlue: {
+    position: "absolute", bottom: 0, left: 0, right: 0, height: "33.4%",
+    backgroundColor: "#3b82f6",
+  },
+  brandOrbLetter: {
+    fontSize: sp(22),
+    fontWeight: "900",
+    color: "#f97316",
+  },
+  brandTextCol: {
     flex: 1,
   },
-  qrRightCol: {
+  brandTitle: {
+    fontSize: sp(20),
+    fontWeight: "800",
+    color: "#f8fafc",
+    letterSpacing: 0.3,
+  },
+  brandSub: {
+    fontSize: sp(12),
+    color: "#94a3b8",
+    marginTop: 1,
+  },
+  closeChip: {
+    paddingHorizontal: sp(14),
+    paddingVertical: sp(8),
+    borderRadius: sp(999),
+    backgroundColor: "rgba(148,163,184,0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(148,163,184,0.2)",
+  },
+  closeChipText: {
+    color: "#cbd5e1",
+    fontSize: sp(13),
+    fontWeight: "700",
+  },
+  chipFocused: {
+    borderColor: "#3b82f6",
+    backgroundColor: "rgba(59,130,246,0.15)",
+  },
+
+  // ── Cards ───────────────────────────────────────────────────────
+  card: {
+    backgroundColor: "rgba(30,41,59,0.65)",
+    borderRadius: sp(16),
+    borderWidth: 1,
+    borderColor: "rgba(148,163,184,0.14)",
+    padding: sp(16),
+    gap: sp(10),
     alignItems: "center",
   },
-  cloudInfoRow: {
+  cardTitle: {
+    fontSize: sp(17),
+    fontWeight: "800",
+    color: "#f8fafc",
+    alignSelf: "flex-start",
+  },
+  cardBody: {
+    fontSize: sp(13),
+    color: "#94a3b8",
+    lineHeight: sp(19),
+    alignSelf: "stretch",
+  },
+  cloudHeaderRow: {
     flexDirection: "row",
-    justifyContent: "center",
+    alignItems: "center",
+    gap: sp(10),
+    alignSelf: "stretch",
   },
-  cloudInfoCol: {
-    flex: 1,
+  statusDot: {
+    width: sp(10),
+    height: sp(10),
+    borderRadius: sp(5),
   },
-  qrAccessTitle: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#38bdf8",
-    marginBottom: 4,
-  },
-  qrImage: {
-    resizeMode: "contain",
-  },
-  portraitQrImage: {
-    width: 90,
-    height: 90,
-  },
-  landscapeQrImage: {
-    width: 90,
-    height: 90,
+  statusConnected: { backgroundColor: "#22c55e" },
+  statusOffline: { backgroundColor: "#ef4444" },
+  statusChecking: { backgroundColor: "#f59e0b" },
+  statusTextConnected: { color: "#22c55e" },
+  statusTextOffline: { color: "#ef4444" },
+  statusTextChecking: { color: "#f59e0b" },
+
+  qrWrap: {
+    backgroundColor: "#ffffff",
+    padding: sp(10),
+    borderRadius: sp(12),
+    marginVertical: sp(4),
   },
   qrPlaceholder: {
     backgroundColor: "#1e293b",
-    borderRadius: 8,
+    borderRadius: sp(8),
     justifyContent: "center",
     alignItems: "center",
   },
   qrPlaceholderText: {
     color: "#64748b",
-    fontSize: 12,
+    fontSize: sp(12),
   },
   usbBadge: {
     backgroundColor: "#0f172a",
-    borderRadius: 12,
+    borderRadius: sp(12),
     borderWidth: 2,
     borderColor: "#38bdf8",
     justifyContent: "center",
@@ -404,173 +534,188 @@ const styles = StyleSheet.create({
   },
   usbBadgeIcon: {
     color: "#38bdf8",
-    fontSize: 22,
+    fontSize: sp(22),
     fontWeight: "900",
     letterSpacing: 2,
   },
   usbModeLabel: {
-    marginTop: 6,
-    fontSize: 12,
+    fontSize: sp(12),
     fontWeight: "800",
     color: "#38bdf8",
     letterSpacing: 1.5,
   },
   usbModeHint: {
-    fontSize: 10,
-    color: "#64748b",
-    marginTop: 2,
-  },
-  ipText: {
-    fontSize: 11,
-    color: "#cbd5e1",
-  },
-  urlText: {
-    fontSize: 10,
+    fontSize: sp(10),
     color: "#64748b",
   },
-  modesContainer: {
-    gap: 8,
+  infoGrid: {
+    alignSelf: "stretch",
+    gap: sp(8),
   },
-  portraitModes: {
-    width: "100%",
+  infoItem: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    backgroundColor: "rgba(2,6,23,0.5)",
+    borderRadius: sp(10),
+    paddingHorizontal: sp(12),
+    paddingVertical: sp(9),
+    gap: sp(10),
   },
-  landscapeModes: {
-    width: "100%",
+  infoLabel: {
+    fontSize: sp(11),
+    fontWeight: "700",
+    color: "#64748b",
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
   },
-  modeButton: {
-    backgroundColor: "#334155",
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 2,
-    borderColor: "transparent",
+  infoValue: {
+    fontSize: sp(13),
+    fontWeight: "600",
+    color: "#e2e8f0",
+    flexShrink: 1,
+    textAlign: "right",
   },
-  buttonFocused: {
-    borderColor: "#38bdf8",
-    backgroundColor: "#1e293b",
-    borderWidth: 3,
-    shadowColor: "#38bdf8",
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.5,
-    shadowRadius: 8,
-    elevation: 5,
+  tipBox: {
+    alignSelf: "stretch",
+    backgroundColor: "rgba(59,130,246,0.08)",
+    borderRadius: sp(10),
+    borderWidth: 1,
+    borderColor: "rgba(59,130,246,0.18)",
+    padding: sp(12),
+    gap: sp(5),
   },
-  buttonPressed: {
-    opacity: 0.7,
-  },
-  lanButton: {
-    backgroundColor: "#3b82f6",
-    borderColor: "rgba(59, 130, 246, 0.5)",
-  },
-  cloudButton: {
-    backgroundColor: "#10b981",
-    borderColor: "rgba(16, 185, 129, 0.5)",
-  },
-  adminButton: {
-    backgroundColor: "#f59e0b",
-    borderColor: "rgba(245, 158, 11, 0.5)",
-  },
-  modeButtonTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: "#f8fafc",
-  },
-  modeButtonHint: {
-    fontSize: 13,
-    color: "#cbd5e1",
-    marginTop: 4,
-  },
-  tipsTitle: {
-    fontSize: 11,
-    fontWeight: "bold",
-    color: "#38bdf8",
-    marginBottom: 4,
+  tipTitle: {
+    fontSize: sp(12),
+    fontWeight: "800",
+    color: "#93c5fd",
   },
   tipText: {
-    fontSize: 10,
+    fontSize: sp(12),
     color: "#cbd5e1",
-    marginBottom: 4,
-    lineHeight: 14,
+    lineHeight: sp(18),
   },
   tipBold: {
-    fontWeight: "bold",
-    color: "#38bdf8",
+    fontWeight: "700",
+    color: "#f8fafc",
   },
-  deviceIdRow: {
+
+  // ── Mode buttons ────────────────────────────────────────────────
+  modesRow: {
+    gap: sp(10),
+  },
+  modesRowLandscape: {
+    flexDirection: "row",
+  },
+  modesCol: {
+    flexDirection: "column",
+  },
+  modeBtn: {
+    flex: 1,
+    alignItems: "center",
+    gap: sp(3),
+    backgroundColor: "rgba(30,41,59,0.8)",
+    borderRadius: sp(14),
+    borderWidth: 1,
+    borderColor: "rgba(148,163,184,0.18)",
+    paddingVertical: sp(14),
+    paddingHorizontal: sp(10),
+  },
+  modeBtnCloud: {
+    borderColor: "rgba(59,130,246,0.35)",
+    backgroundColor: "rgba(59,130,246,0.1)",
+  },
+  modeBtnAdmin: {
+    borderColor: "rgba(148,163,184,0.25)",
+  },
+  modeBtnTitle: {
+    fontSize: sp(14),
+    fontWeight: "800",
+    color: "#f8fafc",
+  },
+  modeBtnHint: {
+    fontSize: sp(11),
+    color: "#94a3b8",
+    textAlign: "center",
+  },
+  btnFocused: {
+    borderColor: "#3b82f6",
+    backgroundColor: "rgba(59,130,246,0.18)",
+    transform: [{ scale: 1.03 }],
+  },
+  buttonPressed: {
+    opacity: 0.75,
+  },
+
+  // ── Device ID chip ──────────────────────────────────────────────
+  deviceIdChip: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 6,
+    justifyContent: "space-between",
+    gap: sp(10),
+    backgroundColor: "rgba(2,6,23,0.6)",
+    borderRadius: sp(12),
+    borderWidth: 1,
+    borderColor: "rgba(148,163,184,0.14)",
+    paddingHorizontal: sp(14),
+    paddingVertical: sp(11),
   },
-  deviceIdLabel: {
-    fontSize: 11,
-    fontWeight: "600",
+  deviceIdChipLabel: {
+    fontSize: sp(10),
+    fontWeight: "800",
     color: "#64748b",
-    letterSpacing: 0.5,
+    letterSpacing: 1,
   },
-  deviceIdValue: {
-    fontSize: 13,
+  deviceIdChipValue: {
+    fontSize: sp(13),
     fontWeight: "700",
     color: "#e2e8f0",
     letterSpacing: 1,
   },
-  secretBox: {
-    backgroundColor: "#0f172a",
-    borderRadius: 10,
-    padding: 10,
-    gap: 6,
+
+  // ── Secret card ─────────────────────────────────────────────────
+  secretCard: {
+    backgroundColor: "rgba(245,158,11,0.07)",
+    borderRadius: sp(14),
+    borderWidth: 1,
+    borderColor: "rgba(245,158,11,0.25)",
+    padding: sp(14),
+    gap: sp(10),
   },
   secretLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: "#64748b",
-    letterSpacing: 0.5,
-    textTransform: "uppercase",
+    fontSize: sp(13),
+    fontWeight: "800",
+    color: "#fbbf24",
   },
   secretRow: {
     flexDirection: "row",
-    gap: 8,
+    gap: sp(10),
     alignItems: "center",
   },
   secretInput: {
     flex: 1,
-    backgroundColor: "#1e293b",
-    borderRadius: 8,
+    backgroundColor: "rgba(2,6,23,0.7)",
+    borderRadius: sp(10),
     borderWidth: 1,
-    borderColor: "#334155",
-    color: "#e2e8f0",
-    fontSize: 13,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderColor: "rgba(148,163,184,0.2)",
+    paddingHorizontal: sp(12),
+    paddingVertical: sp(10),
+    color: "#f8fafc",
+    fontSize: sp(14),
   },
   secretSaveBtn: {
-    backgroundColor: "#1d8fff",
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderWidth: 2,
-    borderColor: "rgba(29, 143, 255, 0.5)",
+    backgroundColor: "#3b82f6",
+    borderRadius: sp(10),
+    paddingHorizontal: sp(18),
+    paddingVertical: sp(11),
   },
   secretSaveText: {
-    color: "#fff",
-    fontSize: 13,
-    fontWeight: "700",
+    color: "#ffffff",
+    fontSize: sp(13),
+    fontWeight: "800",
   },
   secretHint: {
-    fontSize: 10,
-    color: "#64748b",
-  },
-  closeButton: {
-    backgroundColor: "#ef4444",
-    borderRadius: 8,
-    padding: 10,
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "rgba(239, 68, 68, 0.5)",
-  },
-  closeButtonText: {
-    fontSize: 13,
-    fontWeight: "bold",
-    color: "#f8fafc",
+    fontSize: sp(11),
+    color: "#94a3b8",
   },
 });

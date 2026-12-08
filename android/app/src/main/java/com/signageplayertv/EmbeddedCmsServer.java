@@ -1503,6 +1503,10 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
     private Response handleAutoReopen(IHTTPSession session) throws Exception {
         JSONObject body = readJsonBody(session);
         boolean enabled = body.optBoolean("enabled", true);
+        // "Reopen OFF" passes closeApp=true so the player fully exits like a
+        // long-press BACK. Other callers (e.g. file picker pre-step) only
+        // disable auto-reopen and must NOT close the app.
+        boolean closeApp = body.optBoolean("closeApp", false) && !enabled;
         getKioskPrefs()
                 .edit()
                 .putBoolean(KEY_AUTO_REOPEN_ENABLED, enabled)
@@ -1513,6 +1517,17 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
         payload.put("success", true);
         payload.put("enabled", enabled);
         EmbeddedCmsRuntime.emitEvent("auto-reopen-updated", payload);
+
+        if (closeApp) {
+            // Let the HTTP response flush before tearing down the activity.
+            new Thread(() -> {
+                try {
+                    Thread.sleep(900L);
+                } catch (InterruptedException ignored) {
+                }
+                DeviceIdModule.disableAutoReopenAndCloseApp();
+            }, "cms-reopen-off-close").start();
+        }
         return json(payload);
     }
 

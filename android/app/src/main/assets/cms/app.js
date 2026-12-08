@@ -5786,12 +5786,12 @@ async function restartDeviceApp() {
   }
 }
 
-async function setAutoReopen(enabled) {
+async function setAutoReopen(enabled, closeApp) {
   if (!getEffectiveTargetOrigins().length) {
     showNotice("warning", "No Device Selected", "Select at least one device first.", 5000);
     return;
   }
-  const results = await postToSelectedDevices("/config/auto-reopen", { enabled: !!enabled });
+  const results = await postToSelectedDevices("/config/auto-reopen", { enabled: !!enabled, closeApp: !!closeApp });
   if (results.every((item) => item?.success !== false)) {
     showNotice("success", "Auto Reopen Updated", `Auto reopen ${enabled ? "enabled" : "disabled"}.`, 2200);
   } else {

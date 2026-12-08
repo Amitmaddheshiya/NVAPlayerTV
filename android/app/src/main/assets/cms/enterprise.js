@@ -344,6 +344,7 @@
     renderDevicePicker("enterpriseBulkTargets");
     renderDevicePicker("enterpriseUploadTargets");
     renderDeviceControlPanel();
+    renderGroupDevicePicker();
     updateSelectedDeviceMeta();
     if (options.refreshGroups !== false) {
       renderGroups();
@@ -461,6 +462,107 @@
     });
   }
 
+  function getGroupNameForDevice(deviceId, excludeGroupId = "") {
+    const key = normalizeDeviceId(deviceId);
+    if (!key) return "";
+    const group = state.groups.find((item) =>
+      String(item?.id || "") !== String(excludeGroupId || "") &&
+      (item?.devices || []).some((entry) => normalizeDeviceId(entry?.deviceId || entry) === key)
+    );
+    return group ? String(group.name || "") : "";
+  }
+
+  async function renameGroupDevice(device, input, button) {
+    const nextName = String(input?.value || "").trim();
+    if (!nextName) {
+      notice("warning", "Device Name Required", "Enter the new device name first.");
+      return;
+    }
+    const targetOrigin = getDeviceOrigin(device);
+    if (!targetOrigin) {
+      notice("error", "Device Unreachable", "This device has no reachable access URL.");
+      return;
+    }
+    const previousLabel = button?.textContent || "Save";
+    if (button) {
+      button.disabled = true;
+      button.textContent = "...";
+    }
+    try {
+      await fetchJson(`${targetOrigin}/config/rename-device`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ deviceName: nextName }),
+      });
+      if (input) input.value = "";
+      notice("success", "Device Renamed", `Device renamed to ${nextName}.`);
+      await Promise.all([refreshDevices(), refreshGroups()]);
+    } catch (error) {
+      notice("error", "Rename Failed", String(error?.message || "Unable to rename the device."));
+    } finally {
+      if (button) {
+        button.disabled = false;
+        button.textContent = previousLabel;
+      }
+    }
+  }
+
+  // Group editor device list: every discovered device with a group-membership
+  // checkbox and an inline rename control. Devices already assigned to a
+  // group (other than the one being edited) are locked — checked and
+  // disabled — so they cannot be pulled into a second group.
+  function renderGroupDevicePicker() {
+    const wrap = byId("enterpriseGroupDeviceList");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    if (!state.devices.length) {
+      wrap.innerHTML = `<div class="enterprise-meta">No device status available yet.</div>`;
+      return;
+    }
+    const editingId = String(state.editingGroupId || "");
+    const editingGroup = state.groups.find((item) => String(item?.id || "") === editingId);
+    const editingIds = new Set(
+      (editingGroup?.devices || [])
+        .map((entry) => normalizeDeviceId(entry?.deviceId || entry))
+        .filter(Boolean)
+    );
+    state.devices.forEach((device) => {
+      const deviceKey = normalizeDeviceId(device?.deviceId);
+      if (!deviceKey) return;
+      const inEditingGroup = editingIds.has(deviceKey);
+      const otherGroupName = inEditingGroup ? "" : getGroupNameForDevice(deviceKey, editingId);
+      const locked = !!otherGroupName;
+      const checked = locked || inEditingGroup || state.selectedDevices.has(deviceKey);
+      const row = document.createElement("div");
+      row.className = `enterprise-group-device-row${locked ? " is-locked" : ""}`;
+      row.innerHTML = `
+        <label class="enterprise-group-device-check">
+          <input type="checkbox" ${checked ? "checked" : ""} ${locked ? "disabled" : ""} />
+          <span class="enterprise-group-device-name">${device.name || device.deviceId}${device.ip ? ` <span class="enterprise-picker-device-ip">(IP: ${device.ip})</span>` : ""}</span>
+        </label>
+        ${otherGroupName ? `<span class="enterprise-badge neutral">In: ${otherGroupName}</span>` : ""}
+        <span class="enterprise-badge ${device.online ? "online" : "offline"}">${device.online ? "Online" : "Offline"}</span>
+        <span class="enterprise-group-device-rename">
+          <input type="text" placeholder="Rename" autocomplete="off" />
+          <button class="btn primary compact-btn" type="button">Save</button>
+        </span>
+      `;
+      const checkbox = row.querySelector("input[type=checkbox]");
+      checkbox.addEventListener("change", async () => {
+        if (checkbox.checked) state.selectedDevices.add(deviceKey);
+        else state.selectedDevices.delete(deviceKey);
+        deactivateActiveGroupSelection();
+        await applySelectedDevices(state.selectedDevices);
+      });
+      const renameInput = row.querySelector("input[type=text]");
+      const renameButton = row.querySelector("button");
+      renameButton.addEventListener("click", async () => {
+        await renameGroupDevice(device, renameInput, renameButton);
+      });
+      wrap.appendChild(row);
+    });
+  }
+
   function renderGroups() {
     const wrap = byId("enterpriseGroupsList");
     if (!wrap) return;
@@ -542,6 +644,7 @@
       });
       wrap.appendChild(card);
     });
+    renderGroupDevicePicker();
   }
 
   function renderDeviceControlPanel() {
@@ -651,6 +754,7 @@
     renderDevicePicker("enterpriseBulkTargets");
     renderDevicePicker("enterpriseUploadTargets");
     renderDeviceControlPanel();
+    renderGroupDevicePicker();
     await syncActiveGroupSelection();
   }
 
@@ -682,7 +786,19 @@
 
   async function saveGroup() {
     const name = String(byId("enterpriseGroupName")?.value || "").trim();
-    const selectedDevices = Array.from(state.selectedDevices);
+    // Devices locked inside other groups must never leak into the payload —
+    // the picker disables them, but a stale selection could still contain them.
+    const lockedIds = new Set();
+    state.groups.forEach((group) => {
+      if (String(group?.id || "") === String(state.editingGroupId || "")) return;
+      (group?.devices || []).forEach((entry) => {
+        const key = normalizeDeviceId(entry?.deviceId || entry);
+        if (key) lockedIds.add(key);
+      });
+    });
+    const selectedDevices = Array.from(state.selectedDevices)
+      .map((id) => normalizeDeviceId(id))
+      .filter((id) => id && !lockedIds.has(id));
     setManageFeedback("", "");
     if (!name) {
       notice("warning", "Group Name Required", "Enter a group name first.");
@@ -712,6 +828,7 @@
       "Group saved successfully."
     );
     state.editingGroupId = "";
+    renderGroupDevicePicker();
     state.activeGroupId = String(saved?.group?.id || "").trim();
     persistActiveGroupId(state.activeGroupId);
     byId("enterpriseGroupName").value = "";

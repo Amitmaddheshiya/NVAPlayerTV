@@ -68,6 +68,9 @@ export class PlaybackController {
       // "grid" — "grid2"/"grid3" render no sections at all (black screen with
       // only the ticker visible).
       layout: sections.length === 1 ? "fullscreen" : sections.length === 2 ? "split" : "grid",
+      // USB/nvsign playback always cuts directly between items — the CMS
+      // "slide" animation is for CMS content only.
+      animation: "none",
       bgColor: baseConfig?.bgColor || "#000000",
       // USB playback uses the same ticker configuration as CMS playback.
       ticker: { ...(baseConfig?.ticker || {}) },

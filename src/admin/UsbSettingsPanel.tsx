@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { Modal, NativeModules, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, NativeModules, Pressable, ScrollView, StyleSheet, Text, TextInput, View, Image } from "react-native";
+import { getCmsAccessInfo } from "../services/embeddedCmsService";
 
 type Props = {
   visible: boolean;
@@ -28,6 +29,9 @@ export default function UsbSettingsPanel({ visible, config, activeSectionCount, 
   const [focusedField, setFocusedField] = useState("");
   const [scanStatus, setScanStatus] = useState("");
   const [scanning, setScanning] = useState(false);
+  // LAN CMS access info — powers the small QR + IP chip in the header so a
+  // remote-less user can open this panel (mouse click / OK) and scan it.
+  const [cmsInfo] = useState(() => getCmsAccessInfo());
 
   useEffect(() => {
     if (visible) setDraft(config || {});
@@ -85,7 +89,15 @@ export default function UsbSettingsPanel({ visible, config, activeSectionCount, 
         <View style={styles.card}>
           <View style={styles.header}>
             <View><Text style={styles.title}>{sourceName} Settings</Text><Text style={styles.subtitle}>Only {sourceName} playback controls</Text></View>
-            <View style={styles.headerActions}><Pressable style={({ hovered, pressed }: any) => [styles.refresh, (focusedField === "refresh" || hovered || pressed) && styles.focused]} onFocus={() => setFocusedField("refresh")} onBlur={() => setFocusedField("")} onPress={refreshApp}><Text style={styles.refreshText}>Refresh App</Text></Pressable><Pressable style={({ hovered, pressed }: any) => [styles.close, (focusedField === "close" || hovered || pressed) && styles.focused]} onFocus={() => setFocusedField("close")} onBlur={() => setFocusedField("")} onPress={onClose}><Text style={styles.closeText}>Close</Text></Pressable></View>
+            <View style={styles.headerActions}>
+              {cmsInfo.qrDataUri ? (
+                <View style={styles.cmsQrChip}>
+                  <Image source={{ uri: cmsInfo.qrDataUri }} style={styles.cmsQrImage} resizeMode="contain" />
+                  <Text style={styles.cmsQrIp} numberOfLines={1}>{cmsInfo.ipAddress || ""}</Text>
+                </View>
+              ) : null}
+              <Pressable style={({ hovered, pressed }: any) => [styles.refresh, (focusedField === "refresh" || hovered || pressed) && styles.focused]} onFocus={() => setFocusedField("refresh")} onBlur={() => setFocusedField("")} onPress={refreshApp}><Text style={styles.refreshText}>Refresh App</Text></Pressable><Pressable style={({ hovered, pressed }: any) => [styles.close, (focusedField === "close" || hovered || pressed) && styles.focused]} onFocus={() => setFocusedField("close")} onBlur={() => setFocusedField("")} onPress={onClose}><Text style={styles.closeText}>Close</Text></Pressable>
+            </View>
           </View>
           <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator>
             <Text style={styles.label}>Screen rotation</Text>
@@ -167,6 +179,9 @@ const styles = StyleSheet.create({
   title: { color: "#fff", fontSize: 22, fontWeight: "800" }, subtitle: { marginTop: 3, color: "#a9c9db" },
   close: { backgroundColor: "#cf5d4f", paddingHorizontal: 14, paddingVertical: 10, borderRadius: 10 }, closeText: { color: "#fff", fontWeight: "800" },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  cmsQrChip: { alignItems: "center", gap: 3, marginRight: 4 },
+  cmsQrImage: { width: 56, height: 56, borderRadius: 8, backgroundColor: "#ffffff", padding: 3 },
+  cmsQrIp: { color: "#8eb7ce", fontSize: 10, fontWeight: "700", maxWidth: 72 },
   refresh: { backgroundColor: "#1689e8", paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10 }, refreshText: { color: "#fff", fontWeight: "800" },
   body: { padding: 18, gap: 9 }, label: { marginTop: 6, color: "#dceefa", fontWeight: "800", fontSize: 14 },
   option: { borderRadius: 12, padding: 14, backgroundColor: "#12283a", borderWidth: 2, borderColor: "rgba(126,205,255,0.28)" }, autoLayout: { borderRadius: 12, padding: 14, backgroundColor: "#12283a", borderWidth: 1, borderColor: "rgba(126,205,255,0.28)" }, optionText: { color: "#fff", fontSize: 16, fontWeight: "700" }, optionHint: { marginTop: 4, color: "#8eb7ce", fontSize: 12 },

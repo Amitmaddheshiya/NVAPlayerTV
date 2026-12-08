@@ -370,6 +370,39 @@ public class DeviceIdModule extends ReactContextBaseJavaModule implements Activi
         }
     }
 
+    /**
+     * Mirrors long-press BACK on MainActivity: disable auto-reopen, cancel
+     * reopen alarms and close the app. Used by the embedded CMS "Reopen OFF"
+     * button so a remote-less user can fully exit the player.
+     */
+    public static void disableAutoReopenAndCloseApp() {
+        ReactApplicationContext context = sharedReactContextRef.get();
+        if (context == null) return;
+        Context appContext = context.getApplicationContext();
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_AUTO_REOPEN_ENABLED, false)
+                .putBoolean(KEY_AUTO_REOPEN_MANUAL_OFF, true)
+                .commit();
+        cancelReopenAlarm(appContext, MAIN_REOPEN_REQ_CODE);
+        cancelReopenAlarm(appContext, SERVICE_REOPEN_REQ_CODE);
+        try {
+            Activity activity = context.getCurrentActivity();
+            if (activity != null) {
+                activity.runOnUiThread(() -> {
+                    try {
+                        if (activity instanceof MainActivity) {
+                            ((MainActivity) activity).cancelScheduledReopenFromJs();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    activity.finishAndRemoveTask();
+                });
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     @ReactMethod
     public void openWifiSettings() {
         try {
@@ -878,7 +911,7 @@ public class DeviceIdModule extends ReactContextBaseJavaModule implements Activi
         return out;
     }
 
-    private void cancelReopenAlarm(Context context, int requestCode) {
+    private static void cancelReopenAlarm(Context context, int requestCode) {
         try {
             AlarmManager alarmManager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             if (alarmManager == null) return;

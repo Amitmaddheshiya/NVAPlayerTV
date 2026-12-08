@@ -55,7 +55,7 @@ export interface AppConfig {
   slideDuration: number;
   /** Duration used only while playing media found in USB/internal nvsign folders. */
   usbSlideDuration?: number;
-  animation: "slide";
+  animation: "slide" | "none";
   bgColor: string;
   sections: SectionConfig[];
   ticker: TickerConfig;

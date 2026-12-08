@@ -413,6 +413,9 @@ export default function App() {
   const [showAdmin, setShowAdmin] = useState(false);
   const [showUsbSettings, setShowUsbSettings] = useState(false);
   const [showModeSelection, setShowModeSelection] = useState(false);
+  // True while the device-secret input inside the mode panel has focus —
+  // pauses the panel's 8s auto-close so remote typing is not cut off.
+  const [secretInputFocused, setSecretInputFocused] = useState(false);
   const [adminInitialView, setAdminInitialView] = useState<"access" | "cms" | "adminCms">("access");
   const [ready, setReady] = useState(false);
   const [config, setConfig] = useState<any>(null);
@@ -1522,10 +1525,16 @@ export default function App() {
   // not stay on screen forever — auto-hide it after 8 seconds in every mode
   // (usb / lan / cloud) so playback is not blocked accidentally.
   useEffect(() => {
-    if (!showModeSelection) return;
+    if (!showModeSelection) {
+      // Panel unmounts without a blur event — reset so the next open
+      // gets a fresh 8s auto-close timer.
+      setSecretInputFocused(false);
+      return;
+    }
+    if (secretInputFocused) return;
     const timer = setTimeout(() => setShowModeSelection(false), 8_000);
     return () => clearTimeout(timer);
-  }, [showModeSelection]);
+  }, [showModeSelection, secretInputFocused]);
 
   useEffect(() => {
     if (!showAdmin || adminInitialView !== "access" || !adminOpenedByBackRef.current) return;
@@ -3828,6 +3837,7 @@ export default function App() {
                 setShowModeSelection(false);
               }}
               onClose={() => setShowModeSelection(false)}
+              onSecretFocusChange={setSecretInputFocused}
             />
           </View>
         )}
@@ -4233,6 +4243,7 @@ export default function App() {
               setShowModeSelection(false);
             }}
             onClose={() => setShowModeSelection(false)}
+            onSecretFocusChange={setSecretInputFocused}
           />
         </View>
       )}

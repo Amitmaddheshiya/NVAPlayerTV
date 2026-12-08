@@ -27,7 +27,7 @@
         <button id="playerPauseToggleBtn" class="btn warning compact-btn" type="button"
           onclick="toggleSelectedPlayerPause()">Pause Player</button>
         <button class="btn primary compact-btn" type="button" onclick="setAutoReopen(true)">Reopen ON</button>
-        <button class="btn warning compact-btn" type="button" onclick="setAutoReopen(false)">Reopen OFF</button>
+        <button class="btn warning compact-btn" type="button" onclick="setAutoReopen(false, true)">Reopen OFF</button>
         <button class="btn danger compact-btn" type="button" onclick="clearServerData()">Clear Server Data</button>
         <button class="btn warning compact-btn" type="button" onclick="clearDeviceCache()">Clear Cache</button>
         <button class="btn danger compact-btn" type="button" onclick="clearDeviceData()">Clear Uploaded Media</button>
@@ -547,15 +547,9 @@
               <div class="enterprise-form enterprise-group-editor">
                 <label>Group Name</label>
                 <input type="text" id="enterpriseGroupName" placeholder="Example: amit" />
-                <label>Selected Devices</label>
-                <div id="enterpriseDevicePicker" class="enterprise-picker"></div>
-                <div class="enterprise-meta">Select any number of devices to include in this group.</div>
-                <label>Rename Selected Device</label>
-                <div class="input-action-group">
-                  <input type="text" id="enterpriseRenameValue" placeholder="Enter a new device name" />
-                  <button class="btn primary compact-btn" type="button"
-                    onclick="window.enterpriseRenameDevice?.()">Rename</button>
-                </div>
+                <label>Devices</label>
+                <div id="enterpriseGroupDeviceList" class="enterprise-group-device-list"></div>
+                <div class="enterprise-meta">Devices already in a group are locked. Uncheck a device to remove it from the group being edited.</div>
                 <div class="enterprise-actions-row">
                   <button class="btn primary compact-btn" type="button" onclick="window.enterpriseSaveGroup?.()">Save
                     Group</button>
