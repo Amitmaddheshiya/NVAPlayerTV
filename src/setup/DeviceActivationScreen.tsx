@@ -1,16 +1,10 @@
-import React, { useEffect, useState } from "react";
-import { View, Text, StyleSheet, Dimensions, Image, ScrollView } from "react-native";
+import React, { useEffect, useMemo, useState } from "react";
+import { View, Text, StyleSheet, useWindowDimensions, Image, ScrollView } from "react-native";
 import { NativeModules } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { DEFAULT_TEST_CLOUD_API_URL } from "../services/cloudRuntimeConfig";
 
 const DEVICE_ACTIVATED_KEY = "@device_activated";
-
-const { width, height } = Dimensions.get("window");
-const isLandscape = width > height;
-const isSmallScreen = Math.min(width, height) < 720;
-// QR stays scannable from a few feet but no longer dominates the card.
-const QR_SIZE = isLandscape ? 140 : isSmallScreen ? 130 : 150;
 
 interface LockCopy {
   icon: string;
@@ -68,6 +62,17 @@ const DEFAULT_COPY: LockCopy = {
 export default function DeviceActivationScreen({ reason }: { reason?: string | null }) {
   const [deviceId, setDeviceId] = useState<string>("Loading...");
   const copy = LOCK_COPY[String(reason || "")] || DEFAULT_COPY;
+  // Live dimensions — orientation can change at runtime (vertical TV,
+  // rotation), so compute per-render instead of once at module load.
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
+  const isSmallScreen = Math.min(width, height) < 720;
+  // Portrait gets a bigger QR — it's the primary action on the lock page.
+  const qrSize = isLandscape ? 140 : isSmallScreen ? 130 : 180;
+  const styles = useMemo(
+    () => buildStyles(isLandscape, isSmallScreen),
+    [isLandscape, isSmallScreen]
+  );
 
   useEffect(() => {
     const loadDeviceId = () => {
@@ -124,7 +129,7 @@ export default function DeviceActivationScreen({ reason }: { reason?: string | n
               source={{
                 uri: `${DEFAULT_TEST_CLOUD_API_URL.replace(/\/+$/, "")}/api/public/activate/qr.png?d=${encodeURIComponent(deviceId)}`,
               }}
-              style={[styles.qrImage, { width: QR_SIZE, height: QR_SIZE }]}
+              style={[styles.qrImage, { width: qrSize, height: qrSize }]}
               resizeMode="contain"
             />
             <Text style={styles.qrHint}>Scan with your phone to activate this TV</Text>
@@ -152,7 +157,8 @@ export async function setDeviceActivated(activated: boolean): Promise<void> {
   }
 }
 
-const styles = StyleSheet.create({
+function buildStyles(isLandscape: boolean, isSmallScreen: boolean) {
+  return StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#0b111a",
@@ -165,11 +171,11 @@ const styles = StyleSheet.create({
   },
   card: {
     width: "100%",
-    maxWidth: isLandscape ? 980 : isSmallScreen ? 500 : 600,
+    maxWidth: isLandscape ? 980 : isSmallScreen ? 500 : 680,
     maxHeight: isLandscape ? "92%" : undefined,
     backgroundColor: "#14202d",
     borderRadius: isSmallScreen ? 16 : 20,
-    padding: isLandscape ? 28 : isSmallScreen ? 24 : 32,
+    padding: isLandscape ? 28 : isSmallScreen ? 24 : 36,
     borderWidth: 1,
     borderColor: "rgba(120, 190, 231, 0.25)",
     alignItems: "center",
@@ -193,7 +199,7 @@ const styles = StyleSheet.create({
   },
   qrSection: {
     alignItems: "center",
-    marginTop: 18,
+    marginTop: isLandscape ? 18 : 28,
     marginBottom: 4,
   },
   qrSectionLandscape: {
@@ -251,6 +257,7 @@ const styles = StyleSheet.create({
     fontSize: isSmallScreen ? 18 : 22,
     fontWeight: "bold",
     fontFamily: "monospace",
+    textAlign: "center",
   },
   contactBox: {
     width: "100%",
@@ -282,4 +289,5 @@ const styles = StyleSheet.create({
     textAlign: isLandscape ? "left" : "center",
     fontStyle: "italic",
   },
-});
+  });
+}
