@@ -2,6 +2,40 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-07 (Self-serve QR TV activation)
+
+- **APK lock screen QR** — `DeviceActivationScreen` now shows a QR code
+  (served as PNG by the backend) that encodes
+  `{FRONTEND_URL}/activate?d=<deviceId>`. No new APK dependencies — the
+  image is a plain remote PNG.
+- **Public activation API** (`/api/public/activate`, no auth):
+  `GET /products` (sellable usb/lan catalog + MRP), `GET /device/:id`
+  (registration status), `GET /qr.png?d=` (QR image), `POST /` (create
+  pending activation order). Cloud/adminOnly modes are not offered.
+- **`/activate` page** (cloud-frontend, public route) — mobile-friendly
+  form: Device ID (prefilled from QR), Device Name, Business Name,
+  Mobile, Location (all required + validated), Playback Mode
+  (USB / LAN / LAN Lifetime pseudo-mode) with live price and per-mode
+  price cards in the header. Submits a pending order.
+- **Order → auto-activation** — `Order.activation` subdoc stores the
+  device/customer/mode metadata. `confirmOrder` now calls
+  `activateOrderDevice`: upserts the Device (mode + contact details +
+  assignee = order buyer), claims the order's license via the existing
+  `claimLicense` engine, and the TV activates on its next heartbeat.
+  Idempotent on re-confirm; failures surface as `activation.error`
+  without breaking the order confirm. Refunds already deactivate bound
+  devices via `revokeOrderLicenses`.
+- **Customer accounts** — self-serve buyers get a real `user` account
+  keyed by mobile (`mob-<mobile>@selfserve.local`, random password) so
+  licenses have an owner and devices an assignee.
+- **Admin Orders visibility** — `getOrders` now attaches buyer `phone`
+  and a live `activationDevice` record (name/mode/activated) for
+  QR-activation orders. AdminOrders shows a cyan **QR Activation**
+  badge, device id + mode + Activated/Pending/Not-registered status,
+  buyer phone, an activation info block in the confirm modal, and a
+  post-confirm toast reporting whether the device activated.
+- New backend dep: `qrcode` (+ `@types/qrcode`) for QR PNG generation.
+
 ## 2026-12-07 (cloudByos removed + LAN Lifetime product)
 
 - **`cloudByos` mode fully removed** — the mode, `Device.cloudServerUrl`

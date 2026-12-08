@@ -95,6 +95,10 @@ License purchase orders (manual payment). Key fields: `orderNo` (unique),
 `buyerId`, `items[]` {productSku,qty,unitPrice,discountPct,lineTotal},
 `totalAmount`, `status` (pending/paid/refunded/cancelled), `paymentRef`,
 `paidAt`, `refundedAt`, `refundReason`, `confirmedBy`.
+`activation` (optional subdoc — self-serve QR flow via
+`POST /api/public/activate`): `{deviceId, deviceName, businessName, mobile,
+location, mode}`. When present, `confirmOrder` upserts the Device and claims
+the generated license onto it automatically.
 Indexes: `{orderNo:1}` unique, `{buyerId:1,createdAt:-1}`,
 `{status:1,createdAt:-1}`.
 

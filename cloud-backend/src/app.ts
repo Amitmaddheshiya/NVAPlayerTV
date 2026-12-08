@@ -21,6 +21,7 @@ import dealerRoutes from './routes/dealer.routes';
 import dealerLicenseRoutes from './routes/dealerLicense.routes';
 import adminLicenseRoutes from './routes/adminLicense.routes';
 import auditRoutes from './routes/audit.routes';
+import publicActivationRoutes from './routes/publicActivation.routes';
 import { serveBranding } from './controllers/branding.controller';
 
 // Express app WITHOUT server listen, socket init or background jobs —
@@ -93,6 +94,7 @@ app.use('/api/config', globalConfigRoutes);
 app.use('/api/dealer', dealerRoutes);
 app.use('/api/dealer', dealerLicenseRoutes);
 app.use('/api/admin', adminLicenseRoutes);
+app.use('/api/public/activate', publicActivationRoutes);
 app.use('/api/audit-logs', auditRoutes);
 
 // Public branding assets (CMS logos) — no auth so plain <img> tags work.

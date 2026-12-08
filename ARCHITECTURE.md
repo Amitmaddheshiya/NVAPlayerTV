@@ -54,7 +54,8 @@ Three deployables + two data stores:
   listen, background jobs); `src/app.ts` is the Express app without listen
   (used by tests).
 - **Routes**: `/api/auth`, `/api/devices`, `/api/media`, `/api/schedules`,
-  `/api/groups`, `/api/users`, `/api/config` — see `API.md`.
+  `/api/groups`, `/api/users`, `/api/config`, `/api/admin`,
+  `/api/public/activate` (unauthenticated self-serve QR activation) — see `API.md`.
 - **Middleware**: `auth` (user JWT), `deviceAuth` (device JWT), `adminOnly`,
   `requirePermission`, `fileAccessAuth` (media file auth), `rateLimit`.
 - **Socket.io**: device rooms (`device:<id>`), `config:update` push on config
@@ -131,7 +132,21 @@ Three deployables + two data stores:
 - Small files: `POST /api/media/upload` (multer, allowlist, sha256).
 - Large files (>32MB): chunked session — init → PUT chunks (per-chunk hash)
   → complete (assembled-size + optional whole-file hash verify) → media doc.
+Self-serve QR activation (TV lock screen → CMS → auto-activate)
 
+1. Unactivated TV shows `DeviceActivationScreen` with a QR PNG served by
+   `GET /api/public/activate/qr.png?d=<deviceId>` encoding
+   `{FRONTEND_URL}/activate?d=<deviceId>`.
+2. Customer opens the public `/activate` page (cloud-frontend, no auth),
+   fills device/customer details + mode (usb/lan/lan-lifetime) + plan →
+   `POST /api/public/activate` creates a **pending order** with
+   `Order.activation` metadata (buyer = auto-created `user` by mobile).
+3. Admin confirms in Orders → `confirmOrder` → `activateOrderDevice`
+   upserts the Device (mode/contact/assignee) and claims the order's
+   license via `claimLicense` → TV activates on next heartbeat.
+   Refunds deactivate the bound device via `revokeOrderLicenses`.
+
+### 
 ### Media playback (TV → backend)
 
 - `GET /api/media/file/<path>?deviceToken=...` with `Range` header → 206

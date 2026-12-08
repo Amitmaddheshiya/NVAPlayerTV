@@ -396,4 +396,20 @@ export const dealerAPI = {
   updateProfile: (data: { businessName?: string; phone?: string; city?: string }) => api.put('/dealer/profile', data),
 };
 
+// Public self-serve activation (QR on the TV lock screen) — no auth.
+// Creates a pending order; admin confirm activates the device.
+export const publicActivationAPI = {
+  getProducts: () => api.get('/public/activate/products'),
+  getDevice: (deviceId: string) => api.get(`/public/activate/device/${encodeURIComponent(deviceId)}`),
+  createOrder: (data: {
+    deviceId: string;
+    deviceName: string;
+    businessName: string;
+    mobile: string;
+    location: string;
+    mode: string;
+    productSku: string;
+  }) => api.post('/public/activate', data),
+};
+
 export default api;

@@ -5,7 +5,7 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { useToast } from '../../components/ui/Toast';
-import { ClipboardList, CheckCircle, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ClipboardList, CheckCircle, RotateCcw, Search, Trash2, QrCode } from 'lucide-react';
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
   pending: { label: 'Pending', color: 'text-amber-600' },
@@ -35,12 +35,20 @@ export const AdminOrders = () => {
   const handleConfirm = async () => {
     if (!confirmTarget) return;
     try {
-      await adminLicenseAPI.confirmOrder(confirmTarget._id, txnRef || undefined);
-      success(`Order ${confirmTarget.orderNo} confirmed — licenses generated`);
+      const res = await adminLicenseAPI.confirmOrder(confirmTarget._id, txnRef || undefined);
+      const act = res.data?.activation;
+      if (act?.activated) {
+        success(`Order ${confirmTarget.orderNo} confirmed — device ${act.deviceId} activated`);
+      } else if (act?.error) {
+        success(`Order ${confirmTarget.orderNo} confirmed — licenses generated, but device activation failed: ${act.error}`);
+      } else {
+        success(`Order ${confirmTarget.orderNo} confirmed — licenses generated`);
+      }
       setConfirmTarget(null);
       setTxnRef('');
       queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
       queryClient.invalidateQueries({ queryKey: ['admin-products'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-devices'] });
     } catch (e: any) {
       toastError(e?.response?.data?.error || 'Failed to confirm');
     }
@@ -137,14 +145,33 @@ export const AdminOrders = () => {
                       <td className="px-5 py-3 font-mono text-xs">
                         {o.orderNo}
                         {o.isAdminGrant && <span className="ml-2 inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-100 text-violet-700 align-middle">Admin Granted</span>}
+                        {o.activation?.deviceId && (
+                          <span className="ml-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-cyan-100 text-cyan-700 align-middle">
+                            <QrCode className="w-3 h-3" /> QR Activation
+                          </span>
+                        )}
                       </td>
                       <td className="px-5 py-3">
                         <div className="font-medium">{o.buyer?.businessName || o.buyer?.email || '—'}</div>
-                        <div className="text-[11px] text-gray-400">{o.buyer?.role}</div>
+                        <div className="text-[11px] text-gray-400">{o.buyer?.role}{o.buyer?.phone ? ` · ${o.buyer.phone}` : ''}</div>
                       </td>
                       <td className="px-5 py-3 text-gray-600 text-xs">
                         {o.items.map((i: any) => `${i.productSku}×${i.qty}`).join(', ')}
                         {o.paymentRef && <div className="text-[10px] text-gray-400 mt-0.5">Ref: {o.paymentRef}</div>}
+                        {o.activation?.deviceId && (
+                          <div className="mt-1 text-[10px]">
+                            <span className="text-gray-500">Device:</span>{' '}
+                            <span className="font-mono text-gray-700">{o.activation.deviceId}</span>
+                            {o.activation.mode && <span className="text-gray-400"> · {o.activation.mode}</span>}
+                            {o.activationDevice ? (
+                              <span className={o.activationDevice.activated ? 'text-green-600' : 'text-amber-600'}>
+                                {' '}· {o.activationDevice.activated ? 'Activated' : 'Pending'}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400"> · Not registered</span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="px-5 py-3 text-right font-medium">₹{o.totalAmount.toLocaleString()}</td>
                       <td className="px-5 py-3"><span className={`text-xs font-medium ${meta.color}`}>{meta.label}</span></td>
@@ -188,9 +215,14 @@ export const AdminOrders = () => {
                       <div className="font-mono text-xs text-gray-900">
                         {o.orderNo}
                         {o.isAdminGrant && <span className="ml-2 inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-100 text-violet-700 align-middle">Admin Granted</span>}
+                        {o.activation?.deviceId && (
+                          <span className="ml-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-cyan-100 text-cyan-700 align-middle">
+                            <QrCode className="w-3 h-3" /> QR
+                          </span>
+                        )}
                       </div>
                       <div className="text-sm font-medium text-gray-900 mt-0.5 truncate">{o.buyer?.businessName || o.buyer?.email || '—'}</div>
-                      <div className="text-[11px] text-gray-400">{o.buyer?.role} · {new Date(o.createdAt).toLocaleDateString()}</div>
+                      <div className="text-[11px] text-gray-400">{o.buyer?.role}{o.buyer?.phone ? ` · ${o.buyer.phone}` : ''} · {new Date(o.createdAt).toLocaleDateString()}</div>
                     </div>
                     <div className="text-right flex-shrink-0">
                       <div className="font-bold text-gray-900">₹{o.totalAmount.toLocaleString()}</div>
@@ -200,6 +232,20 @@ export const AdminOrders = () => {
                   <div className="mt-2 text-xs text-gray-600 break-words">
                     {o.items.map((i: any) => `${i.productSku}×${i.qty}`).join(', ')}
                     {o.paymentRef && <div className="text-[10px] text-gray-400 mt-0.5">Ref: {o.paymentRef}</div>}
+                    {o.activation?.deviceId && (
+                      <div className="mt-1 text-[10px]">
+                        <span className="text-gray-500">Device:</span>{' '}
+                        <span className="font-mono text-gray-700">{o.activation.deviceId}</span>
+                        {o.activation.mode && <span className="text-gray-400"> · {o.activation.mode}</span>}
+                        {o.activationDevice ? (
+                          <span className={o.activationDevice.activated ? 'text-green-600' : 'text-amber-600'}>
+                            {' '}· {o.activationDevice.activated ? 'Activated' : 'Pending'}
+                          </span>
+                        ) : (
+                          <span className="text-gray-400"> · Not registered</span>
+                        )}
+                      </div>
+                    )}
                   </div>
                   <div className="mt-3 flex gap-2">
                     {o.status === 'pending' && (
@@ -236,6 +282,15 @@ export const AdminOrders = () => {
               Order <span className="font-mono">{confirmTarget.orderNo}</span> — ₹{confirmTarget.totalAmount.toLocaleString()}
               <br />Buyer: {confirmTarget.buyer?.businessName || confirmTarget.buyer?.email}
             </p>
+            {confirmTarget.activation?.deviceId && (
+              <div className="mb-4 rounded-lg bg-cyan-50 border border-cyan-200 p-3 text-xs text-cyan-800">
+                <QrCode className="w-4 h-4 inline mr-1" />
+                <span className="font-medium">QR Activation:</span>{' '}
+                device <span className="font-mono">{confirmTarget.activation.deviceId}</span>
+                {confirmTarget.activation.mode ? ` · mode ${confirmTarget.activation.mode}` : ''}
+                <br />Confirming will activate this TV automatically with the generated license.
+              </div>
+            )}
             <Input label="Transaction Reference (optional)" value={txnRef} onChange={(e) => setTxnRef(e.target.value)} />
             <p className="text-xs text-gray-400 mt-2">Confirming generates license keys for all items in this order.</p>
             <div className="flex justify-end gap-2 mt-4">

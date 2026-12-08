@@ -37,11 +37,22 @@ Items intentionally deferred from the dynamic licensing implementation (2026-12-
 
 ## 3. License Key Entry in APK — NOT NEEDED (removed from scope)
 
-**Decision:** Devices are activated by admin/dealer manually in CMS (`activated: true`). The license system works at the **quota level** — purchased licenses increase the dealer's effective device limit per mode. No per-device key entry required.
+**Decision:** Devices are activated by admin/dealer manually in CMS (`activated: true`) or via the **self-serve QR flow** (implemented 2026-12-07 — see below). The license system works at the **quota level** — purchased licenses increase the dealer's effective device limit per mode. No per-device key entry required.
 
 **How it works today:**
 - Dealer buys N cloud licenses → `effectiveLimit = free modeLimits + purchased` → dealer can activate N more cloud devices
 - `POST /api/devices/:id/license` exists for optional per-device binding (expiry tracking), but is **not required** for activation
 - Device expiry is controlled by `expiryPlan`/`graceDays` on the device itself, independent of license keys
+
+**Self-serve QR activation (IMPLEMENTED 2026-12-07):**
+- TV lock screen shows a QR → `{FRONTEND_URL}/activate?d=<deviceId>`
+- Public `/activate` page (no auth): customer fills device/customer details,
+  picks mode (usb/lan/lan-lifetime — cloud excluded) + plan, submits a
+  **pending order** (`Order.activation` metadata, buyer = auto-created
+  `user` account keyed by mobile)
+- Admin confirms in Orders → `confirmOrder` → `activateOrderDevice`
+  upserts the Device + claims the license → TV activates on next heartbeat
+- Still manual payment — same confirm gate as dealer orders. Online
+  payment gateway (section 1) would auto-confirm these too.
 
 **If per-device license binding is ever needed:** Add a "License Key" field in the CMS device edit form (AdminDeviceEdit/DealerDevices) — not in the APK. The APK never sees license keys.

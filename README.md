@@ -12,6 +12,12 @@ Account roles: **admin** (full control), **dealer** (sub-admin: provisions
 devices/customers, buys licenses), **user** (own CMS), **sub-user**
 (scoped access under a user).
 
+Self-serve activation: an unactivated TV shows a QR code on its lock screen;
+scanning it opens the public `/activate` page where the customer submits
+device + plan details. The resulting order appears in Admin → Orders, and
+confirming it auto-activates the TV (license generated + bound, device
+upserted). See `API.md` → "Public self-serve activation".
+
 ## Components
 
 | Component | Path | Stack |

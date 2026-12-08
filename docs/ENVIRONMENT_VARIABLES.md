@@ -17,7 +17,7 @@ AWS Secrets Manager / Parameter Store in production. **Never commit `.env`.**
 |---|---|---|
 | `PORT` | `3000` | HTTP port |
 | `NODE_ENV` | `development` | `production` enables JWT_SECRET check + rate limiting |
-| `FRONTEND_URL` | `http://localhost:5173` | Added to CORS allowlist (in addition to built-in dev origins) |
+| `FRONTEND_URL` | `http://localhost:5173` | Added to CORS allowlist (in addition to built-in dev origins); also the base URL encoded in TV activation QR codes (`/activate?d=<deviceId>`) |
 | `CORS_ORIGINS` | — | Comma-separated extra CORS origins (e.g. `https://cms.example.com,https://admin.example.com`) |
 | `SERVER_URL` | `http://localhost:3000` | Public backend URL (used in generated links) |
 | `RATE_LIMIT_WINDOW_MS` | `900000` (15 min) | Rate-limit window |

@@ -6,6 +6,10 @@ Status: **IMPLEMENTED** (2026-12-04) — kept as design reference.
 `LAN-LIFETIME` product (mode `lan`, one-time, `validityDays: 0`) was added.
 See `CHANGELOG.md` for as-built details (incl. license renewal
 `POST /devices/:id/license/renew`).
+**Update 2026-12-07 (2):** the "future-ready" QR self-serve flow (§0) is now
+IMPLEMENTED — TV lock-screen QR → public `/activate` page → pending order →
+admin confirm auto-activates the device (`Order.activation` +
+`activateOrderDevice` in `order.service.ts`, `/api/public/activate/*`).
 Date: 2026-12-03
 
 ---

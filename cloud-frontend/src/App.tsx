@@ -37,6 +37,7 @@ import { DealerSubUsers } from './pages/dealer/DealerSubUsers';
 import { DealerSettings } from './pages/dealer/DealerSettings';
 import { USER_AREAS, getUserArea, areaHomePath, areaBasePath, type UserArea } from './utils/userArea';
 import { SessionTimeout } from './components/SessionTimeout';
+import { ActivateDevice } from './pages/ActivateDevice';
 
 // User-area route table — rendered once per account-area prefix
 // (/user, /duser, /sub-user, /dsub-user) so every account type has its
@@ -134,6 +135,8 @@ function App() {
     <Router>
       <SessionTimeout />
       <Routes>
+        {/* Public self-serve activation — QR on the TV lock screen lands here */}
+        <Route path="/activate" element={<ActivateDevice />} />
         <Route path="/login" element={<Login />} />
         
         {/* Admin Routes */}

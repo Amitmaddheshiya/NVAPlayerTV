@@ -5,6 +5,7 @@ import Product from '../models/Product';
 import Order from '../models/Order';
 import License from '../models/License';
 import User from '../models/User';
+import Device from '../models/Device';
 import AuditLog from '../models/AuditLog';
 import GlobalConfig from '../models/GlobalConfig';
 import { confirmOrder, refundOrder } from '../services/order.service';
@@ -267,9 +268,22 @@ export const getOrders = async (req: AuthRequest, res: Response): Promise<void> 
     ]);
     // Populate buyer emails for display.
     const allBuyerIds = [...new Set(orders.map((o: any) => String(o.buyerId)))];
-    const buyers = await User.find({ _id: { $in: allBuyerIds } }).select('email businessName role').lean();
+    const buyers = await User.find({ _id: { $in: allBuyerIds } }).select('email businessName role phone').lean();
     const buyerMap = new Map(buyers.map((b: any) => [String(b._id), b]));
-    const enriched = orders.map((o: any) => ({ ...o, buyer: buyerMap.get(String(o.buyerId)) || null }));
+    // QR-activation orders: attach the live device record so admin sees
+    // whether the target TV is registered/activated without opening Devices.
+    const actDeviceIds = [...new Set(
+      orders.map((o: any) => String(o.activation?.deviceId || '')).filter(Boolean)
+    )];
+    const actDevices = actDeviceIds.length
+      ? await Device.find({ deviceId: { $in: actDeviceIds } }).select('deviceId name mode activated deactivatedReason').lean()
+      : [];
+    const deviceMap = new Map(actDevices.map((d: any) => [String(d.deviceId), d]));
+    const enriched = orders.map((o: any) => ({
+      ...o,
+      buyer: buyerMap.get(String(o.buyerId)) || null,
+      activationDevice: o.activation?.deviceId ? (deviceMap.get(String(o.activation.deviceId)) || null) : null,
+    }));
     res.json({ orders: enriched, total, page: parseInt(String(page), 10) || 1, totalPages: Math.ceil(total / lim) });
   } catch (error) {
     console.error('Get orders error:', error);
@@ -294,7 +308,7 @@ export const confirmOrderPayment = async (req: AuthRequest, res: Response): Prom
       ipAddress: req.ip,
       userAgent: req.get('user-agent'),
     });
-    res.json({ success: true, order: result.order, ...(result.licenseWarning ? { licenseWarning: result.licenseWarning } : {}) });
+    res.json({ success: true, order: result.order, ...(result.licenseWarning ? { licenseWarning: result.licenseWarning } : {}), ...(result.activation ? { activation: result.activation } : {}) });
   } catch (error) {
     console.error('Confirm order error:', error);
     res.status(500).json({ error: 'Failed to confirm order' });

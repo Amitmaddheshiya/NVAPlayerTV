@@ -155,14 +155,28 @@ no expiry/mode/grace changes, no expired-device reactivation.
 |---|---|---|
 | GET/POST/PUT/DELETE | `/products[/:id]` | Product catalog CRUD (sku, mode, price, discounts, grace, validity) |
 | GET/PUT | `/tier-thresholds` | Dealer tier license-count thresholds |
-| GET | `/orders` | All orders |
-| POST | `/orders/:id/confirm` | Confirm payment → auto-generate licenses |
-| POST | `/orders/:id/refund` | Refund order → revoke its licenses |
+| GET | `/orders` | All orders (QR-activation orders include `activation` metadata + live `activationDevice` status + buyer phone) |
+| POST | `/orders/:id/confirm` | Confirm payment → auto-generate licenses; QR-activation orders also upsert + activate the target device (`activation` in response) |
+| POST | `/orders/:id/refund` | Refund order → revoke its licenses (bound devices deactivated) |
 | DELETE | `/orders/:id` | Delete order record |
 | GET | `/dealers/:id/entitlements` | Dealer effective limits |
 | POST | `/dealers/:id/grant` | Grant free mode limit |
 | PATCH | `/dealers/:id/mode-limits` | Set dealer free mode limits |
 | GET/DELETE | `/licenses` | List / bulk-delete licenses |
+
+### Public self-serve activation — `/api/public/activate` (no auth)
+
+QR code on the TV activation lock screen (`GET /api/public/activate/qr.png?d=<deviceId>`)
+encodes `{FRONTEND_URL}/activate?d=<deviceId>` — the public CMS page where a
+customer fills the activation form. Nothing activates until an admin confirms
+the resulting order.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/products` | Sellable usb/lan products with MRP + `isLifetime` flag (cloud/adminOnly excluded) |
+| GET | `/device/:id` | Device registration status (`exists`, `activated`, `mode`, `name`) |
+| GET | `/qr.png?d=<deviceId>` | QR PNG encoding the `/activate` URL (shown on the TV lock screen) |
+| POST | `/` | Create pending activation order. Body: `deviceId`, `deviceName`, `businessName`, `mobile` (10-digit), `location`, `mode` (`usb`\|`lan`), `productSku`. Finds/creates a `user` account by mobile, stores `Order.activation` metadata. 409 if device already activated or a pending order exists for it |
 
 ### Audit — `/api/audit-logs`
 | Method | Path | Auth | Description |

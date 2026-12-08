@@ -1,9 +1,10 @@
 import mongoose from 'mongoose';
 import Order, { IOrder } from '../models/Order';
 import License from '../models/License';
+import Device from '../models/Device';
 import AuditLog from '../models/AuditLog';
 import { getPriceQuote } from './pricing.service';
-import { generateLicensesForOrder, revokeOrderLicenses } from './license.service';
+import { generateLicensesForOrder, revokeOrderLicenses, claimLicense } from './license.service';
 import { invalidateDealerQuota } from '../utils/dealerModeQuota';
 
 let orderSeq = 0;
@@ -27,6 +28,16 @@ export interface CreateOrderInput {
   buyerRole: 'dealer' | 'user' | 'admin';
   items: { sku: string; qty: number }[];
   paymentRef?: string;
+  /** Self-serve QR activation metadata — when present, confirming the order
+   *  also upserts + activates the target device with the generated license. */
+  activation?: {
+    deviceId: string;
+    deviceName?: string;
+    businessName?: string;
+    mobile?: string;
+    location?: string;
+    mode: string;
+  };
 }
 
 /** Hard caps — a single order can never mint an unbounded number of licenses. */
@@ -71,6 +82,16 @@ export async function createOrder(input: CreateOrderInput): Promise<{ order?: IO
         currency: 'INR',
         status: 'pending',
         paymentRef: input.paymentRef ? String(input.paymentRef).trim().slice(0, 120) : undefined,
+        activation: input.activation
+          ? {
+              deviceId: String(input.activation.deviceId).trim(),
+              deviceName: input.activation.deviceName ? String(input.activation.deviceName).trim().slice(0, 120) : undefined,
+              businessName: input.activation.businessName ? String(input.activation.businessName).trim().slice(0, 160) : undefined,
+              mobile: input.activation.mobile ? String(input.activation.mobile).trim().slice(0, 20) : undefined,
+              location: input.activation.location ? String(input.activation.location).trim().slice(0, 160) : undefined,
+              mode: String(input.activation.mode).trim(),
+            }
+          : undefined,
         createdBy: input.buyerId,
       });
     } catch (err: any) {
@@ -104,8 +125,72 @@ async function verifyOrderLicenses(order: IOrder): Promise<string | null> {
   return msg;
 }
 
+/**
+ * Self-serve QR activation: after an activation order is paid, upsert the
+ * target device and claim the order's license onto it — the TV activates on
+ * its next heartbeat/activation poll with no manual CMS step.
+ * Idempotent: re-confirm skips when the device already holds this license.
+ * Failures never break the confirm — they surface as activationError.
+ */
+async function activateOrderDevice(order: IOrder): Promise<{ activated: boolean; deviceId?: string; error?: string }> {
+  const act = (order as any).activation;
+  if (!act?.deviceId) return { activated: false };
+  const deviceId = String(act.deviceId).trim();
+  if (!deviceId) return { activated: false };
+
+  try {
+    const sku = String(order.items?.[0]?.productSku || '');
+    // Prefer an unused license from this order; fall back to the already
+    // active one (idempotent re-confirm path).
+    let license = await License.findOne({ orderId: order._id, productSku: sku, status: 'unused' }).sort({ createdAt: 1 });
+    if (!license) {
+      license = await License.findOne({ orderId: order._id, productSku: sku, status: 'active' }).sort({ createdAt: 1 });
+    }
+    if (!license) return { activated: false, deviceId, error: 'No license found for this order' };
+
+    const mode = String(act.mode || 'usb');
+    let device = await Device.findOne({ deviceId });
+    if (!device) {
+      device = await Device.create({
+        deviceId,
+        name: String(act.deviceName || act.businessName || deviceId).trim().slice(0, 120),
+        mode: ['lan', 'cloud', 'usb', 'adminOnly'].includes(mode) ? mode : 'usb',
+        assignedUserId: order.buyerId,
+        createdBy: order.buyerId,
+        contactName: act.businessName ? String(act.businessName).trim().slice(0, 160) : undefined,
+        mobileNo: act.mobile ? String(act.mobile).trim().slice(0, 20) : undefined,
+        location: act.location ? String(act.location).trim().slice(0, 160) : undefined,
+        activated: false,
+      });
+    } else {
+      // Keep customer details fresh; mode follows what was paid for.
+      device.name = String(act.deviceName || act.businessName || device.name || deviceId).trim().slice(0, 120);
+      if (['lan', 'cloud', 'usb', 'adminOnly'].includes(mode)) device.mode = mode as any;
+      if (!device.assignedUserId) device.assignedUserId = order.buyerId;
+      if (act.businessName) device.contactName = String(act.businessName).trim().slice(0, 160);
+      if (act.mobile) device.mobileNo = String(act.mobile).trim().slice(0, 20);
+      if (act.location) device.location = String(act.location).trim().slice(0, 160);
+      await device.save();
+    }
+
+    if (license.status === 'active' && String(license.boundDeviceId) === String(device._id)) {
+      return { activated: true, deviceId }; // already claimed — idempotent
+    }
+    if (license.status === 'active') {
+      return { activated: false, deviceId, error: 'License already bound to another device' };
+    }
+
+    const claim = await claimLicense(license.licenseKey, device);
+    if (!claim.ok) return { activated: false, deviceId, error: claim.error };
+    return { activated: true, deviceId };
+  } catch (err: any) {
+    console.error(`[order-activate] Order ${(order as any).orderNo} device ${deviceId}:`, err?.message || err);
+    return { activated: false, deviceId, error: err?.message || 'Activation failed' };
+  }
+}
+
 /** Admin confirms payment → order paid + licenses generated. */
-export async function confirmOrder(orderId: string, adminId: string, transactionRef?: string): Promise<{ ok: boolean; error?: string; order?: IOrder; licenseWarning?: string }> {
+export async function confirmOrder(orderId: string, adminId: string, transactionRef?: string): Promise<{ ok: boolean; error?: string; order?: IOrder; licenseWarning?: string; activation?: { activated: boolean; deviceId?: string; error?: string } }> {
   const order = await Order.findById(orderId);
   if (!order) return { ok: false, error: 'Order not found' };
   if (order.status === 'paid') {
@@ -115,7 +200,8 @@ export async function confirmOrder(orderId: string, adminId: string, transaction
     await generateLicensesForOrder(order);
     await invalidateDealerQuota();
     const licenseWarning = await verifyOrderLicenses(order);
-    return { ok: true, order, licenseWarning: licenseWarning || undefined };
+    const activation = await activateOrderDevice(order);
+    return { ok: true, order, licenseWarning: licenseWarning || undefined, activation };
   }
   if (order.status !== 'pending') return { ok: false, error: `Order is already ${order.status}` };
 
@@ -128,7 +214,8 @@ export async function confirmOrder(orderId: string, adminId: string, transaction
   await generateLicensesForOrder(order);
   await invalidateDealerQuota();
   const licenseWarning = await verifyOrderLicenses(order);
-  return { ok: true, order, licenseWarning: licenseWarning || undefined };
+  const activation = await activateOrderDevice(order);
+  return { ok: true, order, licenseWarning: licenseWarning || undefined, activation };
 }
 
 /** Admin refunds a paid order → licenses revoked → bound devices deactivated. */

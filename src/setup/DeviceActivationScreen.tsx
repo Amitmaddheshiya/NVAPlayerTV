@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from "react";
-import { View, Text, StyleSheet, Dimensions } from "react-native";
+import { View, Text, StyleSheet, Dimensions, Image, ScrollView } from "react-native";
 import { NativeModules } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { DEFAULT_TEST_CLOUD_API_URL } from "../services/cloudRuntimeConfig";
 
 const DEVICE_ACTIVATED_KEY = "@device_activated";
 
 const { width, height } = Dimensions.get("window");
+const isLandscape = width > height;
 const isSmallScreen = Math.min(width, height) < 720;
+// QR stays scannable from a few feet but no longer dominates the card.
+const QR_SIZE = isLandscape ? 140 : isSmallScreen ? 130 : 150;
 
 interface LockCopy {
   icon: string;
@@ -81,34 +85,53 @@ export default function DeviceActivationScreen({ reason }: { reason?: string | n
   }, []);
 
   return (
-    <View style={styles.container}>
-      <View style={styles.card}>
-        <View style={styles.iconContainer}>
-          <Text style={styles.icon}>{copy.icon}</Text>
-        </View>
-        <Text style={styles.title}>{copy.title}</Text>
-        <Text style={styles.message}>{copy.message}</Text>
+    <ScrollView style={styles.container} contentContainerStyle={styles.containerInner}>
+      <View style={[styles.card, isLandscape && styles.cardLandscape]}>
+        {/* Left/top: lock reason + device id + support contact */}
+        <View style={[styles.infoSection, isLandscape && styles.infoSectionLandscape]}>
+          <View style={styles.iconContainer}>
+            <Text style={styles.icon}>{copy.icon}</Text>
+          </View>
+          <Text style={styles.title}>{copy.title}</Text>
+          <Text style={styles.message}>{copy.message}</Text>
 
-        <View style={styles.deviceIdBox}>
-          <Text style={styles.deviceIdLabel}>Device ID</Text>
-          <Text style={styles.deviceIdValue}>{deviceId}</Text>
-        </View>
+          <View style={styles.deviceIdBox}>
+            <Text style={styles.deviceIdLabel}>Device ID</Text>
+            <Text style={styles.deviceIdValue}>{deviceId}</Text>
+          </View>
 
-        <View style={styles.contactBox}>
-          <Text style={styles.contactTitle}>Contact Support</Text>
-          <Text style={styles.contactItem}>
-            <Text style={styles.contactLabel}>Phone:</Text> +91 92278 96944
+          <View style={styles.contactBox}>
+            <Text style={styles.contactTitle}>Contact Support</Text>
+            <Text style={styles.contactItem}>
+              <Text style={styles.contactLabel}>Phone:</Text> +91 92278 96944
+            </Text>
+            <Text style={styles.contactItem}>
+              <Text style={styles.contactLabel}>Email:</Text> nextviewsignage@mail.com
+            </Text>
+          </View>
+
+          <Text style={styles.note}>
+            Note: Once activated, this screen will not appear again.
           </Text>
-          <Text style={styles.contactItem}>
-            <Text style={styles.contactLabel}>Email:</Text> nextviewsignage@mail.com
-          </Text>
         </View>
 
-        <Text style={styles.note}>
-          Note: Once activated, this screen will not appear again.
-        </Text>
+        {/* Right/bottom: self-serve activation QR — scans to the CMS
+            /activate page where the customer fills the form; admin
+            confirm activates this TV. Hidden until the ID is known. */}
+        {deviceId !== "Loading..." && deviceId !== "Unknown" && (
+          <View style={[styles.qrSection, isLandscape && styles.qrSectionLandscape]}>
+            <Image
+              source={{
+                uri: `${DEFAULT_TEST_CLOUD_API_URL.replace(/\/+$/, "")}/api/public/activate/qr.png?d=${encodeURIComponent(deviceId)}`,
+              }}
+              style={[styles.qrImage, { width: QR_SIZE, height: QR_SIZE }]}
+              resizeMode="contain"
+            />
+            <Text style={styles.qrHint}>Scan with your phone to activate this TV</Text>
+          </View>
+        )}
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
@@ -133,19 +156,59 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: "#0b111a",
+  },
+  containerInner: {
+    flexGrow: 1,
     justifyContent: "center",
     alignItems: "center",
     padding: 24,
   },
   card: {
     width: "100%",
-    maxWidth: isSmallScreen ? 500 : 600,
+    maxWidth: isLandscape ? 980 : isSmallScreen ? 500 : 600,
+    maxHeight: isLandscape ? "92%" : undefined,
     backgroundColor: "#14202d",
     borderRadius: isSmallScreen ? 16 : 20,
-    padding: isSmallScreen ? 24 : 32,
+    padding: isLandscape ? 28 : isSmallScreen ? 24 : 32,
     borderWidth: 1,
     borderColor: "rgba(120, 190, 231, 0.25)",
     alignItems: "center",
+  },
+  // Landscape (TV): info left, QR right — uses the wide screen instead of
+  // stacking everything into a tall narrow column.
+  cardLandscape: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 32,
+  },
+  infoSection: {
+    alignItems: "center",
+    width: "100%",
+  },
+  infoSectionLandscape: {
+    flex: 1,
+    maxWidth: 560,
+    alignItems: "flex-start",
+  },
+  qrSection: {
+    alignItems: "center",
+    marginTop: 18,
+    marginBottom: 4,
+  },
+  qrSectionLandscape: {
+    marginTop: 0,
+    alignSelf: "center",
+  },
+  qrImage: {
+    borderRadius: 12,
+    backgroundColor: "#ffffff",
+  },
+  qrHint: {
+    marginTop: 8,
+    fontSize: 13,
+    color: "#6b7280",
+    textAlign: "center",
   },
   iconContainer: {
     marginBottom: 20,
@@ -157,13 +220,13 @@ const styles = StyleSheet.create({
     color: "#ffffff",
     fontSize: isSmallScreen ? 22 : 28,
     fontWeight: "bold",
-    textAlign: "center",
+    textAlign: isLandscape ? "left" : "center",
     marginBottom: 12,
   },
   message: {
     color: "rgba(225, 239, 250, 0.85)",
     fontSize: isSmallScreen ? 13 : 15,
-    textAlign: "center",
+    textAlign: isLandscape ? "left" : "center",
     lineHeight: isSmallScreen ? 19 : 22,
     marginBottom: 20,
   },
@@ -173,7 +236,7 @@ const styles = StyleSheet.create({
     borderRadius: isSmallScreen ? 10 : 12,
     padding: isSmallScreen ? 16 : 20,
     marginBottom: 24,
-    alignItems: "center",
+    alignItems: isLandscape ? "flex-start" : "center",
   },
   deviceIdLabel: {
     color: "#73c6ff",
@@ -201,13 +264,13 @@ const styles = StyleSheet.create({
     fontSize: isSmallScreen ? 14 : 16,
     fontWeight: "bold",
     marginBottom: 12,
-    textAlign: "center",
+    textAlign: isLandscape ? "left" : "center",
   },
   contactItem: {
     color: "rgba(225, 239, 250, 0.9)",
     fontSize: isSmallScreen ? 13 : 15,
     marginBottom: 8,
-    textAlign: "center",
+    textAlign: isLandscape ? "left" : "center",
   },
   contactLabel: {
     fontWeight: "bold",
@@ -216,7 +279,7 @@ const styles = StyleSheet.create({
   note: {
     color: "rgba(225, 239, 250, 0.6)",
     fontSize: isSmallScreen ? 11 : 12,
-    textAlign: "center",
+    textAlign: isLandscape ? "left" : "center",
     fontStyle: "italic",
   },
 });

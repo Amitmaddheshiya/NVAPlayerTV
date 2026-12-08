@@ -37,6 +37,16 @@ export interface IOrder extends Document {
    *  behalf of a dealer so every license grant has an auditable order. */
   isAdminGrant: boolean;
   grantNote?: string;
+  /** Self-serve QR activation request (POST /api/public/activate). When
+   *  present, confirming the order also upserts + activates the device. */
+  activation?: {
+    deviceId: string;
+    deviceName?: string;
+    businessName?: string;
+    mobile?: string;
+    location?: string;
+    mode: string;
+  };
   createdBy: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -73,6 +83,14 @@ const OrderSchema = new Schema<IOrder>(
     refundedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     isAdminGrant: { type: Boolean, default: false },
     grantNote: { type: String, trim: true },
+    activation: {
+      deviceId: { type: String, trim: true },
+      deviceName: { type: String, trim: true },
+      businessName: { type: String, trim: true },
+      mobile: { type: String, trim: true },
+      location: { type: String, trim: true },
+      mode: { type: String, trim: true },
+    },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   },
   { timestamps: true }
