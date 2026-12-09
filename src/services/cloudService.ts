@@ -365,7 +365,7 @@ class CloudService {
     this.sendHeartbeat();
     this.heartbeatInterval = setInterval(() => {
       this.sendHeartbeat();
-    }, 180000); // 3 min — status sync only; config/emergency arrive via socket instantly.
+    }, 420000); // 7 min — status sync only; config/emergency arrive via socket instantly.
   }
 
   /** Stable 0-99 bucket for a device id — used for staged APK rollouts. */

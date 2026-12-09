@@ -1,10 +1,12 @@
 import mongoose from 'mongoose';
 import Order, { IOrder } from '../models/Order';
 import License from '../models/License';
+import Product from '../models/Product';
 import Device from '../models/Device';
 import AuditLog from '../models/AuditLog';
-import { getPriceQuote } from './pricing.service';
-import { generateLicensesForOrder, revokeOrderLicenses, claimLicense } from './license.service';
+import { getPriceQuote, refreshDealerTier } from './pricing.service';
+import { generateLicensesForOrder, claimLicense } from './license.service';
+import GlobalConfig from '../models/GlobalConfig';
 import { invalidateDealerQuota } from '../utils/dealerModeQuota';
 
 let orderSeq = 0;
@@ -218,20 +220,186 @@ export async function confirmOrder(orderId: string, adminId: string, transaction
   return { ok: true, order, licenseWarning: licenseWarning || undefined, activation };
 }
 
-/** Admin refunds a paid order → licenses revoked → bound devices deactivated. */
-export async function refundOrder(orderId: string, adminId: string, reason: string): Promise<{ ok: boolean; error?: string; revoked?: number }> {
+/** Refunds are only allowed within this many days of payment confirmation. */
+export const REFUND_WINDOW_DAYS = 7;
+/** Hard cap on licenses refundable in one request. */
+export const MAX_REFUND_LICENSES = 500;
+
+const refundDeductionPct = async (): Promise<number> => {
+  const cfg: any = await (GlobalConfig as any).getConfig();
+  const pct = Number(cfg?.refundDeductionPct);
+  if (!Number.isFinite(pct)) return 30;
+  return Math.min(100, Math.max(0, pct));
+};
+
+/** Per-license refund = stored purchase price minus the configured deduction. */
+const licenseRefundAmount = (pricePaid: number, deductionPct: number): number =>
+  Math.round(Number(pricePaid || 0) * (1 - deductionPct / 100));
+
+/**
+ * Refund preview for the admin refund page: every license on the order with
+ * its status, purchase price and computed refund price, plus the order-level
+ * refund-window state. Amounts are computed server-side — the client never
+ * sends money figures.
+ */
+export async function getRefundPreview(orderId: string): Promise<{ ok: boolean; error?: string; preview?: any }> {
+  const order = await Order.findById(orderId).lean();
+  if (!order) return { ok: false, error: 'Order not found' };
+
+  const deductionPct = await refundDeductionPct();
+  const licenses = await License.find({ orderId: order._id })
+    .select('licenseKey productSku status pricePaid tierAtPurchase licenseSource createdAt boundDeviceId')
+    .sort({ createdAt: 1 })
+    .lean();
+
+  const skus = [...new Set(licenses.map((l: any) => String(l.productSku)))];
+  const products = await Product.find({ sku: { $in: skus } }).select('sku name mode').lean();
+  const productBySku = new Map(products.map((p: any) => [String(p.sku), p]));
+
+  const now = new Date();
+  const paidAt = order.paidAt ? new Date(order.paidAt) : null;
+  const windowEndsAt = paidAt ? new Date(paidAt.getTime() + REFUND_WINDOW_DAYS * 24 * 60 * 60 * 1000) : null;
+  const windowOpen = !!paidAt && now <= windowEndsAt!;
+
+  const items = licenses.map((l: any) => {
+    const product: any = productBySku.get(String(l.productSku));
+    const refundable = l.status === 'unused' && l.licenseSource === 'purchased';
+    const refundAmount = refundable ? licenseRefundAmount(l.pricePaid, deductionPct) : 0;
+    return {
+      licenseId: String(l._id),
+      licenseKey: l.licenseKey,
+      sku: l.productSku,
+      productName: product?.name || l.productSku,
+      mode: product?.mode || '',
+      status: l.status,
+      licenseSource: l.licenseSource || 'purchased',
+      pricePaid: Number(l.pricePaid || 0),
+      tierAtPurchase: l.tierAtPurchase || null,
+      refundAmount,
+      refundable,
+      createdAt: l.createdAt,
+      boundDeviceId: l.boundDeviceId ? String(l.boundDeviceId) : null,
+    };
+  });
+
+  const refundableCount = items.filter((i) => i.refundable).length;
+  const totalRefund = items.reduce((sum, i) => sum + i.refundAmount, 0);
+
+  return {
+    ok: true,
+    preview: {
+      order: {
+        id: String(order._id),
+        orderNo: order.orderNo,
+        status: order.status,
+        totalAmount: order.totalAmount,
+        paidAt: order.paidAt || null,
+        refundWindowEndsAt: windowEndsAt,
+        refundWindowOpen: windowOpen,
+        refundedAmount: Number((order as any).refundedAmount || 0),
+        refunds: (order as any).refunds || [],
+        buyerId: String(order.buyerId),
+      },
+      deductionPct,
+      licenses: items,
+      refundableCount,
+      totalRefund,
+    },
+  };
+}
+
+/**
+ * Refund admin-selected UNUSED licenses of a paid order. Only licenses the
+ * admin picked are revoked — active/used licenses and their devices are
+ * never touched. The refund amount is computed here from each license's
+ * stored pricePaid minus the CURRENT GlobalConfig deduction %, so the
+ * client can never influence the payout.
+ */
+export async function refundSelectedLicenses(
+  orderId: string,
+  licenseIds: string[],
+  adminId: string,
+  reason: string
+): Promise<{ ok: boolean; error?: string; amount?: number; refundedCount?: number; orderStatus?: string }> {
+  if (!Array.isArray(licenseIds) || !licenseIds.length) {
+    return { ok: false, error: 'Select at least one license to refund' };
+  }
+  if (licenseIds.length > MAX_REFUND_LICENSES) {
+    return { ok: false, error: `Maximum ${MAX_REFUND_LICENSES} licenses per refund` };
+  }
+  const ids = [...new Set(licenseIds.map((id) => String(id).trim()).filter(Boolean))];
+  if (!ids.length || ids.some((id) => !mongoose.Types.ObjectId.isValid(id))) {
+    return { ok: false, error: 'Invalid license selection' };
+  }
+
   const order = await Order.findById(orderId);
   if (!order) return { ok: false, error: 'Order not found' };
   if (order.status !== 'paid') return { ok: false, error: 'Only paid orders can be refunded' };
 
-  const revoked = await revokeOrderLicenses(order._id, reason || 'refund');
-  order.status = 'refunded';
-  order.refundedAt = new Date();
-  order.refundedBy = new mongoose.Types.ObjectId(adminId);
-  order.refundReason = String(reason || '').trim().slice(0, 300) || undefined;
+  const paidAt = order.paidAt ? new Date(order.paidAt) : null;
+  if (!paidAt || Date.now() > paidAt.getTime() + REFUND_WINDOW_DAYS * 24 * 60 * 60 * 1000) {
+    return { ok: false, error: `Refund window closed — orders can only be refunded within ${REFUND_WINDOW_DAYS} days of payment` };
+  }
+
+  const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id));
+  const licenses = await License.find({ _id: { $in: objectIds }, orderId: order._id })
+    .select('_id status licenseSource pricePaid ownerId');
+  if (licenses.length !== ids.length) {
+    return { ok: false, error: 'One or more selected licenses do not belong to this order' };
+  }
+
+  // Only UNUSED purchased licenses are refundable. Active licenses are in
+  // use on devices; comp/grant licenses were never paid for.
+  const blocked = licenses.filter((l) => l.status !== 'unused' || l.licenseSource !== 'purchased');
+  if (blocked.length) {
+    return { ok: false, error: `${blocked.length} selected license(s) are not refundable (in use, expired, revoked, or not purchased)` };
+  }
+
+  const deductionPct = await refundDeductionPct();
+  const amount = licenses.reduce((sum, l) => sum + licenseRefundAmount(l.pricePaid, deductionPct), 0);
+
+  // Atomic flip — the status:'unused' guard means a concurrent claim or a
+  // second admin refund cannot double-revoke the same license.
+  const flipped = await License.updateMany(
+    { _id: { $in: objectIds }, status: 'unused' },
+    { $set: { status: 'revoked', revokedReason: `refund:${String(reason || 'admin').slice(0, 120)}` } }
+  );
+  if (flipped.modifiedCount !== licenses.length) {
+    return { ok: false, error: 'Some licenses changed state during refund — refresh and retry' };
+  }
+
+  const remainingRefundable = await License.countDocuments({
+    orderId: order._id,
+    status: 'unused',
+    licenseSource: 'purchased',
+  });
+
+  order.refunds = order.refunds || [];
+  order.refunds.push({
+    at: new Date(),
+    by: new mongoose.Types.ObjectId(adminId),
+    reason: String(reason || '').trim().slice(0, 300) || undefined,
+    licenseIds: objectIds,
+    licenseCount: licenses.length,
+    amount,
+    deductionPct,
+  });
+  order.refundedAmount = Number(order.refundedAmount || 0) + amount;
+  if (remainingRefundable === 0) {
+    order.status = 'refunded';
+    order.refundedAt = new Date();
+    order.refundedBy = new mongoose.Types.ObjectId(adminId);
+    order.refundReason = String(reason || '').trim().slice(0, 300) || undefined;
+  }
   await order.save();
+
+  const ownerIds = [...new Set(licenses.map((l) => String(l.ownerId)))];
+  for (const ownerId of ownerIds) {
+    await refreshDealerTier(ownerId).catch(() => undefined);
+  }
   await invalidateDealerQuota();
-  return { ok: true, revoked };
+
+  return { ok: true, amount, refundedCount: licenses.length, orderStatus: order.status };
 }
 
 /** Buyer cancels their own pending order. */

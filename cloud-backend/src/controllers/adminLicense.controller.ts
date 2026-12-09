@@ -7,8 +7,8 @@ import License from '../models/License';
 import User from '../models/User';
 import Device from '../models/Device';
 import AuditLog from '../models/AuditLog';
-import GlobalConfig from '../models/GlobalConfig';
-import { confirmOrder, refundOrder } from '../services/order.service';
+import GlobalConfig, { invalidateConfigCache } from '../models/GlobalConfig';
+import { confirmOrder, getRefundPreview, refundSelectedLicenses } from '../services/order.service';
 import { getDealerModeUsage, sanitizeModeLimits, getModeLimit, MODE_LIMIT_KEYS, invalidateDealerQuota } from '../utils/dealerModeQuota';
 import { DEVICE_MODES, DeviceMode, isDeviceMode } from '../utils/deviceMode';
 import { getDealerTier, getTierProgress, getTierThresholds, refreshDealerTier } from '../services/pricing.service';
@@ -185,20 +185,24 @@ export const deleteProduct = async (req: AuthRequest, res: Response): Promise<vo
 
 // ── Tier thresholds ──────────────────────────────────────────────────
 
-/** GET /admin/tier-thresholds — current silver/gold/platinum license-count thresholds. */
+/** GET /admin/tier-thresholds — current silver/gold/platinum license-count thresholds + refund deduction %. */
 export const getTierThresholdSettings = async (_req: AuthRequest, res: Response): Promise<void> => {
   try {
-    res.json({ thresholds: await getTierThresholds() });
+    const cfg: any = await (GlobalConfig as any).getConfig();
+    res.json({
+      thresholds: await getTierThresholds(),
+      refundDeductionPct: Math.min(100, Math.max(0, Number(cfg?.refundDeductionPct ?? 30) || 0)),
+    });
   } catch (error) {
     console.error('Get tier thresholds error:', error);
     res.status(500).json({ error: 'Failed to fetch tier thresholds' });
   }
 };
 
-/** PUT /admin/tier-thresholds — update silver/gold/platinum thresholds. */
+/** PUT /admin/tier-thresholds — update silver/gold/platinum thresholds and/or refund deduction %. */
 export const updateTierThresholdSettings = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { silver, gold, platinum } = req.body || {};
+    const { silver, gold, platinum, refundDeductionPct } = req.body || {};
     const clean = (v: unknown, fallback: number) => {
       const n = Math.trunc(Number(v));
       return Number.isFinite(n) && n >= 0 ? n : fallback;
@@ -217,21 +221,35 @@ export const updateTierThresholdSettings = async (req: AuthRequest, res: Respons
       });
       return;
     }
+    const setFields: any = { tierThresholds: next };
+    let nextDeduction: number | null = null;
+    if (refundDeductionPct !== undefined) {
+      const pct = Number(refundDeductionPct);
+      if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+        res.status(400).json({ error: 'Refund deduction must be between 0 and 100' });
+        return;
+      }
+      nextDeduction = Math.round(pct * 100) / 100;
+      setFields.refundDeductionPct = nextDeduction;
+    }
     await GlobalConfig.findOneAndUpdate(
       {},
-      { $set: { tierThresholds: next } },
+      { $set: setFields },
       { upsert: true, new: true }
     );
+    // findOneAndUpdate bypasses the getConfig() singleton cache — drop it so
+    // refundDeductionPct/tierThresholds readers see the new values at once.
+    invalidateConfigCache();
     await AuditLog.create({
       userId: req.userId,
       action: 'product_update',
       targetType: 'product',
       targetId: 'tier-thresholds',
-      details: { previous: current, next },
+      details: { previous: current, next, ...(nextDeduction !== null ? { refundDeductionPct: nextDeduction } : {}) },
       ipAddress: req.ip,
       userAgent: req.get('user-agent'),
     });
-    res.json({ thresholds: next });
+    res.json({ thresholds: next, ...(nextDeduction !== null ? { refundDeductionPct: nextDeduction } : {}) });
   } catch (error) {
     console.error('Update tier thresholds error:', error);
     res.status(500).json({ error: 'Failed to update tier thresholds' });
@@ -315,10 +333,29 @@ export const confirmOrderPayment = async (req: AuthRequest, res: Response): Prom
   }
 };
 
-export const refundOrderPayment = async (req: AuthRequest, res: Response): Promise<void> => {
+/** GET /admin/orders/:id/refund-preview — every license on the order with
+ *  per-license refund price (pricePaid − GlobalConfig deduction %). */
+export const getOrderRefundPreview = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { reason } = req.body || {};
-    const result = await refundOrder(req.params.id, req.userId!, String(reason || ''));
+    const result = await getRefundPreview(req.params.id);
+    if (!result.ok) {
+      res.status(404).json({ error: result.error });
+      return;
+    }
+    res.json(result.preview);
+  } catch (error) {
+    console.error('Refund preview error:', error);
+    res.status(500).json({ error: 'Failed to build refund preview' });
+  }
+};
+
+/** POST /admin/orders/:id/refund — revoke admin-selected UNUSED licenses.
+ *  Body: { licenseIds: string[], reason?: string }. Amount is computed
+ *  server-side; the client never sends money figures. */
+export const refundOrderLicenses = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const { licenseIds, reason } = req.body || {};
+    const result = await refundSelectedLicenses(req.params.id, licenseIds, req.userId!, String(reason || ''));
     if (!result.ok) {
       res.status(400).json({ error: result.error });
       return;
@@ -328,11 +365,17 @@ export const refundOrderPayment = async (req: AuthRequest, res: Response): Promi
       action: 'refund_order',
       targetType: 'order',
       targetId: req.params.id,
-      details: { reason, revokedLicenses: result.revoked },
+      details: {
+        reason,
+        licenseIds: Array.isArray(licenseIds) ? licenseIds.length : 0,
+        refundedCount: result.refundedCount,
+        amount: result.amount,
+        orderStatus: result.orderStatus,
+      },
       ipAddress: req.ip,
       userAgent: req.get('user-agent'),
     });
-    res.json({ success: true, revoked: result.revoked });
+    res.json({ success: true, amount: result.amount, refundedCount: result.refundedCount, orderStatus: result.orderStatus });
   } catch (error) {
     console.error('Refund order error:', error);
     res.status(500).json({ error: 'Failed to refund order' });

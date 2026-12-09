@@ -30,7 +30,7 @@ body {
   animation: discount-pop 0.35s ease-out;
 }
 
-/* ===== Brand lockup — 3D sunset orb + live write text ===== */
+/* ===== Brand lockup — 3D orb (flag + chakra fallback / uploaded logo) + live write text ===== */
 .brand-lockup {
   display: inline-flex;
   align-items: center;
@@ -49,8 +49,31 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(145deg, #fbbf24 0%, #f97316 50%, #ef4444 100%);
+  background: #ffffff;
   animation: brand-float 4s ease-in-out infinite;
+}
+
+/* Fallback orb — Indian flag rows + Ashoka Chakra (matches TV splash) */
+.brand-orb-flag {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.brand-orb-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 33.4%;
+}
+.brand-orb-row-saffron { top: 0; background: #ff9933; }
+.brand-orb-row-white { top: 33.3%; background: #ffffff; }
+.brand-orb-row-green { bottom: 0; background: #138808; }
+.brand-orb-chakra {
+  position: relative;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
 }
 
 /* Animated border ring — orange sweeps around once like the text writes,
@@ -67,7 +90,7 @@ body {
   border-radius: 50%;
   z-index: 4;
   pointer-events: none;
-  background: conic-gradient(#ef4444 0deg 120deg, #f8fafc 120deg 240deg, #3b82f6 240deg 360deg);
+  background: conic-gradient(#ff9933 0deg 120deg, #f8fafc 120deg 240deg, #138808 240deg 360deg);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 6px), #000 calc(100% - 5px));
   animation: brand-ring-spin 8s linear infinite;
@@ -95,20 +118,6 @@ body {
   font-weight: 900;
   color: #fff;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-}
-
-.brand-orb-glass {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  z-index: 3;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0) 30%),
-    radial-gradient(circle at 70% 82%, rgba(0, 0, 0, 0.22) 0%, rgba(0, 0, 0, 0) 55%);
-  box-shadow:
-    inset -4px -5px 10px rgba(0, 0, 0, 0.18),
-    inset 3px 4px 8px rgba(255, 255, 255, 0.45);
 }
 
 .brand-beam {

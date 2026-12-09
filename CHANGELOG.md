@@ -2,6 +2,100 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-09 (CMS apply → silent, no splash)
+
+- Embedded CMS (`EmbeddedCmsServer.java`) and LAN CMS (`server/routes/config.js`)
+  no longer restart the app after upload+save (`restartAfterUpload`). They now
+  emit `media-updated` instead, so config/media changes apply live — like
+  cloud mode — without the 5s boot splash. Explicit "Restart App" actions
+  still restart as before.
+
+## 2026-12-09 (Orb glass highlight removed)
+
+- Removed the white glass/reflection overlay from the orb in both the TV
+  splash (`SplashScreen.tsx`) and the CMS `BrandLogo` fallback — the
+  Indian-flag rows + Ashoka Chakra now render flat and clean.
+
+## 2026-12-09 (CMS brand orb → flag + chakra; heartbeat 7 min)
+
+- `BrandLogo` fallback orb (no uploaded logo) now shows the Indian-flag
+  design — saffron/white/green rows + navy Ashoka Chakra SVG — matching
+  the TV splash; spinning ring palette updated to flag colours. Uploaded
+  logos are unaffected.
+- APK heartbeat interval increased 3 min → **7 min** (`cloudService.ts`);
+  config/emergency still arrive instantly via socket.
+
+## 2026-12-09 (Splash orb → Indian flag + Ashoka Chakra)
+
+- `SplashScreen.tsx` orb rows changed from red/white/blue to Indian flag
+  colours (saffron `#ff9933` / white / green `#138808`); the spinning
+  segmented ring dots match the same palette. The centre brand letter is
+  replaced by a navy Ashoka Chakra (24 spokes + hub, drawn with plain
+  Views — no SVG dependency). Black background and arrow/text animation
+  unchanged. Chakra enlarged (0.36× orb) with thicker ring/spokes/hub so
+  all 24 spokes are clearly visible at TV distance.
+
+## 2026-12-09 (CMS "Made in India" badge)
+
+- New `MadeInIndia` component (simplified Ashoka Chakra SVG + text) shown
+  bottom-center on the login page and in the sidebar footer (desktop +
+  mobile menu) of Admin, Dealer and User layouts — covers admin, dealer,
+  user, sub-user, duser and dsub-user areas.
+
+## 2026-12-09 (TV splash background → black)
+
+- **APK boot splash** (`src/components/SplashScreen.tsx`) background changed
+  from white to black; brand lockup (orb + dotted arrow + "NVA Player" text)
+  unchanged.
+
+## 2026-12-09 (Cleanup: dead code, stale tier, config cache, logout)
+
+- **Dead code removed** — `revokeOrderLicenses()` deleted from
+  `license.service.ts` (no callers after the license-level refund refactor).
+- **`GET /dealer/products` slimmed** — dropped the unused `progress` query
+  (`getTierProgress` license count) and the misleading always-MRP
+  `unitPrice`/`discountPct`/`tier` fields; the buy page prices tiers
+  client-side from `mrp` + `tierDiscounts` + `thresholds`.
+- **Stored `User.tier` freshness** — `sweepExpiredLicenses()` now refreshes
+  each affected owner's tier after marking licenses expired (active→expired
+  drops the valid-license count; previously the stored tier drifted stale
+  until the next license mutation).
+- **GlobalConfig cache invalidation** — new `invalidateConfigCache()` called
+  after the `findOneAndUpdate` in `PUT /admin/tier-thresholds`, so
+  `refundDeductionPct`/threshold changes apply immediately instead of after
+  the 30s cache TTL.
+- **Logout consistency** — Admin/Dealer/User layouts now also clear the
+  `session` and `lastActivity` localStorage keys (previously only the idle
+  timeout did).
+- **API.md** — refund endpoints documented as license-level partial refunds.
+
+## 2026-12-09 (License-level refunds + order-qty tier pricing)
+
+- **Partial license refunds** — Orders → Refund now opens a dedicated page
+  (`/admin/orders/:id/refund`) listing every license on the order with its
+  status, purchase price and computed refund price. Admin selects which
+  UNUSED licenses to refund; active/in-use, expired, revoked and
+  comp/grant licenses are never refundable. Amount is computed
+  server-side from each license's stored `pricePaid` — the client never
+  sends money figures.
+- **Refund deduction setting** — new `GlobalConfig.refundDeductionPct`
+  (default 30%) editable on Admin → Products next to the tier thresholds;
+  the same value drives every refund calculation.
+- **7-day refund window** — refunds are only allowed within 7 days of
+  `paidAt`; older orders show "Refund window closed" and the API rejects.
+- **Order refund history** — `Order.refunds[]` + `refundedAmount` record
+  every partial refund; the order stays `paid` until every refundable
+  license is returned, then flips to `refunded`.
+- **Tier pricing fix** — dealer discount tier (silver/gold/platinum) is
+  now resolved from THIS order's quantity only; previously owned licenses
+  no longer count toward the discount. Buy page prices, tier badge and
+  "next tier" hint all mirror the same order-qty rule, so displayed price
+  always equals charged price.
+- **Expired license purge** — licenses in `expired` status for more than
+  7 days are hard-deleted by the hourly license sweep (renewal-chain
+  licenses referenced via `renewedFromLicenseId` are kept); per-owner
+  `license_delete` audit entries are written.
+
 ## 2026-12-08 (Mode panel cleanup + conditional device secret)
 
 - **"Mode Locked" box removed** — CMS-managed devices no longer see a

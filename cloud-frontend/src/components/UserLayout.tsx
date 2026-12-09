@@ -4,6 +4,7 @@ import { LayoutDashboard, Monitor, Layers, Library, Settings, LogOut, Menu, X, U
 import { authAPI, userAPI } from '../services/api';
 import { areaBasePath, getUserArea } from '../utils/userArea';
 import { BrandLogo } from './BrandLogo';
+import { MadeInIndia } from './MadeInIndia';
 import { ToastProvider } from './ui/Toast';
 import { AnnouncementBanner } from './AnnouncementBanner';
 
@@ -52,6 +53,8 @@ export const UserLayout = ({ children }: UserLayoutProps) => {
     authAPI.logout().catch(() => {});
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    localStorage.removeItem('session');
+    localStorage.removeItem('lastActivity');
     navigate('/login');
   };
 
@@ -105,6 +108,7 @@ export const UserLayout = ({ children }: UserLayoutProps) => {
             <div className="px-4 pt-4 border-t border-gray-700 mt-4">
               <div className="text-sm text-gray-400 mb-2">Logged in as</div>
               <div className="text-sm font-medium mb-3">{user.email || 'User'}</div>
+              <MadeInIndia dark className="justify-center" />
             </div>
           </nav>
         )}
@@ -152,6 +156,7 @@ export const UserLayout = ({ children }: UserLayoutProps) => {
               <LogOut className="w-5 h-5" />
               <span>Logout</span>
             </button>
+            <MadeInIndia dark className="justify-center mt-3" />
           </div>
         </aside>
 

@@ -5,6 +5,7 @@ import Order from '../models/Order';
 import Product from '../models/Product';
 import Device from '../models/Device';
 import User from '../models/User';
+import AuditLog from '../models/AuditLog';
 import { computeExpiryFromDays } from '../utils/expiry';
 import { refreshDealerTier } from './pricing.service';
 import { invalidateDealerQuota } from '../utils/dealerModeQuota';
@@ -525,44 +526,6 @@ export async function revokeLicense(licenseId: string | object, reason: string):
   await invalidateDealerQuota();
 }
 
-/** Revoke all licenses belonging to an order (refund path).
- *  Batched: one license updateMany, one device updateMany, one tier refresh
- *  per owner, one quota invalidation — instead of N×(save+updateOne+recount). */
-export async function revokeOrderLicenses(orderId: string | object, reason: string): Promise<number> {
-  const licenses = await License.find({ orderId, status: { $in: ['unused', 'active'] } })
-    .select('_id ownerId boundDeviceId status');
-  if (!licenses.length) return 0;
-
-  const licenseIds = licenses.map((lic) => lic._id);
-  const boundDeviceIds = licenses
-    .filter((lic) => lic.status === 'active' && lic.boundDeviceId)
-    .map((lic) => lic.boundDeviceId);
-  const ownerIds = [...new Set(licenses.map((lic) => String(lic.ownerId)))];
-
-  // Atomic status flip — the status guard keeps already-revoked docs untouched.
-  await License.updateMany(
-    { _id: { $in: licenseIds }, status: { $in: ['unused', 'active'] } },
-    { $set: { status: 'revoked', revokedReason: reason } }
-  );
-
-  // Deactivate every device bound to a revoked license (same fields as
-  // revokeLicense's per-device update).
-  if (boundDeviceIds.length) {
-    await Device.updateMany(
-      { _id: { $in: boundDeviceIds } },
-      { $set: { activated: false, deactivatedReason: 'suspended', licenseId: null, licenseSource: null } }
-    );
-    const deactivated = await Device.find({ _id: { $in: boundDeviceIds } }).select('deviceId').lean();
-    for (const d of deactivated) await invalidateDeviceActive(d.deviceId);
-  }
-
-  for (const ownerId of ownerIds) {
-    await refreshDealerTier(ownerId);
-  }
-  await invalidateDealerQuota();
-  return licenses.length;
-}
-
 /** Sweep: mark licenses past graceEndsAt as expired and deactivate devices.
  *  Batched: one license updateMany + one device updateMany + one quota
  *  invalidation (was per-license save + per-device updateOne). */
@@ -571,13 +534,17 @@ export async function sweepExpiredLicenses(): Promise<number> {
   const expired = await License.find({
     status: 'active',
     graceEndsAt: { $ne: null, $lt: now },
-  }).select('_id boundDeviceId');
+  }).select('_id boundDeviceId ownerId');
   if (!expired.length) return 0;
 
   const licenseIds = expired.map((lic) => lic._id);
   const boundDeviceIds = expired
     .map((lic) => lic.boundDeviceId)
     .filter((id): id is NonNullable<typeof id> => !!id);
+  // active→expired drops the owner's valid-license count — refresh each
+  // owner's stored tier once so AdminDealers/DealerSettings don't show a
+  // stale tier until the next license mutation.
+  const ownerIds = [...new Set(expired.map((lic) => String(lic.ownerId)))];
 
   await License.updateMany(
     { _id: { $in: licenseIds }, status: 'active' },
@@ -602,6 +569,68 @@ export async function sweepExpiredLicenses(): Promise<number> {
     for (const d of deactivated) await invalidateDeviceActive(d.deviceId);
   }
 
+  for (const ownerId of ownerIds) {
+    await refreshDealerTier(ownerId).catch(() => undefined);
+  }
   await invalidateDealerQuota();
   return expired.length;
+}
+
+/** Days an 'expired' license stays in the DB before hard deletion. */
+export const EXPIRED_LICENSE_RETENTION_DAYS = 7;
+
+/**
+ * Hard-delete licenses that have been 'expired' for longer than the
+ * retention window. Only sweep-expired licenses qualify (graceEndsAt is the
+ * moment they lapsed). Licenses retired by renewal (referenced through
+ * renewedFromLicenseId) are kept — they are the audit chain for the
+ * replacement license. A summary AuditLog entry records every purge run.
+ */
+export async function purgeExpiredLicenses(): Promise<number> {
+  const cutoff = new Date(Date.now() - EXPIRED_LICENSE_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const candidates = await License.find({
+    status: 'expired',
+    graceEndsAt: { $ne: null, $lt: cutoff },
+  }).select('_id licenseKey productSku ownerId orderId graceEndsAt').lean();
+  if (!candidates.length) return 0;
+
+  const candidateIds = candidates.map((l: any) => l._id);
+  // Keep licenses that a newer license points back to via renewedFromLicenseId.
+  const referenced = await License.distinct('renewedFromLicenseId', {
+    renewedFromLicenseId: { $in: candidateIds },
+  });
+  const referencedSet = new Set(referenced.map((id: any) => String(id)));
+  const purgeIds = candidateIds.filter((id: any) => !referencedSet.has(String(id)));
+  if (!purgeIds.length) return 0;
+
+  const result = await License.deleteMany({ _id: { $in: purgeIds }, status: 'expired' });
+  const deleted = result.deletedCount || 0;
+  if (deleted > 0) {
+    // One audit entry per owner — AuditLog.userId must be a real User and
+    // 'license_delete' is the matching action enum.
+    const purged = candidates.filter((l: any) => purgeIds.some((id: any) => String(id) === String(l._id)));
+    const byOwner = new Map<string, number>();
+    for (const l of purged) {
+      const key = String((l as any).ownerId || '');
+      if (mongoose.Types.ObjectId.isValid(key)) byOwner.set(key, (byOwner.get(key) || 0) + 1);
+    }
+    for (const [ownerId, count] of byOwner) {
+      await AuditLog.create({
+        userId: new mongoose.Types.ObjectId(ownerId),
+        action: 'license_delete',
+        targetType: 'license',
+        targetId: 'expired-purge',
+        details: {
+          purgedCount: count,
+          reason: 'expired-retention',
+          retentionDays: EXPIRED_LICENSE_RETENTION_DAYS,
+          cutoff: cutoff.toISOString(),
+        },
+        ipAddress: 'system',
+        userAgent: 'license-purge',
+      }).catch((err) => console.error('[LicensePurge] Audit log failed:', err));
+    }
+    console.log(`[LicensePurge] Deleted ${deleted} expired license(s) older than ${EXPIRED_LICENSE_RETENTION_DAYS} days`);
+  }
+  return deleted;
 }

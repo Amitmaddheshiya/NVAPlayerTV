@@ -9,7 +9,8 @@ import {
   updateTierThresholdSettings,
   getOrders,
   confirmOrderPayment,
-  refundOrderPayment,
+  getOrderRefundPreview,
+  refundOrderLicenses,
   deleteOrderPayment,
   deleteLicenses,
   getDealerEntitlementsAdmin,
@@ -33,7 +34,8 @@ router.put('/tier-thresholds', auth, adminOnly, updateTierThresholdSettings);
 // Orders
 router.get('/orders', auth, adminOnly, getOrders);
 router.post('/orders/:id/confirm', auth, adminOnly, confirmOrderPayment);
-router.post('/orders/:id/refund', auth, adminOnly, refundOrderPayment);
+router.get('/orders/:id/refund-preview', auth, adminOnly, getOrderRefundPreview);
+router.post('/orders/:id/refund', auth, adminOnly, refundOrderLicenses);
 router.delete('/orders/:id', auth, adminOnly, deleteOrderPayment);
 
 // Dealer entitlements & grants

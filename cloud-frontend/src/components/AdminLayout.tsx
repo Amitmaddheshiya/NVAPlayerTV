@@ -5,6 +5,7 @@ import { ToastProvider, useToast } from './ui/Toast';
 import { authAPI } from '../services/api';
 import { connectSocket } from '../services/socket';
 import { BrandLogo } from './BrandLogo';
+import { MadeInIndia } from './MadeInIndia';
 import { AnnouncementBanner } from './AnnouncementBanner';
 
 /** Real-time admin alerts (suspicious dealer activity, fingerprint mismatch). */
@@ -48,6 +49,8 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
     authAPI.logout().catch(() => {});
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    localStorage.removeItem('session');
+    localStorage.removeItem('lastActivity');
     navigate('/login');
   };
 
@@ -104,6 +107,7 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
             <div className="px-4 pt-4 border-t border-gray-700 mt-4">
               <div className="text-sm text-gray-400 mb-2">Logged in as</div>
               <div className="text-sm font-medium mb-3">{user.email || 'Admin'}</div>
+              <MadeInIndia dark className="justify-center" />
             </div>
           </nav>
         )}
@@ -151,6 +155,7 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
               <LogOut className="w-5 h-5" />
               <span>Logout</span>
             </button>
+            <MadeInIndia dark className="justify-center mt-3" />
           </div>
         </aside>
 

@@ -11,7 +11,7 @@ import License from './models/License';
 import Media from './models/Media';
 import AuditLog from './models/AuditLog';
 import { syncDeviceSchedule } from './services/schedule.service';
-import { sweepExpiredLicenses } from './services/license.service';
+import { sweepExpiredLicenses, purgeExpiredLicenses } from './services/license.service';
 import { ensureTestAdmin } from './config/testAdmin';
 import { purgeArchivedMedia } from './controllers/media.controller';
 import { reconcileStorageUsage } from './services/storageReconcile.service';
@@ -220,13 +220,19 @@ console.log('[ExpirySweep] Background job scheduled (hourly + once after boot)')
 // Hourly sweep: licenses past graceEndsAt → 'expired' + bound device off.
 // Without this, expired licenses keep counting toward dealer tier/quota.
 const LICENSE_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+const runLicenseSweep = async () => {
+  await sweepExpiredLicenses().catch((error) => console.error('[LicenseSweep] Job failed:', error));
+  // Purge runs after expiry marking so freshly-expired licenses get their
+  // full 7-day retention before deletion.
+  await purgeExpiredLicenses().catch((error) => console.error('[LicensePurge] Job failed:', error));
+};
 setInterval(() => {
-  sweepExpiredLicenses().catch((error) => console.error('[LicenseSweep] Job failed:', error));
+  runLicenseSweep();
 }, LICENSE_SWEEP_INTERVAL_MS);
 setTimeout(() => {
-  sweepExpiredLicenses().catch((error) => console.error('[LicenseSweep] Boot run failed:', error));
+  runLicenseSweep();
 }, 2 * 60 * 1000);
-console.log('[LicenseSweep] Background job scheduled (hourly + once after boot)');
+console.log('[LicenseSweep] Background job scheduled (hourly + once after boot, incl. expired-license purge)');
 
 // Daily purge of archived media past the retention window. Only removes files
 // no device config or schedule template still references (in-use files are

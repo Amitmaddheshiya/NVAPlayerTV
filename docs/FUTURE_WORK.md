@@ -14,7 +14,7 @@ Items intentionally deferred from the dynamic licensing implementation (2026-12-
 - `POST /api/dealer/orders` → create Razorpay order, return checkout payload
 - Webhook endpoint `POST /api/payments/webhook` → verify signature → call `confirmOrderPayment` automatically
 - `paymentRef` stores gateway payment ID; `transactionRef` stores gateway order ID
-- Refund flow → call gateway refund API before `refundOrderPayment`
+- Refund flow → call gateway refund API before `refundSelectedLicenses` (per-license refund endpoint)
 - Env vars: `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`
 - Frontend: Razorpay Checkout.js modal in `DealerBuyLicenses.tsx` instead of "Place Order" → pending
 

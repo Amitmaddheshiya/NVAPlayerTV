@@ -38,6 +38,8 @@ export interface IGlobalConfig extends Document {
   modeExpiryDays: { lan: number; cloud: number; usb: number; adminOnly: number };
   /** Dealer tier thresholds — min valid purchased licenses for silver/gold/platinum. */
   tierThresholds: { silver: number; gold: number; platinum: number };
+  /** % deducted from a license's purchase price when it is refunded. 0-100. */
+  refundDeductionPct: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -77,6 +79,7 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
       gold: { type: Number, default: 25, min: 0 },
       platinum: { type: Number, default: 50, min: 0 },
     },
+    refundDeductionPct: { type: Number, default: 30, min: 0, max: 100 },
   },
   { timestamps: true }
 );
@@ -103,5 +106,12 @@ GlobalConfigSchema.statics.getConfig = async function() {
   configCacheAt = Date.now();
   return config;
 };
+
+/** Drop the cached singleton — call after any write that bypasses getConfig()
+ *  (e.g. findOneAndUpdate), otherwise readers see stale values for ≤30s. */
+export function invalidateConfigCache(): void {
+  configCache = null;
+  configCacheAt = 0;
+}
 
 export default mongoose.model<IGlobalConfig>('GlobalConfig', GlobalConfigSchema);

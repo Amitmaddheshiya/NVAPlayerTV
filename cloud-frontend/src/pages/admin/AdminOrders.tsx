@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { adminLicenseAPI } from '../../services/api';
 import { Card } from '../../components/ui/Card';
@@ -16,15 +17,14 @@ const STATUS_META: Record<string, { label: string; color: string }> = {
 
 export const AdminOrders = () => {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const { success, error: toastError } = useToast();
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [confirmTarget, setConfirmTarget] = useState<any | null>(null);
-  const [refundTarget, setRefundTarget] = useState<any | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [txnRef, setTxnRef] = useState('');
-  const [refundReason, setRefundReason] = useState('');
 
   const { data, isLoading } = useQuery({
     queryKey: ['admin-orders', statusFilter, search],
@@ -63,19 +63,6 @@ export const AdminOrders = () => {
       queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
     } catch (e: any) {
       toastError(e?.response?.data?.error || 'Failed to delete order');
-    }
-  };
-
-  const handleRefund = async () => {
-    if (!refundTarget) return;
-    try {
-      await adminLicenseAPI.refundOrder(refundTarget._id, refundReason || undefined);
-      success(`Order ${refundTarget.orderNo} refunded — licenses revoked`);
-      setRefundTarget(null);
-      setRefundReason('');
-      queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
-    } catch (e: any) {
-      toastError(e?.response?.data?.error || 'Failed to refund');
     }
   };
 
@@ -184,7 +171,7 @@ export const AdminOrders = () => {
                             </Button>
                           )}
                           {o.status === 'paid' && (
-                            <Button size="sm" variant="danger" onClick={() => setRefundTarget(o)}>
+                            <Button size="sm" variant="danger" onClick={() => navigate(`/admin/orders/${o._id}/refund`)}>
                               <RotateCcw className="w-4 h-4 mr-1" /> Refund
                             </Button>
                           )}
@@ -254,7 +241,7 @@ export const AdminOrders = () => {
                       </Button>
                     )}
                     {o.status === 'paid' && (
-                      <Button size="sm" variant="danger" onClick={() => setRefundTarget(o)} className="flex-1">
+                      <Button size="sm" variant="danger" onClick={() => navigate(`/admin/orders/${o._id}/refund`)} className="flex-1">
                         <RotateCcw className="w-4 h-4 mr-1" /> Refund
                       </Button>
                     )}
@@ -323,25 +310,6 @@ export const AdminOrders = () => {
         </div>
       )}
 
-      {/* Refund modal */}
-      {refundTarget && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/50">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-md p-4 sm:p-6">
-            <h3 className="text-lg font-semibold text-gray-900 mb-2 flex items-center gap-2">
-              <RotateCcw className="w-5 h-5 text-red-600" /> Refund Order
-            </h3>
-            <p className="text-sm text-gray-600 mb-4">
-              Order <span className="font-mono">{refundTarget.orderNo}</span> — ₹{refundTarget.totalAmount.toLocaleString()}
-              <br /><span className="text-red-600 text-xs">All generated licenses will be revoked and bound devices deactivated.</span>
-            </p>
-            <Input label="Refund Reason" value={refundReason} onChange={(e) => setRefundReason(e.target.value)} />
-            <div className="flex justify-end gap-2 mt-4">
-              <Button variant="secondary" onClick={() => setRefundTarget(null)}>Cancel</Button>
-              <Button variant="danger" onClick={handleRefund}>Refund & Revoke</Button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

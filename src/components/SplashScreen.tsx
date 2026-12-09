@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
-import { Animated, Easing, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, StyleSheet, View } from "react-native";
 
 // Fixed brand — the splash always shows "NVA Player" on every device,
 // online or offline, with zero network dependency.
@@ -27,14 +27,24 @@ const ARROW_SCALE = 1.9;
 const ARROW_W = 48 * ARROW_SCALE;
 const ARROW_H = 24 * ARROW_SCALE;
 
-// Segmented ring — 12 dots in 3 colour groups (red / white / blue) matching
-// the CMS conic-gradient ring; the whole ring rotates slowly.
+// Segmented ring — 12 dots in 3 colour groups matching the Indian-flag
+// orb rows (saffron / white / green); the whole ring rotates slowly.
 const RING_DOTS = 12;
-const RING_COLORS = ["#ef4444", "#ef4444", "#ef4444", "#ef4444", "#f8fafc", "#f8fafc", "#f8fafc", "#f8fafc", "#3b82f6", "#3b82f6", "#3b82f6", "#3b82f6"];
+const RING_COLORS = ["#ff9933", "#ff9933", "#ff9933", "#ff9933", "#f8fafc", "#f8fafc", "#f8fafc", "#f8fafc", "#138808", "#138808", "#138808", "#138808"];
+
+// Ashoka Chakra — 24 spokes + hub in flag navy, drawn with plain Views
+// (no react-native-svg in this project).
+const CHAKRA_SPOKES = 24;
+const CHAKRA_NAVY = "#000080";
+// Sized slightly larger than the orb's white middle row (~1/3 of ORB_SIZE)
+// so all 24 spokes stay clearly visible at TV distance.
+const CHAKRA_SIZE = ORB_SIZE * 0.36;
+const CHAKRA_RADIUS = CHAKRA_SIZE / 2 - 4;
 
 /**
- * TV boot splash — pixel-faithful RN port of the CMS BrandLogo lockup:
- * sunset orb (first letter) + dotted arrow leading a live-write brand text.
+ * TV boot splash — RN port of the CMS BrandLogo lockup with an
+ * Indian-flag orb (saffron/white/green + Ashoka Chakra) + dotted arrow
+ * leading a live-write brand text.
  * Plays once on mount with the fixed "NVA Player" brand — no network,
  * no branding fetch, identical on every device online or offline.
  */
@@ -141,24 +151,20 @@ export default function SplashScreen() {
   const arrowInScale = arrowIn.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] });
   const ringRotate = ringSpin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
 
-  const firstLetter = (brandText.charAt(0) || "N").toUpperCase();
-
   return (
     <View style={styles.root}>
       <View style={styles.lockup}>
-        {/* Brand orb — red/blue/white marbled mix + ring + first letter */}
+        {/* Brand orb — Indian flag rows + ring + Ashoka Chakra */}
         <Animated.View
           style={[
             styles.orb,
             { transform: [{ translateY: orbTranslateY }, { scale: orbScale }] },
           ]}
         >
-          {/* red / white / blue — 3 equal horizontal rows */}
-          <View style={styles.orbRowRed} />
+          {/* Indian flag rows — saffron / white / green */}
+          <View style={styles.orbRowSaffron} />
           <View style={styles.orbRowWhite} />
-          <View style={styles.orbRowBlue} />
-          {/* glass highlight */}
-          <View style={styles.orbGlass} />
+          <View style={styles.orbRowGreen} />
           {/* segmented spinning ring */}
           <Animated.View style={[styles.ring, { transform: [{ rotate: ringRotate }] }]}>
             {Array.from({ length: RING_DOTS }).map((_, i) => {
@@ -179,7 +185,19 @@ export default function SplashScreen() {
               );
             })}
           </Animated.View>
-          <Text style={styles.orbLetter}>{firstLetter}</Text>
+          {/* Ashoka Chakra in flag navy instead of the brand letter */}
+          <View style={styles.chakra}>
+            <View style={styles.chakraRing} />
+            {Array.from({ length: CHAKRA_SPOKES }).map((_, i) => (
+              <View
+                key={i}
+                style={[styles.chakraSpokeWrap, { transform: [{ rotate: `${(i * 360) / CHAKRA_SPOKES}deg` }] }]}
+              >
+                <View style={styles.chakraSpoke} />
+              </View>
+            ))}
+            <View style={styles.chakraHub} />
+          </View>
         </Animated.View>
 
         {/* Arrow + live-write text */}
@@ -252,7 +270,7 @@ export default function SplashScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#ffffff",
+    backgroundColor: "#000000",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -270,13 +288,13 @@ const styles = StyleSheet.create({
     // light base — the 3 colour rows cover it fully
     backgroundColor: "#ffffff",
   },
-  orbRowRed: {
+  orbRowSaffron: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     height: "33.4%",
-    backgroundColor: "#ef4444",
+    backgroundColor: "#ff9933",
   },
   orbRowWhite: {
     position: "absolute",
@@ -286,22 +304,13 @@ const styles = StyleSheet.create({
     height: "33.4%",
     backgroundColor: "#ffffff",
   },
-  orbRowBlue: {
+  orbRowGreen: {
     position: "absolute",
     bottom: 0,
     left: 0,
     right: 0,
     height: "33.4%",
-    backgroundColor: "#3b82f6",
-  },
-  orbGlass: {
-    position: "absolute",
-    top: "8%",
-    left: "14%",
-    width: "46%",
-    height: "30%",
-    borderRadius: 999,
-    backgroundColor: "rgba(255,255,255,0.5)",
+    backgroundColor: "#138808",
   },
   ring: {
     position: "absolute",
@@ -316,13 +325,40 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
   },
-  orbLetter: {
-    fontSize: 52,
-    fontWeight: "900",
-    color: "#f97316",
-    textShadowColor: "rgba(0,0,0,0.4)",
-    textShadowOffset: { width: 0, height: 3 },
-    textShadowRadius: 8,
+  chakra: {
+    width: CHAKRA_SIZE,
+    height: CHAKRA_SIZE,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chakraRing: {
+    position: "absolute",
+    width: CHAKRA_SIZE,
+    height: CHAKRA_SIZE,
+    borderRadius: CHAKRA_SIZE / 2,
+    borderWidth: 3.5,
+    borderColor: CHAKRA_NAVY,
+  },
+  chakraSpokeWrap: {
+    position: "absolute",
+    left: CHAKRA_SIZE / 2,
+    top: CHAKRA_SIZE / 2,
+    width: 0,
+    height: 0,
+  },
+  chakraSpoke: {
+    position: "absolute",
+    left: -1.5,
+    top: -CHAKRA_RADIUS,
+    width: 3,
+    height: CHAKRA_RADIUS,
+    backgroundColor: CHAKRA_NAVY,
+  },
+  chakraHub: {
+    width: 11,
+    height: 11,
+    borderRadius: 5.5,
+    backgroundColor: CHAKRA_NAVY,
   },
   textWrap: {
     flexDirection: "row",

@@ -317,14 +317,15 @@ export const adminLicenseAPI = {
   updateProduct: (id: string, data: any) => api.put(`/admin/products/${id}`, data),
   deleteProduct: (id: string) => api.delete(`/admin/products/${id}`),
   getTierThresholds: () => api.get('/admin/tier-thresholds'),
-  updateTierThresholds: (data: { silver: number; gold: number; platinum: number }) =>
+  updateTierThresholds: (data: { silver: number; gold: number; platinum: number; refundDeductionPct?: number }) =>
     api.put('/admin/tier-thresholds', data),
   getOrders: (params?: { status?: string; buyerId?: string; search?: string; page?: number; limit?: number }) =>
     api.get('/admin/orders', { params }),
   confirmOrder: (id: string, transactionRef?: string) =>
     api.post(`/admin/orders/${id}/confirm`, { transactionRef }),
-  refundOrder: (id: string, reason?: string) =>
-    api.post(`/admin/orders/${id}/refund`, { reason }),
+  getRefundPreview: (orderId: string) => api.get(`/admin/orders/${orderId}/refund-preview`),
+  refundOrderLicenses: (orderId: string, licenseIds: string[], reason?: string) =>
+    api.post(`/admin/orders/${orderId}/refund`, { licenseIds, reason }),
   deleteOrder: (id: string) => api.delete(`/admin/orders/${id}`),
   getDealerEntitlements: (dealerId: string) => api.get(`/admin/dealers/${dealerId}/entitlements`),
   grantModeLimit: (dealerId: string, mode: string, qty: number, note?: string) =>

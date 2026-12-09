@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Monitor, Library, Users, Settings, LogOut, Menu, X, ShoppingCart, ClipboardList } from 'lucide-react';
 import { authAPI } from '../services/api';
 import { BrandLogo } from './BrandLogo';
+import { MadeInIndia } from './MadeInIndia';
 import { ToastProvider } from './ui/Toast';
 import { AnnouncementBanner } from './AnnouncementBanner';
 
@@ -31,6 +32,8 @@ export const DealerLayout = ({ children }: DealerLayoutProps) => {
     authAPI.logout().catch(() => {});
     localStorage.removeItem('token');
     localStorage.removeItem('user');
+    localStorage.removeItem('session');
+    localStorage.removeItem('lastActivity');
     navigate('/login');
   };
 
@@ -82,6 +85,7 @@ export const DealerLayout = ({ children }: DealerLayoutProps) => {
             <div className="px-4 pt-4 border-t border-gray-700 mt-4">
               <div className="text-sm text-gray-400 mb-2">Logged in as</div>
               <div className="text-sm font-medium mb-3">{user.email || 'Dealer'}</div>
+              <MadeInIndia dark className="justify-center" />
             </div>
           </nav>
         )}
@@ -112,6 +116,7 @@ export const DealerLayout = ({ children }: DealerLayoutProps) => {
               <LogOut className="w-5 h-5" />
               <span>Logout</span>
             </button>
+            <MadeInIndia dark className="justify-center mt-3" />
           </div>
         </aside>
 

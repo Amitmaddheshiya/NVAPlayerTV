@@ -144,7 +144,11 @@ Self-serve QR activation (TV lock screen → CMS → auto-activate)
 3. Admin confirms in Orders → `confirmOrder` → `activateOrderDevice`
    upserts the Device (mode/contact/assignee) and claims the order's
    license via `claimLicense` → TV activates on next heartbeat.
-   Refunds deactivate the bound device via `revokeOrderLicenses`.
+   Refunds are license-level partial refunds (`refundSelectedLicenses`):
+   admin picks UNUSED licenses on the order's refund page, each is revoked
+   at `pricePaid − GlobalConfig.refundDeductionPct`, and the order flips to
+   `refunded` only when no refundable licenses remain. Active licenses and
+   their bound devices are never touched by a refund.
 
 ### 
 ### Media playback (TV → backend)

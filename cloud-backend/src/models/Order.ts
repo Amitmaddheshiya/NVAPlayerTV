@@ -10,6 +10,19 @@ import mongoose, { Document, Schema, Types } from 'mongoose';
  */
 export type OrderStatus = 'pending' | 'paid' | 'refunded' | 'cancelled';
 
+/** One partial-refund event: admin-selected unused licenses revoked and the
+ *  refund amount computed server-side from each license's stored pricePaid
+ *  minus the GlobalConfig refundDeductionPct at refund time. */
+export interface IOrderRefund {
+  at: Date;
+  by: Types.ObjectId;
+  reason?: string;
+  licenseIds: Types.ObjectId[];
+  licenseCount: number;
+  amount: number;
+  deductionPct: number;
+}
+
 export interface IOrderItem {
   productSku: string;
   qty: number;
@@ -33,6 +46,12 @@ export interface IOrder extends Document {
   refundReason?: string;
   refundedAt?: Date | null;
   refundedBy?: Types.ObjectId;
+  /** Partial refund history — populated by license-level refunds. The order
+   *  stays 'paid' while refundable licenses remain; 'refunded' only when
+   *  every refundable license has been returned. */
+  refunds: IOrderRefund[];
+  /** Sum of all refund amounts paid out across partial refunds. */
+  refundedAmount: number;
   /** True for admin-issued comp grants — a paid ₹0 order record created on
    *  behalf of a dealer so every license grant has an auditable order. */
   isAdminGrant: boolean;
@@ -81,6 +100,19 @@ const OrderSchema = new Schema<IOrder>(
     refundReason: { type: String, trim: true },
     refundedAt: { type: Date, default: null },
     refundedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    refunds: {
+      type: [new Schema<IOrderRefund>({
+        at: { type: Date, required: true },
+        by: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+        reason: { type: String, trim: true },
+        licenseIds: { type: [Schema.Types.ObjectId], default: [] },
+        licenseCount: { type: Number, default: 0 },
+        amount: { type: Number, default: 0 },
+        deductionPct: { type: Number, default: 0 },
+      }, { _id: false })],
+      default: [],
+    },
+    refundedAmount: { type: Number, default: 0, min: 0 },
     isAdminGrant: { type: Boolean, default: false },
     grantNote: { type: String, trim: true },
     activation: {

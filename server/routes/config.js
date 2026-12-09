@@ -303,7 +303,9 @@ router.post("/", (req, res) => {
 
     if (global.io) {
       global.io.emit("config-updated");
-      if (restartAfterUpload) global.io.emit("restart-app");
+      // Post-upload: refresh media silently instead of restarting the app
+      // (a restart would show the 5s boot splash on every CMS save).
+      if (restartAfterUpload) global.io.emit("media-updated", { syncAt: Date.now() });
     }
   } else {
     const devicePath = path.join(CONFIG_DIR, `${safeTarget}.json`);
@@ -312,7 +314,7 @@ router.post("/", (req, res) => {
     if (global.io && global.connectedDevices?.[safeTarget]) {
       const socketId = global.connectedDevices[safeTarget];
       global.io.to(socketId).emit("config-updated");
-      if (restartAfterUpload) global.io.to(socketId).emit("restart-app");
+      if (restartAfterUpload) global.io.to(socketId).emit("media-updated", { syncAt: Date.now() });
     }
   }
 

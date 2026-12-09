@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { useToast } from '../../components/ui/Toast';
-import { Package, Plus, Pencil, Trash2, Medal, Award, Crown, Save, Power } from 'lucide-react';
+import { Package, Plus, Pencil, Trash2, Medal, Award, Crown, Save, Power, RotateCcw } from 'lucide-react';
 
 const MODES = ['usb', 'lan', 'cloud', 'adminOnly'] as const;
 const BILLING = ['one_time', 'annual', 'yearly'] as const;
@@ -24,7 +24,7 @@ export const AdminProducts = () => {
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
-  const [tierForm, setTierForm] = useState({ silver: '10', gold: '25', platinum: '50' });
+  const [tierForm, setTierForm] = useState({ silver: '10', gold: '25', platinum: '50', refundDeductionPct: '30' });
   const [tierSaving, setTierSaving] = useState(false);
 
   const { data, isLoading } = useQuery({
@@ -38,6 +38,7 @@ export const AdminProducts = () => {
     queryFn: async () => (await adminLicenseAPI.getTierThresholds()).data,
   });
   const tierThresholds = tiersQuery.data?.thresholds;
+  const refundDeductionPct = tiersQuery.data?.refundDeductionPct;
 
   // Sync fetched thresholds into the form once loaded.
   useEffect(() => {
@@ -46,9 +47,10 @@ export const AdminProducts = () => {
         silver: String(tierThresholds.silver ?? 10),
         gold: String(tierThresholds.gold ?? 25),
         platinum: String(tierThresholds.platinum ?? 50),
+        refundDeductionPct: String(refundDeductionPct ?? 30),
       });
     }
-  }, [tierThresholds]);
+  }, [tierThresholds, refundDeductionPct]);
 
   const handleSaveTiers = async () => {
     setTierSaving(true);
@@ -57,8 +59,9 @@ export const AdminProducts = () => {
         silver: parseInt(tierForm.silver, 10) || 0,
         gold: parseInt(tierForm.gold, 10) || 0,
         platinum: parseInt(tierForm.platinum, 10) || 0,
+        refundDeductionPct: Math.min(100, Math.max(0, Number(tierForm.refundDeductionPct) || 0)),
       });
-      success('Tier thresholds updated');
+      success('Tier thresholds & refund settings updated');
       queryClient.invalidateQueries({ queryKey: ['admin-tier-thresholds'] });
     } catch (e: any) {
       toastError(e?.response?.data?.error || 'Failed to update tiers');
@@ -163,6 +166,13 @@ export const AdminProducts = () => {
             <div className="rounded-xl border border-purple-200 bg-purple-50 p-3">
               <div className="flex items-center gap-1.5 text-sm font-semibold text-purple-700 mb-2"><Crown className="w-4 h-4" /> Platinum</div>
               <Input type="number" min={0} value={tierForm.platinum} onChange={(e) => setTierForm({ ...tierForm, platinum: e.target.value })} placeholder="Licenses" />
+            </div>
+          </div>
+          <div className="mt-4 max-w-xs">
+            <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+              <div className="flex items-center gap-1.5 text-sm font-semibold text-red-700 mb-2"><RotateCcw className="w-4 h-4" /> Refund Deduction</div>
+              <Input type="number" min={0} max={100} value={tierForm.refundDeductionPct} onChange={(e) => setTierForm({ ...tierForm, refundDeductionPct: e.target.value })} placeholder="%" />
+              <p className="text-[11px] text-gray-500 mt-1.5">% deducted from a license's purchase price on refund (unused licenses only, within 7 days of payment).</p>
             </div>
           </div>
           {tierThresholds && (

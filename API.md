@@ -154,10 +154,11 @@ no expiry/mode/grace changes, no expired-device reactivation.
 | Method | Path | Description |
 |---|---|---|
 | GET/POST/PUT/DELETE | `/products[/:id]` | Product catalog CRUD (sku, mode, price, discounts, grace, validity) |
-| GET/PUT | `/tier-thresholds` | Dealer tier license-count thresholds |
+| GET/PUT | `/tier-thresholds` | Dealer tier license-count thresholds + refund deduction % |
 | GET | `/orders` | All orders (QR-activation orders include `activation` metadata + live `activationDevice` status + buyer phone) |
 | POST | `/orders/:id/confirm` | Confirm payment → auto-generate licenses; QR-activation orders also upsert + activate the target device (`activation` in response) |
-| POST | `/orders/:id/refund` | Refund order → revoke its licenses (bound devices deactivated) |
+| GET | `/orders/:id/refund-preview` | Per-license refund preview (status, pricePaid, refundAmount after deduction %, 7-day window state) |
+| POST | `/orders/:id/refund` | Partial refund — body `{ licenseIds[], reason? }`; revokes only selected UNUSED purchased licenses (active/comp/grant rejected), amount computed server-side, order → `refunded` when no refundable licenses remain |
 | DELETE | `/orders/:id` | Delete order record |
 | GET | `/dealers/:id/entitlements` | Dealer effective limits |
 | POST | `/dealers/:id/grant` | Grant free mode limit |

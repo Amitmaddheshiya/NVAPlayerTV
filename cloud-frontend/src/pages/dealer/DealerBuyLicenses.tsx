@@ -59,20 +59,15 @@ export const DealerBuyLicenses = () => {
   });
 
   const products = productsQuery.data?.products || [];
-  const tier = productsQuery.data?.tier || 'standard';
-  const progress = productsQuery.data?.progress;
   const thresholds = productsQuery.data?.thresholds || { silver: 10, gold: 25, platinum: 50 };
-  const TierIcon = TIER_META[tier]?.icon || Package;
 
   const cartItems = Object.entries(cart)
     .filter(([, qty]) => qty > 0)
     .map(([sku, qty]) => ({ sku, qty }));
   const cartTotalQty = cartItems.reduce((s, i) => s + i.qty, 0);
 
-  // Prospective tier: current valid licenses + licenses in this cart.
-  // Mirrors backend getPriceQuote(extraLicenses) so UI == charged price.
-  const licenseCount = Number(progress?.licenseCount ?? 0);
-  const prospectiveCount = licenseCount + cartTotalQty;
+  // Order tier: ONLY this cart's quantity counts — licenses the dealer
+  // already owns never unlock a discount. Mirrors backend getPriceQuote.
   const tierForCount = (count: number): string => {
     const list = [
       { t: 'platinum', min: Number(thresholds.platinum || 0) },
@@ -82,7 +77,14 @@ export const DealerBuyLicenses = () => {
     for (const x of list) if (count >= x.min) return x.t;
     return 'standard';
   };
-  const prospectiveTier = cartTotalQty > 0 ? tierForCount(prospectiveCount) : tier;
+  const prospectiveTier = cartTotalQty > 0 ? tierForCount(cartTotalQty) : 'standard';
+  const TierIcon = TIER_META[prospectiveTier]?.icon || Package;
+  // Next tier hint is order-based too: licenses needed in THIS order.
+  const nextThreshold = [
+    { t: 'silver', min: Number(thresholds.silver || 0) },
+    { t: 'gold', min: Number(thresholds.gold || 0) },
+    { t: 'platinum', min: Number(thresholds.platinum || 0) },
+  ].sort((a, b) => a.min - b.min).find((x) => cartTotalQty < x.min) || null;
   const priceAt = (p: any, t: string) =>
     t === 'standard' ? p.mrp : Math.round(p.mrp * (1 - Number(p.tierDiscounts?.[t] || 0) / 100));
 
@@ -96,7 +98,7 @@ export const DealerBuyLicenses = () => {
   }, 0);
   const cartSavings = cartMrpTotal - cartTotal;
   const cartDiscountPct = cartMrpTotal > 0 ? Math.round((cartSavings / cartMrpTotal) * 1000) / 10 : 0;
-  const tierUpgraded = prospectiveTier !== tier;
+  const tierUpgraded = prospectiveTier !== 'standard';
 
   const setQty = (sku: string, qty: number) => {
     setCart((prev) => {
@@ -134,17 +136,22 @@ export const DealerBuyLicenses = () => {
           <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-gray-900 flex items-center gap-2">
             <ShoppingCart className="w-5 h-5 sm:w-6 sm:h-6" /> Buy Licenses
           </h1>
-          <p className="text-gray-600 mt-1 text-xs sm:text-sm">Purchase device licenses. Discounts apply automatically based on your tier.</p>
+          <p className="text-gray-600 mt-1 text-xs sm:text-sm">Purchase device licenses. Bigger orders unlock bigger discounts automatically.</p>
         </div>
         <div className="flex items-center gap-2">
-          <TierIcon className={`w-5 h-5 sm:w-6 sm:h-6 ${TIER_META[tier]?.text}`} />
+          <TierIcon className={`w-5 h-5 sm:w-6 sm:h-6 ${TIER_META[prospectiveTier]?.text}`} />
           <div className="text-right">
-            <div className={`text-xs sm:text-sm font-bold px-2 py-0.5 rounded-full inline-block ${TIER_META[tier]?.badge}`}>
-              {TIER_META[tier]?.label} Tier
+            <div className={`text-xs sm:text-sm font-bold px-2 py-0.5 rounded-full inline-block ${TIER_META[prospectiveTier]?.badge}`}>
+              {TIER_META[prospectiveTier]?.label} Tier
             </div>
-            {progress?.nextTier && (
+            {cartTotalQty === 0 && nextThreshold && (
               <div className="text-[11px] text-gray-500 mt-1">
-                {progress.nextTier.needed} more license{progress.nextTier.needed > 1 ? 's' : ''} → {progress.nextTier.label}
+                {nextThreshold.min - cartTotalQty} more in this order → {TIER_META[nextThreshold.t]?.label}
+              </div>
+            )}
+            {cartTotalQty > 0 && nextThreshold && (
+              <div className="text-[11px] text-gray-500 mt-1">
+                {nextThreshold.min - cartTotalQty} more → {TIER_META[nextThreshold.t]?.label}
               </div>
             )}
           </div>
@@ -245,14 +252,14 @@ export const DealerBuyLicenses = () => {
                         {TIER_ORDER.map((t) => {
                           const pct = t === 'standard' ? 0 : Number(p.tierDiscounts?.[t] || 0);
                           const price = Math.round(p.mrp * (1 - pct / 100));
-                          const isCurrent = t === tier;
+                          const isCurrent = t === prospectiveTier;
                           return (
                             <td key={t} className={`py-2.5 px-3 text-center ${isCurrent ? 'bg-purple-50/60 rounded-lg' : ''}`}>
                               <div className={`font-semibold ${pct > 0 ? 'text-green-600' : 'text-gray-400'}`}>
                                 {pct > 0 ? `-${pct}%` : '—'}
                               </div>
                               <div className="text-[11px] text-gray-500">₹{price.toLocaleString()}</div>
-                              {isCurrent && <div className="text-[9px] text-purple-600 font-semibold mt-0.5">YOUR TIER</div>}
+                              {isCurrent && <div className="text-[9px] text-purple-600 font-semibold mt-0.5">THIS ORDER</div>}
                             </td>
                           );
                         })}
@@ -276,7 +283,7 @@ export const DealerBuyLicenses = () => {
                       {TIER_ORDER.map((t) => {
                         const pct = t === 'standard' ? 0 : Number(p.tierDiscounts?.[t] || 0);
                         const price = Math.round(p.mrp * (1 - pct / 100));
-                        const isCurrent = t === tier;
+                        const isCurrent = t === prospectiveTier;
                         return (
                           <div key={t} className={`rounded-lg px-1.5 py-2 text-center border ${isCurrent ? 'border-purple-300 bg-purple-50' : 'border-gray-200 bg-gray-50'}`}>
                             <div className={`text-[9px] font-bold uppercase ${isCurrent ? 'text-purple-600' : 'text-gray-500'}`}>
@@ -320,7 +327,7 @@ export const DealerBuyLicenses = () => {
             {tierUpgraded && (
               <div className="mb-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs font-semibold text-amber-800 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" />
-                This order unlocks {TIER_META[prospectiveTier]?.label} pricing — {prospectiveCount} licenses total
+                This order unlocks {TIER_META[prospectiveTier]?.label} pricing — {cartTotalQty} license{cartTotalQty > 1 ? 's' : ''} in this order
               </div>
             )}
             {/* Live price breakdown — MRP, discount %, amount off, payable */}

@@ -6,6 +6,7 @@ import { Input } from '../components/ui/Input';
 import { Button } from '../components/ui/Button';
 import { areaHomePath, getUserArea } from '../utils/userArea';
 import { BrandLogo } from '../components/BrandLogo';
+import { MadeInIndia } from '../components/MadeInIndia';
 
 export const Login = () => {
   const [email, setEmail] = useState('');
@@ -46,6 +47,7 @@ export const Login = () => {
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-100">
+      <MadeInIndia className="fixed bottom-4 left-1/2 -translate-x-1/2 z-10" />
       <Card className="w-full max-w-md mx-4">
         <CardHeader className="text-center border-blue-950 text-white rounded-t-lg bg-[#0a1a3f]">
           <div className="flex justify-center mb-3">

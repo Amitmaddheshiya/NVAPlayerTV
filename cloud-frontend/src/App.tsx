@@ -12,6 +12,7 @@ import { AdminUserMediaDetail } from './pages/admin/AdminUserMediaDetail';
 import { AdminConfig } from './pages/admin/AdminConfig';
 import { AdminProducts } from './pages/admin/AdminProducts';
 import { AdminOrders } from './pages/admin/AdminOrders';
+import { AdminOrderRefund } from './pages/admin/AdminOrderRefund';
 import { AdminLicenses } from './pages/admin/AdminLicenses';
 import { AdminStorage } from './pages/admin/AdminStorage';
 import { UserLayout } from './components/UserLayout';
@@ -183,6 +184,10 @@ function App() {
         <Route
           path="/admin/orders"
           element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminOrders /></AdminLayout></ProtectedRoute>}
+        />
+        <Route
+          path="/admin/orders/:orderId/refund"
+          element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminOrderRefund /></AdminLayout></ProtectedRoute>}
         />
         <Route
           path="/admin/licenses"

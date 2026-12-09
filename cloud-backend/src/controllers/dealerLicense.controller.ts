@@ -10,40 +10,35 @@ import { createOrder, cancelOrder } from '../services/order.service';
 import { getDealerModeUsage } from '../utils/dealerModeQuota';
 import { DEVICE_MODES } from '../utils/deviceMode';
 
-/** GET /dealer/products — active products with dealer-resolved prices + tier. */
+/** GET /dealer/products — active products (mrp + per-tier discounts) + tier thresholds. */
 export const getDealerProducts = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     // Only sellable products — hidden FREE-* system grants and adminOnly
     // catalog entries never reach the dealer buy page.
     const products = await Product.find({ isActive: true, ...SELLABLE_PRODUCT_FILTER }).sort({ sortOrder: 1, mrp: 1 }).lean();
-    // getTierProgress already resolves the tier — no second license count.
-    const progress = await getTierProgress(req.userId!);
-    const tier = progress.tier;
+    // The buy page prices every tier client-side from mrp + tierDiscounts +
+    // thresholds (same rule as getPriceQuote: tier comes from THIS order's
+    // qty). Returning a single resolved unitPrice here would be misleading —
+    // it could only ever reflect qty=1 — so only raw catalog fields are sent.
     const thresholds = await getTierThresholds();
 
-    const data = products.map((p: any) => {
-      const discountPct = tier === 'standard' ? 0 : Number(p.dealerDiscounts?.[tier] || 0);
-      const unitPrice = Math.round(p.mrp * (1 - discountPct / 100));
-      return {
-        sku: p.sku,
-        name: p.name,
-        mode: p.mode,
-        billingType: p.billingType,
-        mrp: p.mrp,
-        unitPrice,
-        discountPct,
-        graceDays: p.graceDays,
-        validityDays: p.validityDays,
-        // Per-tier discount % for this product — powers the tier table UI.
-        tierDiscounts: {
-          silver: Number(p.dealerDiscounts?.silver || 0),
-          gold: Number(p.dealerDiscounts?.gold || 0),
-          platinum: Number(p.dealerDiscounts?.platinum || 0),
-        },
-      };
-    });
+    const data = products.map((p: any) => ({
+      sku: p.sku,
+      name: p.name,
+      mode: p.mode,
+      billingType: p.billingType,
+      mrp: p.mrp,
+      graceDays: p.graceDays,
+      validityDays: p.validityDays,
+      // Per-tier discount % for this product — powers the tier table UI.
+      tierDiscounts: {
+        silver: Number(p.dealerDiscounts?.silver || 0),
+        gold: Number(p.dealerDiscounts?.gold || 0),
+        platinum: Number(p.dealerDiscounts?.platinum || 0),
+      },
+    }));
 
-    res.json({ products: data, tier, progress, thresholds });
+    res.json({ products: data, thresholds });
   } catch (error) {
     console.error('Dealer products error:', error);
     res.status(500).json({ error: 'Failed to fetch products' });

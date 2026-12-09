@@ -236,13 +236,10 @@ public final class EmbeddedCmsServer extends NanoHTTPD {
                         // stale ticker configuration.
                         EmbeddedCmsRuntime.emitEvent("config-updated", payload);
                         if (body.optBoolean("restartAfterUpload", false)) {
-                            new Thread(() -> {
-                                try {
-                                    Thread.sleep(700L);
-                                } catch (InterruptedException ignored) {
-                                }
-                                restartAppInternal(false);
-                            }).start();
+                            // Apply live: refresh media silently instead of
+                            // restarting the app — a restart would show the
+                            // 5s boot splash on every CMS save.
+                            EmbeddedCmsRuntime.emitEvent("media-updated", EmbeddedCmsRuntime.buildSelfStatus(context));
                         }
                         return json(payload);
                     } catch (Exception e) {

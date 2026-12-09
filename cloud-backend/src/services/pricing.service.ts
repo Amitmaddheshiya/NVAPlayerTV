@@ -96,13 +96,15 @@ export async function getPriceQuote(
   buyerId: string | object,
   buyerRole: string,
   items: { sku: string; qty: number }[],
-  extraLicenses = 0
+  _extraLicenses = 0
 ): Promise<{ quotes: PriceQuote[]; total: number; tier: DealerTier } | { error: string }> {
-  // Prospective tier: current valid licenses + licenses in this cart.
-  // Buying enough in one order unlocks the higher tier price immediately.
+  // Tier is decided by THIS order's quantity only — licenses the dealer
+  // already owns never count toward the discount tier. Bulk-buying enough
+  // in a single order is what unlocks silver/gold/platinum pricing.
+  const orderQty = items.reduce((sum, i) => sum + Math.max(1, Math.trunc(Number(i.qty) || 0)), 0);
   const tier: DealerTier =
     buyerRole === 'dealer'
-      ? await getTierForCount((await countValidLicenses(buyerId)) + Math.max(0, extraLicenses))
+      ? await getTierForCount(orderQty)
       : 'standard';
   const quotes: PriceQuote[] = [];
   let total = 0;

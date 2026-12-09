@@ -141,9 +141,34 @@ export const BrandLogo = ({ fallback, className = '', publicOnly = false, textOn
             onError={() => setLogoUrl(null)}
           />
         ) : (
-          <span className="brand-orb-letter">{text.charAt(0).toUpperCase()}</span>
+          <>
+            {/* Indian flag orb — saffron/white/green rows + Ashoka Chakra,
+                same design as the TV boot splash */}
+            <span className="brand-orb-flag" aria-hidden="true">
+              <span className="brand-orb-row brand-orb-row-saffron" />
+              <span className="brand-orb-row brand-orb-row-white" />
+              <span className="brand-orb-row brand-orb-row-green" />
+            </span>
+            <svg className="brand-orb-chakra" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="10.5" stroke="#000080" strokeWidth="1.4" />
+              <circle cx="12" cy="12" r="2.6" fill="#000080" />
+              {Array.from({ length: 24 }, (_, i) => {
+                const a = (i * Math.PI * 2) / 24;
+                return (
+                  <line
+                    key={i}
+                    x1={12 + Math.cos(a) * 3.4}
+                    y1={12 + Math.sin(a) * 3.4}
+                    x2={12 + Math.cos(a) * 9.4}
+                    y2={12 + Math.sin(a) * 9.4}
+                    stroke="#000080"
+                    strokeWidth="1.1"
+                  />
+                );
+              })}
+            </svg>
+          </>
         )}
-        {!logoUrl && <span className="brand-orb-glass" />}
         <span className="brand-orb-ring" key={`ring-${runId}`} />
       </span>
       <span className="brand-text" key={runId}>
