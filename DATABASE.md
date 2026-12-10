@@ -115,9 +115,10 @@ Quota fields (all admin-tunable via `PUT /api/config`):
   (default 30; in-use files are never purged)
 - `modeExpiryDays` — per-mode auto-expiry days on device create/mode change
   (lan/cloud/usb/adminOnly; 0 = no auto-expiry)
-- `tierThresholds` — dealer tier license-count thresholds
+- `tierThresholds` — per-order quantity thresholds for bulk-buy discounts
   `{silver, gold, platinum}` (defaults 10/25/50; admin-editable via
-  `PUT /api/admin/tier-thresholds`)
+  `PUT /api/admin/tier-thresholds`). Tier applies to ONE order's total
+  quantity only — a dealer's lifetime license count never affects price.
 - Branding: `logoUrl`, `logoText` (global CMS logo + sidebar text)
 - Maintenance: `maintenanceMode`, `maintenanceMessage`
 - Announcement: `announcementText`, `announcementType` (info/warning/critical)

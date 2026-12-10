@@ -70,6 +70,23 @@ export const deviceAuth = async (req: AuthRequest, res: Response, next: NextFunc
   next();
 };
 
+/**
+ * Walk the parent chain (customer → dealer, max 3 hops) and report whether
+ * ANY ancestor account is suspended. Suspension freezes the whole tree:
+ * a dealer's suspension cuts off every customer and sub-user below it,
+ * matching the device deactivation scope in suspendUser.
+ */
+export const hasSuspendedAncestor = async (startParentId: any): Promise<boolean> => {
+  let current = startParentId ? String(startParentId) : null;
+  for (let depth = 0; current && depth < 3; depth++) {
+    const ancestor = await User.findById(current).select('suspended parentId').lean();
+    if (!ancestor) return false;
+    if ((ancestor as any).suspended) return true;
+    current = (ancestor as any).parentId ? String((ancestor as any).parentId) : null;
+  }
+  return false;
+};
+
 export const auth = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
     const token = req.header('Authorization')?.replace('Bearer ', '');
@@ -100,6 +117,12 @@ export const auth = async (req: AuthRequest, res: Response, next: NextFunction):
       res.status(403).json({ error: 'This account has been suspended. Contact your administrator.' });
       return;
     }
+    // Ancestor suspension: sub-users and dealer customers lose access when
+    // the account above them (parent customer or dealer) is suspended.
+    if (user.parentId && await hasSuspendedAncestor(user.parentId)) {
+      res.status(403).json({ error: 'A parent account has been suspended. Contact your administrator.' });
+      return;
+    }
     req.userId = decoded.userId;
     req.userRole = decoded.role;
     // Sub-user is an explicit role — dealer customers also carry parentId but
@@ -110,7 +133,13 @@ export const auth = async (req: AuthRequest, res: Response, next: NextFunction):
     if (user.role === 'dealer') {
       req.scopeUserIds = await getDealerScopeUserIds(decoded.userId);
     }
-    req.permissions = user.permissions as AuthRequest['permissions'];
+    // Sub-users: merge stored permissions over the schema defaults so legacy
+    // accounts with no permissions object don't silently get implicit access
+    // (subUsers defaults to false — a missing object must not grant it).
+    const storedPerms = (user.permissions as any)?.toObject?.() || user.permissions || {};
+    req.permissions = isSubUser
+      ? { devices: true, groups: true, library: true, settings: true, subUsers: false, ...storedPerms }
+      : (user.permissions as AuthRequest['permissions']);
     req.resourceAccess = {
       devices: Array.isArray(user.resourceAccess?.devices) ? user.resourceAccess.devices.map(String) : [],
       groups: Array.isArray(user.resourceAccess?.groups) ? user.resourceAccess.groups.map(String) : [],

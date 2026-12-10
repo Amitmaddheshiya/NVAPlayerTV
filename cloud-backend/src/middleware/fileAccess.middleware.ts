@@ -6,6 +6,7 @@ import jwt from 'jsonwebtoken';
 import env from '../config/env';
 import { getMediaPathFromUrl } from '../utils/mediaUrl';
 import { getDealerScopeUserIds } from '../utils/dealerScope';
+import { hasSuspendedAncestor } from './auth.middleware';
 import { cacheGet, cacheSet } from '../config/redis';
 import {
   getCachedMediaAuth,
@@ -140,17 +141,21 @@ export const fileAccessAuth = async (req: Request, res: Response, next: NextFunc
     if (cachedUser) {
       user = JSON.parse(cachedUser);
     } else {
-      const fresh = await User.findById(decoded.userId).select('role parentId').lean();
+      const fresh = await User.findById(decoded.userId).select('role parentId suspended').lean();
       if (fresh) {
         user = {
           _id: String((fresh as any)._id),
           role: (fresh as any).role,
           parentId: (fresh as any).parentId ? String((fresh as any).parentId) : null,
+          suspended: !!(fresh as any).suspended,
         };
         await cacheSet(userCacheKey, JSON.stringify(user), 15);
       }
     }
     if (!user || user.role !== decoded.role) return res.status(401).json({ error: 'User session is no longer valid' });
+    // Suspended accounts lose media access immediately — same rule as
+    // auth.middleware. The 15s user cache bounds the propagation delay.
+    if (user.suspended) return res.status(403).json({ error: 'Account is suspended' });
     if (decoded.role === 'dealer') {
       // Dealers may preview media uploaded by any account in their tree.
       const scope = await getDealerScopeUserIds(String(user._id));

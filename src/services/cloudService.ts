@@ -40,6 +40,11 @@ interface HeartbeatData {
 class CloudService {
   private config: CloudConfig | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
+  // Server-owned cadence — the heartbeat response echoes
+  // GlobalConfig.deviceHeartbeatSeconds and we adopt it live, so admins can
+  // retune the interval (and the backend offline threshold derives from the
+  // same value) without an APK update. 900s = backend default.
+  private heartbeatMs = 900000;
   private socket: any = null;
   private expiryInfo: { expiresAt: string | null; graceEndsAt: string | null; serverTime: string } | null = null;
   private deactivatedEmitted = false;
@@ -303,6 +308,7 @@ class CloudService {
 
       if (response.ok) {
         const data = await response.json();
+        this.applyServerHeartbeatInterval(data?.heartbeatSeconds);
         this.handleExpiryPayload(data);
         // Successful heartbeat — the device is reachable, so the
         // offline-enforcement clock resets (clears banner/lock overlay).
@@ -360,12 +366,31 @@ class CloudService {
     }
   }
 
+  /** Adopt the server-pushed heartbeat interval (seconds). Clamped to the
+   *  backend's allowed range; invalid/missing values keep the current one. */
+  private applyServerHeartbeatInterval(seconds: unknown): void {
+    const sec = Number(seconds);
+    if (!Number.isFinite(sec) || sec < 60 || sec > 3600) return;
+    const ms = Math.round(sec) * 1000;
+    if (ms === this.heartbeatMs) return;
+    this.heartbeatMs = ms;
+    console.log(`Heartbeat interval updated from server: ${ms / 1000}s`);
+    // Re-arm the timer with the new cadence. The in-flight heartbeat that
+    // carried this value already ran, so no immediate re-send is needed.
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = setInterval(() => {
+        this.sendHeartbeat();
+      }, this.heartbeatMs);
+    }
+  }
+
   startHeartbeat(): void {
     this.stopHeartbeat();
     this.sendHeartbeat();
     this.heartbeatInterval = setInterval(() => {
       this.sendHeartbeat();
-    }, 420000); // 7 min — status sync only; config/emergency arrive via socket instantly.
+    }, this.heartbeatMs); // cadence is server-owned via heartbeatSeconds.
   }
 
   /** Stable 0-99 bucket for a device id — used for staged APK rollouts. */

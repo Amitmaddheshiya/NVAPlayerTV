@@ -23,7 +23,7 @@ import { getDealerScopeUserIds } from '../utils/dealerScope';
 import { DEVICE_MODES } from '../utils/deviceMode';
 import { getEffectiveUserLimit } from '../services/entitlement.service';
 import { refreshDealerTier } from '../services/pricing.service';
-import { revokeDeviceSockets } from '../socket/socket';
+import { revokeDeviceSockets, disconnectUserSockets } from '../socket/socket';
 import { invalidateDeviceActive } from '../utils/fileAccessCache';
 import { validatePassword } from '../utils/passwordPolicy';
 
@@ -89,6 +89,14 @@ export const getUsers = async (req: AuthRequest, res: Response): Promise<void> =
         { $or: [{ role: { $exists: false } }, { role: { $ne: 'dealer' } }] },
         { $or: [{ parentId: { $exists: false } }, { parentId: null }] },
       ];
+    }
+
+    // Suspension filter — legacy docs may lack the field, so 'false' must
+    // match both explicit false and missing values.
+    if (suspended === 'true') {
+      filter.suspended = true;
+    } else if (suspended === 'false') {
+      filter.suspended = { $ne: true };
     }
 
     // Parse pagination parameters
@@ -530,18 +538,47 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
  * accounts, the entire customer tree. Shared by admin user delete and dealer
  * customer delete so both paths clean up identically.
  */
-export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: number; mediaDeleted: number }> => {
+export const purgeUserAccount = async (
+  user: any,
+  opts?: { transferToAdmin?: boolean }
+): Promise<{ devicesUnassigned: number; mediaDeleted: number; licensesRevoked: number; licensesTransferred: number; usersTransferred: number }> => {
   const io = getSocketInstance();
+
+  // Dealer offboarding: when the ADMIN deletes a dealer, live licenses move
+  // to the admin account and customers with active devices are re-parented
+  // to admin instead of deleted — their TVs keep running. Only dealer-role
+  // deletes get this; dealer-initiated customer deletes keep the old path.
+  let transferAdminId: any = null;
+  if (opts?.transferToAdmin && user.role === 'dealer') {
+    const admin = await User.findOne({ role: 'admin' }).sort({ createdAt: 1 }).select('_id').lean();
+    transferAdminId = admin?._id || null;
+  }
 
   // Dealer accounts own a whole customer tree — every account in the tree
   // gets the same cleanup a standalone user delete would get.
-  const treeUsers = user.role === 'dealer'
+  const allTreeUsers = user.role === 'dealer'
     ? await User.find({ parentId: user._id, role: 'user' }).select('_id').lean()
     : [];
-  const treeIdStrings = [String(user._id), ...treeUsers.map((u: any) => String(u._id))];
+
+  // Customers with at least one ACTIVE device survive the purge — they are
+  // re-parented to the admin account below and keep all their data.
+  let keptUserIds: string[] = [];
+  if (transferAdminId) {
+    const candidateIds = allTreeUsers.map((u: any) => u._id);
+    const activeOwners = await Device.distinct('assignedUserId', {
+      assignedUserId: { $in: candidateIds },
+      activated: true,
+    });
+    keptUserIds = activeOwners.map(String);
+  }
+  const keptSet = new Set(keptUserIds);
+  const cleanupTreeUsers = allTreeUsers.filter((u: any) => !keptSet.has(String(u._id)));
+  const treeIdStrings = [String(user._id), ...cleanupTreeUsers.map((u: any) => String(u._id))];
 
   let totalDevicesUnassigned = 0;
   let totalMediaDeleted = 0;
+  let licensesTransferred = 0;
+  let usersTransferred = 0;
   // Owners whose license pools gained released slots — tier refresh once each.
   const releasedLicenseOwners = new Set<string>();
 
@@ -651,6 +688,67 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
       await Group.deleteMany({ ownerId: accountId });
     }
 
+    // Licenses OWNED by the deleted tree. Two modes:
+    //  - transferToAdmin (admin deleting a dealer): live purchased/grant keys
+    //    move to the admin account — active keys keep their devices running,
+    //    unused keys become admin's pool. Comp keys are still revoked.
+    //  - default: every live key is revoked so paid assets never orphan.
+    // 'expired'/'revoked' history is left untouched either way.
+    const ownerObjectIds = treeIdStrings.map((id) => new mongoose.Types.ObjectId(id));
+    const ownedLiveLicenses = await License.find({
+      ownerId: { $in: ownerObjectIds },
+      status: { $in: ['unused', 'active', 'suspended'] },
+    }).select('_id status boundDeviceId licenseSource');
+    let licensesRevoked = 0;
+
+    if (transferAdminId) {
+      // Comp (free-grant) keys die with the owner; everything else transfers.
+      const compLicenses = ownedLiveLicenses.filter((l) => l.licenseSource === 'comp');
+      for (const lic of compLicenses) {
+        if (lic.boundDeviceId) {
+          const boundDevice = await Device.findOneAndUpdate(
+            { _id: lic.boundDeviceId, licenseId: lic._id },
+            { $set: { activated: false, deactivatedReason: 'license-revoked', licenseId: null, licenseSource: null } },
+            { new: true }
+          ).select('deviceId');
+          if (boundDevice?.deviceId) await invalidateDeviceActive(boundDevice.deviceId);
+        }
+        lic.status = 'revoked';
+        lic.revokedReason = 'owner-deleted';
+        lic.boundDeviceId = undefined;
+        await lic.save();
+        licensesRevoked++;
+      }
+      const transferIds = ownedLiveLicenses.filter((l) => l.licenseSource !== 'comp').map((l) => l._id);
+      if (transferIds.length) {
+        const moved = await License.updateMany(
+          { _id: { $in: transferIds } },
+          { $set: { ownerId: transferAdminId } }
+        );
+        licensesTransferred = moved.modifiedCount || 0;
+      }
+    } else {
+      for (const lic of ownedLiveLicenses) {
+        // A license still bound to a device OUTSIDE the deleted tree keeps
+        // that device alive — deactivate it before revoking (same rules as
+        // revokeLicense: comp-style hard off, no pool return since owner dies).
+        if (lic.boundDeviceId) {
+          const boundDevice = await Device.findOneAndUpdate(
+            { _id: lic.boundDeviceId, licenseId: lic._id },
+            { $set: { activated: false, deactivatedReason: 'license-revoked', licenseId: null, licenseSource: null } },
+            { new: true }
+          ).select('deviceId');
+          if (boundDevice?.deviceId) await invalidateDeviceActive(boundDevice.deviceId);
+        }
+        lic.status = 'revoked';
+        lic.revokedReason = 'owner-deleted';
+        lic.boundDeviceId = undefined;
+        await lic.save();
+        licensesRevoked++;
+      }
+    }
+    if (licensesRevoked || licensesTransferred) await invalidateDealerQuota();
+
     // Released licenses shift dealer tier counts — refresh once per owner
     // (owners may themselves be inside the deleted tree; updateOne on a
     // missing id is a harmless no-op).
@@ -658,6 +756,16 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
       await refreshDealerTier(ownerId).catch(() => undefined);
     }
     if (releasedLicenseOwners.size) await invalidateDealerQuota();
+
+    // Surviving customers (active devices) move under the admin account —
+    // their role stays 'user', only the parent chain changes.
+    if (keptUserIds.length && transferAdminId) {
+      await User.updateMany(
+        { _id: { $in: keptUserIds.map((id) => new mongoose.Types.ObjectId(id)) } },
+        { $set: { parentId: transferAdminId } }
+      );
+      usersTransferred = keptUserIds.length;
+    }
 
     // Delete the user(s): the account itself, its customers (dealer tree) and
     // every sub-user under any of them. Data cleanup already ran above.
@@ -667,8 +775,9 @@ export const purgeUserAccount = async (user: any): Promise<{ devicesUnassigned: 
     // Invalidate user cache on delete
     await cacheDelPattern('users:*');
     for (const id of treeIdStrings) await cacheDel(`user:${id}`);
+    for (const id of keptUserIds) await cacheDel(`user:${id}`);
 
-    return { devicesUnassigned: totalDevicesUnassigned, mediaDeleted: totalMediaDeleted };
+    return { devicesUnassigned: totalDevicesUnassigned, mediaDeleted: totalMediaDeleted, licensesRevoked, licensesTransferred, usersTransferred };
 };
 
 export const deleteUser = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -679,7 +788,7 @@ export const deleteUser = async (req: AuthRequest, res: Response): Promise<void>
       return;
     }
 
-    const totals = await purgeUserAccount(user);
+    const totals = await purgeUserAccount(user, { transferToAdmin: user.role === 'dealer' });
 
     if (req.userId) {
       await AuditLog.create({
@@ -692,16 +801,79 @@ export const deleteUser = async (req: AuthRequest, res: Response): Promise<void>
           role: user.role,
           devicesUnassigned: totals.devicesUnassigned,
           mediaDeleted: totals.mediaDeleted,
+          licensesRevoked: totals.licensesRevoked,
+          licensesTransferred: totals.licensesTransferred,
+          usersTransferred: totals.usersTransferred,
         },
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
       });
     }
 
-    res.json({ success: true });
+    res.json({ success: true, licensesRevoked: totals.licensesRevoked, licensesTransferred: totals.licensesTransferred, usersTransferred: totals.usersTransferred });
   } catch (error) {
     console.error('Delete user error:', error);
     res.status(500).json({ error: 'Failed to delete user' });
+  }
+};
+
+/**
+ * GET /users/:id/delete-preview — what deleting this account will do.
+ * For dealers this mirrors purgeUserAccount's transferToAdmin path so the
+ * admin sees exactly what survives (licenses → admin, active-device users →
+ * admin) before confirming.
+ */
+export const getUserDeletePreview = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const user = await User.findById(req.params.id).select('role email businessName').lean();
+    if (!user) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    if (user.role !== 'dealer') {
+      res.json({ isDealer: false });
+      return;
+    }
+
+    const treeUsers = await User.find({ parentId: user._id, role: 'user' }).select('_id').lean();
+    const treeIds = [user._id, ...treeUsers.map((u: any) => u._id)];
+    const ownerObjectIds = treeIds.map((id: any) => new mongoose.Types.ObjectId(id));
+
+    const [licenseCounts, activeOwners, deviceCount, mediaCount] = await Promise.all([
+      License.aggregate([
+        { $match: { ownerId: { $in: ownerObjectIds }, status: { $in: ['unused', 'active', 'suspended'] } } },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+      Device.distinct('assignedUserId', {
+        assignedUserId: { $in: treeUsers.map((u: any) => u._id) },
+        activated: true,
+      }),
+      Device.countDocuments({ assignedUserId: { $in: treeIds } }),
+      Media.countDocuments({ uploadedBy: { $in: treeIds } }),
+    ]);
+
+    const kept = new Set(activeOwners.map(String));
+    const usersKept = treeUsers.filter((u: any) => kept.has(String(u._id))).length;
+    const lic: Record<string, number> = {};
+    for (const row of licenseCounts) lic[row._id] = row.count;
+
+    res.json({
+      isDealer: true,
+      totalCustomers: treeUsers.length,
+      usersTransferred: usersKept,
+      usersDeleted: treeUsers.length - usersKept,
+      devicesAssigned: deviceCount,
+      mediaFiles: mediaCount,
+      licenses: {
+        unused: lic.unused || 0,
+        active: lic.active || 0,
+        suspended: lic.suspended || 0,
+        total: (lic.unused || 0) + (lic.active || 0) + (lic.suspended || 0),
+      },
+    });
+  } catch (error) {
+    console.error('Delete preview error:', error);
+    res.status(500).json({ error: 'Failed to build delete preview' });
   }
 };
 
@@ -1051,6 +1223,15 @@ export const suspendUser = async (req: AuthRequest, res: Response): Promise<void
       }
     }
 
+    // Kill live sockets so a suspended account stops receiving pushes
+    // immediately. Dealer suspension also drops every customer socket in
+    // the tree (sub-user sockets ride their parent's room).
+    disconnectUserSockets(String(target._id));
+    if (target.role === 'dealer') {
+      const scope = await getDealerScopeUserIds(String(target._id));
+      for (const id of scope) disconnectUserSockets(id);
+    }
+
     await cacheDelPattern('users:*');
     await cacheDelPattern('devices:*');
 
@@ -1077,6 +1258,65 @@ export const suspendUser = async (req: AuthRequest, res: Response): Promise<void
  * deactivated BY the suspension (reason='suspended') are reactivated;
  * devices deactivated for other reasons (expired/manual) stay off.
  */
+/**
+ * Reactivate devices this suspension turned off — but ONLY those still
+ * entitled to play. 'suspended' is also written by legacy license revokes,
+ * so every candidate is re-validated: a live bound license, adminOnly mode,
+ * or a legacy expiry plan still inside its window. Anything else (revoked
+ * license, expired plan, dead license) stays off.
+ */
+const reactivateSuspendedDevices = async (scopeQuery: any): Promise<{ reactivated: number; skipped: number }> => {
+  const candidates = await Device.find({
+    activated: false,
+    deactivatedReason: 'suspended',
+    ...scopeQuery,
+  }).select('deviceId licenseId mode expiresAt graceEndsAt').lean();
+  if (!candidates.length) return { reactivated: 0, skipped: 0 };
+
+  const now = new Date();
+  const licenseIds = [...new Set(candidates.map((d: any) => d.licenseId).filter(Boolean).map(String))];
+  const liveLicenses = licenseIds.length
+    ? await License.find({ _id: { $in: licenseIds }, status: 'active' }).select('graceEndsAt').lean()
+    : [];
+  const liveLicenseIds = new Set(
+    liveLicenses.filter((l: any) => !l.graceEndsAt || new Date(l.graceEndsAt) > now).map((l: any) => String(l._id))
+  );
+
+  // Devices that ever had a license bound are NOT eligible via the legacy
+  // expiry-plan path — a null licenseId there means revoked/expired, not free.
+  const everBound = new Set(
+    (await License.distinct('boundDeviceId', { boundDeviceId: { $in: candidates.map((d: any) => d._id) } }))
+      .map(String)
+  );
+
+  const eligibleIds: any[] = [];
+  const eligibleDeviceIds: string[] = [];
+  let skipped = 0;
+  for (const d of candidates as any[]) {
+    const licensed = !!d.licenseId && liveLicenseIds.has(String(d.licenseId));
+    const adminOnly = d.mode === 'adminOnly';
+    const legacyPlan = !d.licenseId
+      && !everBound.has(String(d._id))
+      && !!d.expiresAt
+      && (!d.graceEndsAt || new Date(d.graceEndsAt) > now);
+    if (licensed || adminOnly || legacyPlan) {
+      eligibleIds.push(d._id);
+      eligibleDeviceIds.push(d.deviceId);
+    } else {
+      skipped++;
+    }
+  }
+  if (!eligibleIds.length) return { reactivated: 0, skipped };
+
+  const result = await Device.updateMany(
+    { _id: { $in: eligibleIds } },
+    { $set: { activated: true, deactivatedReason: null } }
+  );
+  // Only reactivated devices need fresh active-cache entries.
+  for (const id of eligibleDeviceIds.slice(0, 1000)) await invalidateDeviceActive(id);
+  return { reactivated: result.modifiedCount || 0, skipped };
+};
+
 export const unsuspendUser = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const target = await User.findById(req.params.id);
@@ -1096,49 +1336,24 @@ export const unsuspendUser = async (req: AuthRequest, res: Response): Promise<vo
     await target.save();
 
     let reactivatedDevices = 0;
+    let skippedDevices = 0;
     if (target.role === 'dealer') {
       const scope = await getDealerScopeUserIds(String(target._id));
-      const result = await Device.updateMany(
-        {
-          activated: false,
-          deactivatedReason: 'suspended',
-          $or: [
-            { assignedUserId: { $in: scope } },
-            { createdBy: target._id, assignedUserId: { $in: [...scope, null] } },
-          ],
-        },
-        { $set: { activated: true, deactivatedReason: null } }
-      );
-      reactivatedDevices = result.modifiedCount || 0;
-      // Reactivated devices need fresh active-cache entries so file access
-      // and config delivery work again immediately.
-      const reactivated = await Device.find({
-        activated: true,
-        deactivatedReason: null,
+      const outcome = await reactivateSuspendedDevices({
         $or: [
           { assignedUserId: { $in: scope } },
           { createdBy: target._id, assignedUserId: { $in: [...scope, null] } },
         ],
-      }).select('deviceId').limit(500);
-      for (const d of reactivated) await invalidateDeviceActive(d.deviceId);
+      });
+      reactivatedDevices = outcome.reactivated;
+      skippedDevices = outcome.skipped;
     } else if (target.role === 'user') {
-      // Reactivate only devices THIS suspension turned off — devices
-      // deactivated for other reasons (expired/manual) stay off.
-      const result = await Device.updateMany(
-        {
-          activated: false,
-          deactivatedReason: 'suspended',
-          assignedUserId: target._id,
-        },
-        { $set: { activated: true, deactivatedReason: null } }
-      );
-      reactivatedDevices = result.modifiedCount || 0;
-      const reactivated = await Device.find({
-        activated: true,
-        deactivatedReason: null,
-        assignedUserId: target._id,
-      }).select('deviceId').limit(500);
-      for (const d of reactivated) await invalidateDeviceActive(d.deviceId);
+      // Reactivate only devices THIS suspension turned off AND that are
+      // still entitled — devices deactivated for other reasons
+      // (expired/revoked/manual) stay off.
+      const outcome = await reactivateSuspendedDevices({ assignedUserId: target._id });
+      reactivatedDevices = outcome.reactivated;
+      skippedDevices = outcome.skipped;
     }
 
     await cacheDelPattern('users:*');
@@ -1151,12 +1366,12 @@ export const unsuspendUser = async (req: AuthRequest, res: Response): Promise<vo
         action: 'unsuspend_user',
         targetType: 'user',
         targetId: req.params.id,
-        details: { email: target.email, role: target.role, reactivatedDevices },
+        details: { email: target.email, role: target.role, reactivatedDevices, skippedDevices },
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),
       });
     }
-    res.json({ success: true, suspended: false, reactivatedDevices });
+    res.json({ success: true, suspended: false, reactivatedDevices, skippedDevices });
   } catch (error) {
     console.error('Unsuspend user error:', error);
     res.status(500).json({ error: 'Failed to unsuspend user' });

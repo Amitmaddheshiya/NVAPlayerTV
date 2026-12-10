@@ -333,6 +333,7 @@ export const deleteDealerCustomer = async (req: AuthRequest, res: Response): Pro
           email: customer.email,
           devicesUnassigned: totals.devicesUnassigned,
           mediaDeleted: totals.mediaDeleted,
+          licensesRevoked: totals.licensesRevoked,
         },
         ipAddress: req.ip,
         userAgent: req.get('user-agent'),

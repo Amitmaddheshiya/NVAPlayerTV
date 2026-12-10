@@ -118,9 +118,10 @@ parent password resets clear the lock.
 | DELETE | `/:id/logo` | admin | Remove dealer logo |
 | POST | `/` | admin | Create user (any role; password policy enforced) |
 | PUT | `/:id` | admin | Update user (password changes policy-checked; resets clear login lock) |
-| POST | `/:id/suspend` | admin | Suspend user |
+| POST | `/:id/suspend` | admin | Suspend user — blocks login, deactivates devices, revokes sockets, and denies media-file access |
 | POST | `/:id/unsuspend` | admin | Unsuspend user |
-| DELETE | `/:id` | admin | Delete user |
+| GET | `/:id/delete-preview` | admin | Preview what a delete will do — for dealers: live licenses → admin, customers with active devices → admin, rest deleted |
+| DELETE | `/:id` | admin | Delete user. **Dealer delete = offboarding:** live purchased/grant licenses transfer to the admin account (active keys keep devices running), customers with ≥1 active device are re-parented to admin, everything else is purged. Comp licenses are revoked. Dealer-initiated customer deletes and non-dealer deletes keep the revoke-everything behavior |
 | POST | `/:id/devices` | admin | Assign devices — rejected with `400` when the FINAL assigned count would exceed `maxDevicesPerUser` (devices not in the list are unassigned, so swaps within the limit are allowed) |
 
 ### Dealer — `/api/dealer` (role: dealer, scope = own customers)
@@ -143,7 +144,7 @@ no expiry/mode/grace changes, no expired-device reactivation.
 ### Dealer licensing — `/api/dealer` (same mount, `dealerOnly`)
 | Method | Path | Description |
 |---|---|---|
-| GET | `/products` | Buyable products with dealer-tier pricing |
+| GET | `/products` | Buyable products with pricing (tier discount applies per order quantity — see note below) |
 | POST | `/orders` | Place order (manual payment → pending) |
 | GET | `/orders` | Own orders |
 | POST | `/orders/:id/cancel` | Cancel pending order |
@@ -154,9 +155,9 @@ no expiry/mode/grace changes, no expired-device reactivation.
 | Method | Path | Description |
 |---|---|---|
 | GET/POST/PUT/DELETE | `/products[/:id]` | Product catalog CRUD (sku, mode, price, discounts, grace, validity) |
-| GET/PUT | `/tier-thresholds` | Dealer tier license-count thresholds + refund deduction % |
+| GET/PUT | `/tier-thresholds` | Per-order quantity thresholds for Silver/Gold/Platinum bulk discounts + refund deduction % |
 | GET | `/orders` | All orders (QR-activation orders include `activation` metadata + live `activationDevice` status + buyer phone) |
-| POST | `/orders/:id/confirm` | Confirm payment → auto-generate licenses; QR-activation orders also upsert + activate the target device (`activation` in response) |
+| POST | `/orders/:id/confirm` | Confirm payment → auto-generate licenses; QR-activation orders also upsert + activate the target device (`activation` in response). `transactionRef` is unique across pending/paid orders (DB-enforced) — a reused reference is rejected |
 | GET | `/orders/:id/refund-preview` | Per-license refund preview (status, pricePaid, refundAmount after deduction %, 7-day window state) |
 | POST | `/orders/:id/refund` | Partial refund — body `{ licenseIds[], reason? }`; revokes only selected UNUSED purchased licenses (active/comp/grant rejected), amount computed server-side, order → `refunded` when no refundable licenses remain |
 | DELETE | `/orders/:id` | Delete order record |
@@ -177,7 +178,7 @@ the resulting order.
 | GET | `/products` | Sellable usb/lan products with MRP + `isLifetime` flag (cloud/adminOnly excluded) |
 | GET | `/device/:id` | Device registration status (`exists`, `activated`, `mode`, `name`) |
 | GET | `/qr.png?d=<deviceId>` | QR PNG encoding the `/activate` URL (shown on the TV lock screen) |
-| POST | `/` | Create pending activation order. Body: `deviceId`, `deviceName`, `businessName`, `mobile` (10-digit), `location`, `mode` (`usb`\|`lan`), `productSku`. Finds/creates a `user` account by mobile, stores `Order.activation` metadata. 409 if device already activated or a pending order exists for it |
+| POST | `/` | Create pending activation order. Body: `deviceId`, `deviceName`, `businessName`, `mobile` (10-digit), `location`, `mode` (`usb`\|`lan`), `productSku`. Finds/creates a `user` account by mobile, stores `Order.activation` metadata. 409 if device already activated or a pending order exists for it. Rate-limited 10 req/15min per IP; pending orders auto-cancel after 72h so they can't block a device forever |
 
 ### Audit — `/api/audit-logs`
 | Method | Path | Auth | Description |

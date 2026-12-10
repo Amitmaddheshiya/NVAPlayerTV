@@ -9,6 +9,7 @@ import {
   createUser,
   updateUser,
   deleteUser,
+  getUserDeletePreview,
   assignDevices,
   getUserStats,
   getDealersUsage,
@@ -54,6 +55,7 @@ router.get('/:id/stats', auth, adminOnly, getUserStats);
 router.post('/', auth, adminOnly, createUser);
 router.post('/:id/suspend', auth, adminOnly, suspendUser);
 router.post('/:id/unsuspend', auth, adminOnly, unsuspendUser);
+router.get('/:id/delete-preview', auth, adminOnly, getUserDeletePreview);
 router.put('/:id', auth, adminOnly, updateUser);
 router.delete('/:id', auth, adminOnly, deleteUser);
 router.post('/:id/devices', auth, adminOnly, assignDevices);

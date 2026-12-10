@@ -21,10 +21,15 @@ export function isExpiryPlan(value: unknown): value is ExpiryPlan {
   return typeof value === 'string' && (EXPIRY_PLANS as readonly string[]).includes(value);
 }
 
-export function clampGraceDays(value: unknown): number {
+export function clampGraceDays(
+  value: unknown,
+  bounds?: { defaultDays?: number; maxDays?: number }
+): number {
+  const fallback = Number.isFinite(bounds?.defaultDays) ? Number(bounds?.defaultDays) : DEFAULT_GRACE_DAYS;
+  const max = Number.isFinite(bounds?.maxDays) ? Number(bounds?.maxDays) : MAX_GRACE_DAYS;
   const n = Math.trunc(Number(value));
-  if (!Number.isFinite(n)) return DEFAULT_GRACE_DAYS;
-  return Math.max(0, Math.min(MAX_GRACE_DAYS, n));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(max, n));
 }
 
 /**

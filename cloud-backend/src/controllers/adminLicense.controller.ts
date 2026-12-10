@@ -385,13 +385,12 @@ export const refundOrderLicenses = async (req: AuthRequest, res: Response): Prom
 /**
  * DELETE /admin/orders/:id — permanently remove an order record.
  * Safety rules (deep-checked, not just status):
- *  - 'paid' orders are NEVER deleted — they are financial records and always
- *    have live licenses. Admin must Refund first (which revokes licenses and
- *    flips status to 'refunded'), then delete.
+ *  - 'paid' and 'refunded' orders are NEVER deleted — they are financial
+ *    records (money moved in both directions).
  *  - Any order still referenced by a live license (unused/active/suspended)
  *    is blocked regardless of status — deleting it would orphan keys that a
  *    dealer could still claim.
- *  - pending / cancelled / refunded orders with no live licenses delete cleanly.
+ *  - pending / cancelled orders with no live licenses delete cleanly.
  */
 export const deleteOrderPayment = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
@@ -400,8 +399,11 @@ export const deleteOrderPayment = async (req: AuthRequest, res: Response): Promi
       res.status(404).json({ error: 'Order not found' });
       return;
     }
-    if (order.status === 'paid') {
-      res.status(400).json({ error: 'Paid orders cannot be deleted — refund the order first, then delete it.' });
+    if (order.status === 'paid' || order.status === 'refunded') {
+      // Paid AND refunded orders are financial records — money moved in both
+      // directions. Only pending/cancelled orders (no money involved) may be
+      // hard-deleted.
+      res.status(400).json({ error: `${order.status === 'paid' ? 'Paid' : 'Refunded'} orders cannot be deleted — they are financial records.` });
       return;
     }
     const liveLicenses = await License.countDocuments({
@@ -474,6 +476,11 @@ export const deleteLicenses = async (req: AuthRequest, res: Response): Promise<v
       // block cleanup, otherwise old revoked keys can never be deleted.
       if (lic.status === 'active' || lic.status === 'suspended') {
         skipped.push({ licenseKey: lic.licenseKey, status: lic.status, reason: 'license is live on a device' });
+      } else if (lic.status === 'unused' && lic.licenseSource === 'purchased') {
+        // Paid-but-unclaimed keys are customer assets — deleting them loses
+        // money with no refund trail. Refund through the order flow first
+        // (refund marks them 'revoked', which IS deletable below).
+        skipped.push({ licenseKey: lic.licenseKey, status: lic.status, reason: 'paid license — refund through the order first' });
       } else {
         eligible.push(lic);
       }
@@ -558,11 +565,12 @@ export const grantDealerModeLimit = async (req: AuthRequest, res: Response): Pro
       res.status(400).json({ error: 'Invalid mode' });
       return;
     }
-    const amount = Math.max(1, Math.min(10000, Math.round(Number(qty) || 0)));
-    if (!amount) {
+    const rawQty = Math.round(Number(qty));
+    if (!Number.isFinite(rawQty) || rawQty < 1) {
       res.status(400).json({ error: 'qty must be a positive integer' });
       return;
     }
+    const amount = Math.min(10000, rawQty);
     const dealer = await User.findById(dealerId);
     if (!dealer || dealer.role !== 'dealer') {
       res.status(404).json({ error: 'Dealer not found' });

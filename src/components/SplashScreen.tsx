@@ -36,10 +36,11 @@ const RING_COLORS = ["#ff9933", "#ff9933", "#ff9933", "#ff9933", "#f8fafc", "#f8
 // (no react-native-svg in this project).
 const CHAKRA_SPOKES = 24;
 const CHAKRA_NAVY = "#000080";
-// Sized slightly larger than the orb's white middle row (~1/3 of ORB_SIZE)
-// so all 24 spokes stay clearly visible at TV distance.
-const CHAKRA_SIZE = ORB_SIZE * 0.36;
-const CHAKRA_RADIUS = CHAKRA_SIZE / 2 - 4;
+// Real Ashoka Chakra proportions: thin rim, 24 spokes that stop at a
+// small centre nave (~18% of diameter) — spokes do NOT converge to a
+// single point. Sized to sit inside the orb's white middle row.
+const CHAKRA_SIZE = ORB_SIZE * 0.3;
+const CHAKRA_HUB = CHAKRA_SIZE * 0.18;
 
 /**
  * TV boot splash — RN port of the CMS BrandLogo lockup with an
@@ -336,7 +337,7 @@ const styles = StyleSheet.create({
     width: CHAKRA_SIZE,
     height: CHAKRA_SIZE,
     borderRadius: CHAKRA_SIZE / 2,
-    borderWidth: 3.5,
+    borderWidth: 2.5,
     borderColor: CHAKRA_NAVY,
   },
   chakraSpokeWrap: {
@@ -348,16 +349,18 @@ const styles = StyleSheet.create({
   },
   chakraSpoke: {
     position: "absolute",
-    left: -1.5,
-    top: -CHAKRA_RADIUS,
-    width: 3,
-    height: CHAKRA_RADIUS,
+    left: -1,
+    // Real chakra: spoke runs from just inside the rim to the hub edge —
+    // it must NOT reach the centre, otherwise all 24 lines converge.
+    top: -(CHAKRA_SIZE / 2) + 1.5,
+    width: 2,
+    height: CHAKRA_SIZE / 2 - 1.5 - CHAKRA_HUB / 2,
     backgroundColor: CHAKRA_NAVY,
   },
   chakraHub: {
-    width: 11,
-    height: 11,
-    borderRadius: 5.5,
+    width: CHAKRA_HUB,
+    height: CHAKRA_HUB,
+    borderRadius: CHAKRA_HUB / 2,
     backgroundColor: CHAKRA_NAVY,
   },
   textWrap: {

@@ -6,7 +6,7 @@ import User from '../models/User';
 import GlobalConfig from '../models/GlobalConfig';
 import env from '../config/env';
 import { cacheSet } from '../config/redis';
-import { AuthRequest } from '../middleware/auth.middleware';
+import { AuthRequest, hasSuspendedAncestor } from '../middleware/auth.middleware';
 import { resolveAccountType } from './user.controller';
 import { validatePassword } from '../utils/passwordPolicy';
 
@@ -119,6 +119,12 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 
     if ((user as any).suspended) {
       res.status(403).json({ error: 'This account has been suspended. Contact your administrator.' });
+      return;
+    }
+    // Ancestor suspension: sub-users and dealer customers cannot log in
+    // while the account above them (parent customer or dealer) is suspended.
+    if (user.parentId && await hasSuspendedAncestor(user.parentId)) {
+      res.status(403).json({ error: 'A parent account has been suspended. Contact your administrator.' });
       return;
     }
 

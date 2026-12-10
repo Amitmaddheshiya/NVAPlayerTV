@@ -7,6 +7,7 @@ import { connectSocket } from '../services/socket';
 import { BrandLogo } from './BrandLogo';
 import { MadeInIndia } from './MadeInIndia';
 import { AnnouncementBanner } from './AnnouncementBanner';
+import { SupportContact } from './SupportContact';
 
 /** Real-time admin alerts (suspicious dealer activity, fingerprint mismatch). */
 const AdminAlertListener = () => {
@@ -107,6 +108,7 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
             <div className="px-4 pt-4 border-t border-gray-700 mt-4">
               <div className="text-sm text-gray-400 mb-2">Logged in as</div>
               <div className="text-sm font-medium mb-3">{user.email || 'Admin'}</div>
+              <SupportContact dark usePublic={false} />
               <MadeInIndia dark className="justify-center" />
             </div>
           </nav>
@@ -148,6 +150,7 @@ export const AdminLayout = ({ children }: AdminLayoutProps) => {
               <div className="text-sm text-gray-400">Logged in as</div>
               <div className="text-sm font-medium">{user.email || 'Admin'}</div>
             </div>
+            <SupportContact dark />
             <button
               onClick={handleLogout}
               className="w-full flex items-center gap-3 px-4 py-3 rounded-lg text-gray-300 hover:bg-gray-800 hover:text-white transition-colors"

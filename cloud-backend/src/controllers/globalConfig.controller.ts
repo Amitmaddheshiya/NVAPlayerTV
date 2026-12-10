@@ -13,9 +13,46 @@ export const getConfig = async (req: AuthRequest, res: Response): Promise<void> 
   }
 };
 
+/**
+ * GET /config/public — anonymous-safe subset. The APK, login page and public
+ * activation flow only need update/branding/announcement/quota-display
+ * fields; internal economics (tier thresholds, refund deduction) and
+ * security/session tuning are NEVER exposed publicly.
+ */
+export const getPublicConfig = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const config: any = await (GlobalConfig as any).getConfig();
+    res.json({
+      apkVersion: config.apkVersion,
+      apkUrl: config.apkUrl || null,
+      apkMinVersion: config.apkMinVersion || null,
+      apkForceUpdate: !!config.apkForceUpdate,
+      apkRolloutPercent: config.apkRolloutPercent ?? 100,
+      logoUrl: config.logoUrl || null,
+      logoText: config.logoText || null,
+      supportPhone: config.supportPhone || null,
+      supportEmail: config.supportEmail || null,
+      announcementText: config.announcementText || null,
+      announcementType: config.announcementType || 'info',
+      maintenanceMode: !!config.maintenanceMode,
+      maintenanceMessage: config.maintenanceMessage || null,
+      storageLimitGB: config.storageLimitGB,
+      monthlyUploadLimitGB: config.monthlyUploadLimitGB,
+      singleUploadLimitMB: config.singleUploadLimitMB,
+      maxDevicesPerUser: config.maxDevicesPerUser,
+      monthlyUploadOpsLimit: config.monthlyUploadOpsLimit,
+      monthlyAssignOpsLimit: config.monthlyAssignOpsLimit,
+      deviceHeartbeatSeconds: config.deviceHeartbeatSeconds ?? 900,
+    });
+  } catch (error) {
+    console.error('Get public config error:', error);
+    res.status(500).json({ error: 'Failed to fetch config' });
+  }
+};
+
 export const updateConfig = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, apkMinVersion, apkForceUpdate, apkRolloutPercent, logoText, maintenanceMode, maintenanceMessage, announcementText, announcementType, modeExpiryDays, loginMaxAttempts, loginLockoutMinutes, sessionTimeoutHours, sessionIdleMinutes } = req.body;
+    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, apkMinVersion, apkForceUpdate, apkRolloutPercent, logoText, supportPhone, supportEmail, maintenanceMode, maintenanceMessage, announcementText, announcementType, modeExpiryDays, loginMaxAttempts, loginLockoutMinutes, sessionTimeoutHours, sessionIdleMinutes, defaultGraceDays, maxGraceDays, deviceHeartbeatSeconds } = req.body;
 
     // Validate numeric quota fields: must be finite, non-negative numbers.
     const numericFields: Record<string, unknown> = {
@@ -63,6 +100,14 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       res.status(400).json({ error: 'logoText must be a string' });
       return;
     }
+    if (supportPhone !== undefined && supportPhone !== null && typeof supportPhone !== 'string') {
+      res.status(400).json({ error: 'supportPhone must be a string' });
+      return;
+    }
+    if (supportEmail !== undefined && supportEmail !== null && typeof supportEmail !== 'string') {
+      res.status(400).json({ error: 'supportEmail must be a string' });
+      return;
+    }
     if (maintenanceMode !== undefined && typeof maintenanceMode !== 'boolean') {
       res.status(400).json({ error: 'maintenanceMode must be a boolean' });
       return;
@@ -97,6 +142,33 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       }
     }
 
+    // Grace/heartbeat tuning: bounded integers. maxGraceDays must stay >=
+    // defaultGraceDays or every default would clamp below itself.
+    const timingFields: Record<string, { min: number; max: number }> = {
+      defaultGraceDays: { min: 0, max: 365 },
+      maxGraceDays: { min: 1, max: 365 },
+      deviceHeartbeatSeconds: { min: 60, max: 3600 },
+    };
+    for (const [field, bounds] of Object.entries(timingFields)) {
+      const value = (req.body as any)[field];
+      if (value !== undefined) {
+        const num = Number(value);
+        if (!Number.isInteger(num) || num < bounds.min || num > bounds.max) {
+          res.status(400).json({ error: `${field} must be an integer between ${bounds.min} and ${bounds.max}` });
+          return;
+        }
+      }
+    }
+    // Cross-check against STORED values too — sending only one of the pair
+    // must not silently invert the invariant against the other.
+    const storedForCheck: any = await (GlobalConfig as any).getConfig();
+    const effectiveDefaultGrace = defaultGraceDays !== undefined ? Number(defaultGraceDays) : Number(storedForCheck?.defaultGraceDays ?? 3);
+    const effectiveMaxGrace = maxGraceDays !== undefined ? Number(maxGraceDays) : Number(storedForCheck?.maxGraceDays ?? 30);
+    if (effectiveMaxGrace < effectiveDefaultGrace) {
+      res.status(400).json({ error: 'maxGraceDays must be greater than or equal to defaultGraceDays' });
+      return;
+    }
+
     // Per-mode auto-expiry days: object of non-negative integers, 0 = disabled.
     if (modeExpiryDays !== undefined) {
       if (!modeExpiryDays || typeof modeExpiryDays !== 'object' || Array.isArray(modeExpiryDays)) {
@@ -127,6 +199,8 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     if (apkForceUpdate !== undefined) config.apkForceUpdate = apkForceUpdate;
     if (apkRolloutPercent !== undefined) config.apkRolloutPercent = Number(apkRolloutPercent);
     if (logoText !== undefined) config.logoText = typeof logoText === 'string' ? logoText.trim().slice(0, 12) : logoText;
+    if (supportPhone !== undefined) config.supportPhone = typeof supportPhone === 'string' ? supportPhone.trim().slice(0, 30) : supportPhone;
+    if (supportEmail !== undefined) config.supportEmail = typeof supportEmail === 'string' ? supportEmail.trim().slice(0, 120) : supportEmail;
     if (maintenanceMode !== undefined) config.maintenanceMode = maintenanceMode;
     if (maintenanceMessage !== undefined) config.maintenanceMessage = typeof maintenanceMessage === 'string' ? maintenanceMessage.trim() : maintenanceMessage;
     if (announcementText !== undefined) config.announcementText = typeof announcementText === 'string' ? announcementText.trim() : announcementText;
@@ -135,6 +209,9 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     if (loginLockoutMinutes !== undefined) config.loginLockoutMinutes = Number(loginLockoutMinutes);
     if (sessionTimeoutHours !== undefined) config.sessionTimeoutHours = Number(sessionTimeoutHours);
     if (sessionIdleMinutes !== undefined) config.sessionIdleMinutes = Number(sessionIdleMinutes);
+    if (defaultGraceDays !== undefined) config.defaultGraceDays = Number(defaultGraceDays);
+    if (maxGraceDays !== undefined) config.maxGraceDays = Number(maxGraceDays);
+    if (deviceHeartbeatSeconds !== undefined) config.deviceHeartbeatSeconds = Number(deviceHeartbeatSeconds);
     if (modeExpiryDays !== undefined) {
       config.modeExpiryDays = {
         lan: Number(modeExpiryDays.lan) || 0,

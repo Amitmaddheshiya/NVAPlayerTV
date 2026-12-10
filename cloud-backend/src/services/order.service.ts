@@ -97,6 +97,10 @@ export async function createOrder(input: CreateOrderInput): Promise<{ order?: IO
         createdBy: input.buyerId,
       });
     } catch (err: any) {
+      // paymentRef unique-index violation is not an orderNo race — surface it.
+      if (err?.code === 11000 && err?.keyPattern?.paymentRef) {
+        return { error: 'This payment reference is already used by another order' };
+      }
       if (err?.code !== 11000 || attempt === 2) throw err;
     }
   }
@@ -165,14 +169,26 @@ async function activateOrderDevice(order: IOrder): Promise<{ activated: boolean;
         activated: false,
       });
     } else {
-      // Keep customer details fresh; mode follows what was paid for.
-      device.name = String(act.deviceName || act.businessName || device.name || deviceId).trim().slice(0, 120);
-      if (['lan', 'cloud', 'usb', 'adminOnly'].includes(mode)) device.mode = mode as any;
-      if (!device.assignedUserId) device.assignedUserId = order.buyerId;
-      if (act.businessName) device.contactName = String(act.businessName).trim().slice(0, 160);
-      if (act.mobile) device.mobileNo = String(act.mobile).trim().slice(0, 20);
-      if (act.location) device.location = String(act.location).trim().slice(0, 160);
-      await device.save();
+      // Already live — a second order must never rewrite a running device.
+      if ((device as any).activated) {
+        return { activated: false, deviceId, error: 'Device is already activated' };
+      }
+      // Device owned by someone else (assignedUserId set and not this buyer):
+      // leave every field untouched — the license claim below will fail the
+      // owner-scope check anyway, and we must not clobber the real owner's
+      // device details with attacker-supplied QR form data.
+      const ownedByOther = !!device.assignedUserId && String(device.assignedUserId) !== String(order.buyerId);
+      if (!ownedByOther) {
+        // Keep customer details fresh; mode follows what was paid for — but
+        // never change the mode of a device that already holds a license.
+        device.name = String(act.deviceName || act.businessName || device.name || deviceId).trim().slice(0, 120);
+        if (!device.licenseId && ['lan', 'cloud', 'usb', 'adminOnly'].includes(mode)) device.mode = mode as any;
+        if (!device.assignedUserId) device.assignedUserId = order.buyerId;
+        if (act.businessName) device.contactName = String(act.businessName).trim().slice(0, 160);
+        if (act.mobile) device.mobileNo = String(act.mobile).trim().slice(0, 20);
+        if (act.location) device.location = String(act.location).trim().slice(0, 160);
+        await device.save();
+      }
     }
 
     if (license.status === 'active' && String(license.boundDeviceId) === String(device._id)) {
@@ -207,11 +223,33 @@ export async function confirmOrder(orderId: string, adminId: string, transaction
   }
   if (order.status !== 'pending') return { ok: false, error: `Order is already ${order.status}` };
 
+  // One transaction reference can fund exactly one order — a reused UPI/txn
+  // ID on a second order is either an admin mistake or fraud.
+  const ref = transactionRef ? String(transactionRef).trim().slice(0, 120) : '';
+  if (ref) {
+    const dup = await Order.countDocuments({ paymentRef: ref, status: 'paid', _id: { $ne: order._id } });
+    if (dup > 0) {
+      return { ok: false, error: 'This transaction reference is already used by another paid order' };
+    }
+  }
+
   order.status = 'paid';
   order.paidAt = new Date();
   order.paidBy = new mongoose.Types.ObjectId(adminId);
-  if (transactionRef) order.paymentRef = String(transactionRef).trim().slice(0, 120);
-  await order.save();
+  if (ref) order.paymentRef = ref;
+  try {
+    await order.save();
+  } catch (err: any) {
+    // Unique paymentRef index — a concurrent confirm claimed this reference
+    // between our check and save. Revert the status flip and report.
+    if (err?.code === 11000 && err?.keyPattern?.paymentRef) {
+      order.status = 'pending';
+      order.paidAt = null;
+      order.paidBy = undefined;
+      return { ok: false, error: 'This transaction reference is already used by another paid order' };
+    }
+    throw err;
+  }
 
   await generateLicensesForOrder(order);
   await invalidateDealerQuota();

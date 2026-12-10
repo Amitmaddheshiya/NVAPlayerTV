@@ -7,6 +7,7 @@ import { Button } from '../components/ui/Button';
 import { areaHomePath, getUserArea } from '../utils/userArea';
 import { BrandLogo } from '../components/BrandLogo';
 import { MadeInIndia } from '../components/MadeInIndia';
+import { SupportContact } from '../components/SupportContact';
 
 export const Login = () => {
   const [email, setEmail] = useState('');
@@ -79,6 +80,7 @@ export const Login = () => {
               {loading ? 'Logging in...' : 'Login'}
             </Button>
           </form>
+          <SupportContact usePublic />
         </CardContent>
       </Card>
     </div>

@@ -2,6 +2,190 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-10 (GlobalConfig — grace days + server-owned heartbeat)
+
+- **Grace days now configurable** — new `defaultGraceDays` (default 3) and
+  `maxGraceDays` (default 30) on `GlobalConfig`, editable in Admin →
+  Config → Device Timing & Grace. `clampGraceDays` accepts bounds;
+  `createDevice`, `updateDevice` (plan/grace change) and mode-change
+  auto-expiry all pass the configured values. `maxGraceDays >=
+  defaultGraceDays` is enforced server-side.
+- **`modeExpiryDays` finally has a UI** — the per-mode auto-expiry days
+  (lan/cloud/usb/adminOnly) were API-only; the same Config card now
+  exposes them. Defaults: lan=365, cloud=365, usb=0, adminOnly=0. A
+  startup migration seeds these on existing GlobalConfig docs that still
+  hold the old all-zero values.
+- **Heartbeat interval is server-owned** — new
+  `deviceHeartbeatSeconds` (default 900, range 60–3600) on GlobalConfig,
+  echoed as `heartbeatSeconds` on every `POST /devices/:id/heartbeat`
+  response and in `GET /config/public`. The APK adopts it live
+  (`cloudService.applyServerHeartbeatInterval`) and re-arms its timer —
+  no APK update needed to retune cadence.
+- **Offline threshold auto-derives** — the backend offline-detection job
+  now computes its threshold from the same config value
+  (`heartbeatSeconds × 2 + 120s` jitter ≈ 32min at the 900s default)
+  instead of the stale hardcoded 8 minutes that assumed a 180s heartbeat.
+  Fixes false-offline flapping when a heartbeat is delayed.
+- **Licensed devices exempt from mode auto-expiry** — `validityDays=0`
+  on a Product means lifetime (FREE-* grant licenses rely on this), so
+  `modeExpiryDays` must never override it. Both mode-change paths
+  (`POST /devices/:id/mode` and `PUT /devices/:id` with `mode`) now skip
+  auto-expiry when `device.licenseId` is set — previously the dedicated
+  endpoint leaked the mode default onto lifetime-licensed devices, and
+  the PUT path skipped `modeExpiryDays` entirely (inconsistent).
+
+## 2026-12-10 (CMS — global support contact)
+
+- **Admin → Config → Support Contact card** — new `supportPhone` /
+  `supportEmail` fields on `GlobalConfig` (phone max 30 chars, email max
+  120). Saved via the existing `PUT /config` endpoint.
+- **Shown everywhere dealers/users need help** — new `SupportContact`
+  component renders tap-to-call (`tel:`) and tap-to-mail (`mailto:`)
+  links in the sidebar footer (desktop + mobile menu) of Admin, User and
+  Dealer layouts, and on the login page. Hidden entirely when both
+  fields are empty.
+- **API** — `GET /config/public`, `GET /config/branding` and
+  `GET /config/branding/public` now return `supportPhone`/`supportEmail`
+  so the unauthenticated login page can show them too.
+
+## 2026-12-10 (Cloud backend — suspended users count fix)
+
+- **`GET /users?suspended=true|false` now actually filters** — `getUsers`
+  destructured the `suspended` query param but never applied it to the
+  Mongo filter, so the admin dashboard "Suspended" card showed the total
+  user count instead of the suspended count. `suspended=true` now matches
+  `suspended: true`; `suspended=false` matches `$ne: true` so legacy docs
+  without the field still count as active.
+
+## 2026-12-10 (APK — remote DOWN-key screen rotation)
+
+- **DOWN key rotates the screen on tvMode (USB/LAN) devices** — pressing
+  DPAD_DOWN on the TV remote cycles orientation
+  horizontal → vertical → reverse-horizontal → reverse-vertical. The
+  native side already emitted `tvRemoteKey` "down" events
+  (`MainActivity.kt`); they were previously unused in JS.
+- **Player-only gate** — rotation works only while the bare player is on
+  screen. USB settings, admin/CMS panel, mode selection, splash/boot,
+  activation/lock, maintenance, update, APK-download, PDF-conversion and
+  emergency-alert screens all keep it disabled via
+  `playerScreenActiveRef`.
+- **Persistent across power cycles** — the choice is stored in AsyncStorage
+  key `screen_orientation_override_v1` (NOT config.json), so the embedded
+  CMS server config re-fetched on every boot cannot wipe it. USB Settings
+  panel saves now sync the same override so panel and remote never fight.
+- **Cloud mode excluded** — server config owns orientation there; the
+  override only applies when `appMode === "tvMode"`. 400ms debounce guards
+  against remote key-repeat.
+
+## 2026-12-10 (Docs — master audit prompt)
+
+- Added `docs/MASTER_AUDIT_PROMPT.md` — a reusable, project-specific
+  audit & testing prompt covering all four deployables (TV APK, cloud
+  backend, cloud CMS, legacy server), business domains (roles/tenancy,
+  licensing, device lifecycle, config/schedules, media, branding), and
+  audit dimensions (functional, security, data integrity, error
+  handling, performance, production readiness). Re-run anytime by
+  asking Cascade to read the file and execute the audit.
+
+## 2026-12-10 (Suspension hardening — media + socket cutoff)
+
+- **Suspended users lose media access** — `fileAccessAuth` now selects and
+  checks `User.suspended` (15s cache) and returns `403 Account is suspended`.
+  Previously a suspended dealer/customer could keep streaming media files
+  with their existing JWT until token expiry.
+- **Suspended users' sockets are killed** — socket auth middleware now
+  rejects suspended users, and `suspendUser` force-disconnects the target's
+  `user:<id>` room (dealer suspension also drops every customer socket in
+  the tree; sub-user sockets ride their parent's room). New helper
+  `disconnectUserSockets()` in `socket/socket.ts`.
+- **Audit correction** — all backend search endpoints were already
+  case-insensitive (`'i'` regex flag); no change needed. Dealer-delete
+  media cleanup already matched the requested behavior (deleted accounts'
+  media purged, admin-transferred customers' media kept).
+
+## 2026-12-10 (Dealer offboarding — license/user transfer on delete)
+
+- **Dealer delete no longer kills customer devices** — when an ADMIN deletes
+  a dealer, `purgeUserAccount` runs in transfer mode: live purchased/grant
+  licenses move to the admin account (active keys keep their devices
+  running), customers with ≥1 active device are re-parented to admin
+  (role stays `user`), and only the rest of the tree is purged. Comp
+  licenses are still revoked. Dealer-initiated customer deletes and
+  non-dealer deletes keep the old revoke-everything behavior.
+- **Delete preview** — `GET /api/users/:id/delete-preview` (admin) returns
+  what a dealer delete will transfer vs delete; the AdminDealers delete
+  dialog shows it before confirming. Response/audit now include
+  `licensesTransferred` + `usersTransferred`.
+
+## 2026-12-10 (Payment/order/QR/sub-user hardening — round 2)
+
+Backend (`cloud-backend`):
+
+- **One payment ref = one order, DB-enforced** — new partial unique index
+  on `Order.paymentRef` (pending/paid only; cancelled/refunded keep their
+  ref for accounting but don't block reuse). `createOrder` and
+  `confirmOrder` now surface duplicate-key errors instead of retrying or
+  crashing, closing the concurrent-confirm race the app-level check
+  couldn't.
+- **Tier clarified as per-order bulk discount** — pricing stays
+  order-quantity-based (silver/gold/platinum unlock only by buying enough
+  in ONE order; lifetime license count never affects price). Removed the
+  misleading lifetime-tier displays: `DealerSettings` account overview,
+  `AdminDealers` list rows, and the entitlements modal tier/next-tier
+  lines (purchased-license count kept).
+- **QR activation abuse hardened** — `POST /api/public/activate` gets a
+  strict 10/15min per-IP rate limit; pending activation orders older than
+  72h are auto-cancelled so a fake/abandoned order can't block a device's
+  real activation; `activateOrderDevice` refuses already-activated
+  devices and no longer overwrites name/mode/contact of a device owned by
+  someone else (attacker-supplied QR data can't hijack it).
+- **Sub-user permission gaps closed** — `PATCH /devices/:id/mode` now
+  requires the `devices` permission; `auth` middleware merges stored
+  sub-user permissions over schema defaults so legacy accounts without a
+  permissions object no longer get implicit access (subUsers stays off).
+
+## 2026-12-10 (License & suspension leak fixes — deep hardening)
+
+Backend (`cloud-backend`):
+
+- **Unsuspend no longer revives dead licenses** — license revocation now
+  marks devices `deactivatedReason: 'license-revoked'` (new enum value)
+  instead of `'suspended'`, and `unsuspendUser` re-validates every
+  candidate: only devices with a still-valid bound license, `adminOnly`
+  mode, or a live legacy expiry plan are reactivated. Revoked/expired
+  licenses stay off. Response/audit now report `skippedDevices`.
+- **Account purge revokes owned licenses** — `purgeUserAccount` (admin
+  user delete + dealer customer delete) now revokes every `unused`/
+  `active`/`suspended` license owned by the deleted tree
+  (`revokedReason: 'owner-deleted'`), deactivating any foreign device
+  still bound to one. Paid keys can no longer be orphaned.
+- **Paid keys protected from bulk delete** — `DELETE /admin/licenses`
+  skips `unused` + `purchased` licenses ("refund through the order
+  first"); only comp/grant/expired/revoked keys are deletable.
+- **Suspension cascades through the tree** — new `hasSuspendedAncestor`
+  helper walks the parent chain; `auth` middleware, `login`, and
+  `fileAccess` now reject sub-users/customers while any ancestor
+  (parent customer or dealer) is suspended.
+- **License claim/renew race fixed** — device binding is now an atomic
+  `Device.updateOne` conditioned on the previously-read `licenseId`;
+  on conflict the freshly-claimed license rolls back to `unused`
+  instead of being orphaned. Old license retires only after the new
+  bind succeeds.
+- **Sub-user license routes gated** — `POST/GET /devices/:id/license*`
+  and `POST /devices` now require `devices` permission.
+- **Duplicate payment refs blocked** — `confirmOrder` rejects a
+  `transactionRef` already used by another paid order.
+- **Grant qty validated** — `POST /admin/dealers/:id/grant` rejects
+  `qty < 1` instead of silently granting 1 license.
+- **Refunded orders undeletable** — `DELETE /admin/orders/:id` now
+  blocks `refunded` orders too (financial records).
+- **Public config whitelisted** — `GET /config/public` returns only
+  update/branding/announcement/quota-display fields; tier thresholds,
+  refund deduction and security/session tuning are no longer exposed.
+  Admin UI switched to the full `GET /config` endpoint.
+- **License sweep 15 min** — expired licenses stop counting toward
+  dealer tier/quota within 15 minutes instead of an hour.
+
 ## 2026-12-09 (CMS apply → silent, no splash)
 
 - Embedded CMS (`EmbeddedCmsServer.java`) and LAN CMS (`server/routes/config.js`)
@@ -32,8 +216,9 @@ Important code changes, bug fixes and features. Newest first.
   segmented ring dots match the same palette. The centre brand letter is
   replaced by a navy Ashoka Chakra (24 spokes + hub, drawn with plain
   Views — no SVG dependency). Black background and arrow/text animation
-  unchanged. Chakra enlarged (0.36× orb) with thicker ring/spokes/hub so
-  all 24 spokes are clearly visible at TV distance.
+  unchanged. Chakra matches real Ashoka Chakra proportions — thin rim,
+  24 spokes stopping at a small centre nave (~18% diameter), sized
+  inside the orb's white middle row (0.3×).
 
 ## 2026-12-09 (CMS "Made in India" badge)
 
@@ -1736,5 +1921,7 @@ See `docs/PRODUCTION_PROGRESS.md` for the full itemized list. Highlights:
 - Cloud mode: device activation, heartbeat config sync, emergency alerts,
   offline media cache with staged generations, schedule templates,
   sub-user RBAC, chunked/resumable uploads.
+- LAN mode: TV-hosted embedded CMS, QR access, USB playback, kiosk
+  auto-reopen (see README APK section).
 - LAN mode: TV-hosted embedded CMS, QR access, USB playback, kiosk
   auto-reopen (see README APK section).

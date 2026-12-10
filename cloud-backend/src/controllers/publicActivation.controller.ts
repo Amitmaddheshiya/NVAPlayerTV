@@ -145,6 +145,13 @@ export const createActivationOrder = async (req: Request, res: Response): Promis
     }
 
     // ---- one pending activation order per device ----
+    // Pending orders older than the TTL are auto-cancelled first so an
+    // abandoned/fake order can't block the device's real activation forever.
+    const ACTIVATION_ORDER_TTL_MS = 72 * 60 * 60 * 1000;
+    await Order.updateMany(
+      { 'activation.deviceId': deviceId, status: 'pending', createdAt: { $lt: new Date(Date.now() - ACTIVATION_ORDER_TTL_MS) } },
+      { $set: { status: 'cancelled' } }
+    );
     const pending = await Order.findOne({
       'activation.deviceId': deviceId,
       status: 'pending',

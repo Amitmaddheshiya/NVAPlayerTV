@@ -10,6 +10,16 @@ See `CHANGELOG.md` for as-built details (incl. license renewal
 IMPLEMENTED — TV lock-screen QR → public `/activate` page → pending order →
 admin confirm auto-activates the device (`Order.activation` +
 `activateOrderDevice` in `order.service.ts`, `/api/public/activate/*`).
+**Update 2026-12-10 (CORRECTION):** the "dealer tiers auto-calculated from
+total active purchased licenses" design below (§0, §3.1, §3.5) was NOT the
+final behavior. As-built: tier is decided **per order by that order's total
+quantity only** (`getPriceQuote` in `pricing.service.ts`) — a dealer's
+lifetime license count never affects price. Silver/Gold/Platinum are bulk-buy
+discounts for a single order, not a dealer status. `User.tier`,
+`getDealerTier`, `getTierProgress`, `refreshDealerTier` still exist but only
+feed informational displays (no pricing effect); lifetime-tier UI was
+removed from dealer/admin pages on 2026-12-10. Do NOT reintroduce
+lifetime-count pricing.
 Date: 2026-12-03
 
 ---
@@ -171,7 +181,7 @@ cloudServerUrl?: string    // BYOS only
 - `generateLicenses(order)` → N keys per item, status `unused`.
 - `claimLicense({licenseKey, deviceId})` → validate: exists, `unused`, product.mode === device.mode (or device.mode==='cloudByos' accepts cloud-byos only), owner scope → bind, set `startsAt`, compute `expiresAt` (one_time→null; annual/yearly→+validityDays), `graceEndsAt`, status `active`, sync device fields.
 - `consumeFreeSlot(device)` → activation without key when free capacity remains → `licenseSource='free'`.
-- `revokeLicense(licenseId, reason)` → status `revoked` → if bound device → deactivate (`deactivatedReason='suspended'`).
+- `revokeLicense(licenseId, reason)` → status `revoked` → if bound device → deactivate (`deactivatedReason='license-revoked'` — distinct from account suspension so unsuspend never revives revoked devices).
 - `renewLicense(oldLicenseId, newOrder)` → extends `expiresAt = max(now, old.expiresAt) + validityDays`.
 - `syncDeviceExpiry(device)` → write license dates onto device doc.
 
@@ -295,8 +305,8 @@ cloudServerUrl?: string    // BYOS only
 | License expiry | sweep job (existing) deactivates after `graceEndsAt`; slot frees; tier recounts |
 | Renewal | new license `renewedFrom` chain; `expiresAt = max(now, old) + validity` — no lost days |
 | Refund | licenses `revoked` → bound devices deactivate |
-| Dealer suspended | existing cascade deactivates tree; licenses → `suspended` (reactivate on unsuspend) |
-| Dealer deleted | licenses revoked, devices handled per existing delete rules |
+| Dealer suspended | devices deactivate; licenses → `suspended`; descendants (customers/sub-users) blocked via ancestor check in auth/login/fileAccess; unsuspend re-validates each device's license before reactivating |
+| Dealer/user deleted | `purgeUserAccount` revokes every live license owned by the tree (`owner-deleted`) and deactivates foreign devices still bound to them — no orphaned paid keys |
 | Quota race | Redis `dq:` cache invalidated on every license/device/grant write; TTL 30s worst-case |
 | Price change mid-order | order stores snapshot — old orders keep old price |
 | Tier downgrade | immediate recount; past orders safe via snapshot |

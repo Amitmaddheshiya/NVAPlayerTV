@@ -20,6 +20,9 @@ export interface IGlobalConfig extends Document {
   logoUrl?: string;
   /** Global brand text for the animated BrandLogo live-write (overrides per-page fallback). */
   logoText?: string;
+  /** Public support contact shown in CMS sidebars/login — dealers & users call/mail for help. */
+  supportPhone?: string;
+  supportEmail?: string;
   /** When true, non-admin logins are rejected and non-admin mutations return 503. */
   maintenanceMode: boolean;
   maintenanceMessage?: string;
@@ -40,6 +43,13 @@ export interface IGlobalConfig extends Document {
   tierThresholds: { silver: number; gold: number; platinum: number };
   /** % deducted from a license's purchase price when it is refunded. 0-100. */
   refundDeductionPct: number;
+  /** Default grace days applied when a device/user does not specify one. */
+  defaultGraceDays: number;
+  /** Upper bound for any grace-days value (device field, API input). */
+  maxGraceDays: number;
+  /** APK heartbeat interval in seconds — echoed on every heartbeat response so
+   *  devices and the offline-detection threshold stay in sync. */
+  deviceHeartbeatSeconds: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -60,6 +70,8 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
     apkRolloutPercent: { type: Number, default: 100, min: 0, max: 100 },
     logoUrl: { type: String, trim: true },
     logoText: { type: String, trim: true },
+    supportPhone: { type: String, trim: true },
+    supportEmail: { type: String, trim: true },
     maintenanceMode: { type: Boolean, default: false },
     maintenanceMessage: { type: String, trim: true },
     announcementText: { type: String, trim: true },
@@ -69,8 +81,8 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
     sessionTimeoutHours: { type: Number, default: 168, min: 1 },
     sessionIdleMinutes: { type: Number, default: 30, min: 0 },
     modeExpiryDays: {
-      lan: { type: Number, default: 0, min: 0 },
-      cloud: { type: Number, default: 0, min: 0 },
+      lan: { type: Number, default: 365, min: 0 },
+      cloud: { type: Number, default: 365, min: 0 },
       usb: { type: Number, default: 0, min: 0 },
       adminOnly: { type: Number, default: 0, min: 0 },
     },
@@ -80,6 +92,9 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
       platinum: { type: Number, default: 50, min: 0 },
     },
     refundDeductionPct: { type: Number, default: 30, min: 0, max: 100 },
+    defaultGraceDays: { type: Number, default: 3, min: 0, max: 365 },
+    maxGraceDays: { type: Number, default: 30, min: 1, max: 365 },
+    deviceHeartbeatSeconds: { type: Number, default: 900, min: 60, max: 3600 },
   },
   { timestamps: true }
 );

@@ -287,6 +287,10 @@ export async function claimLicense(
   const key = String(licenseKey || '').trim().toUpperCase();
   if (!key) return { ok: false, error: 'License key is required' };
 
+  // licenseId as it exists in the DB right now — the atomic device update
+  // below is conditioned on it so two concurrent claims can't both win.
+  const prevLicenseId = device.licenseId ?? null;
+
   // One ACTIVE license per device. Buying more licenses is always allowed —
   // they stay 'unused' until claimed. A device whose current license is
   // expired/revoked (or past grace) may claim a new key; the stale binding
@@ -373,18 +377,40 @@ export async function claimLicense(
   // an admin/manual/suspended deactivation must stay off until explicitly
   // re-enabled (same rule as renewDeviceLicense).
   const wasExpiredOff = device.deactivatedReason === 'expired';
+  if (wasExpiredOff || (!device.activated && !device.deactivatedReason)) {
+    device.deactivatedReason = null;
+    device.activated = true;
+  }
   device.licenseId = license._id;
   device.licenseSource = toDeviceLicenseSource(license.licenseSource);
   device.expiresAt = expiresAt;
   device.graceEndsAt = graceEndsAt;
   device.graceDays = product.graceDays;
-  // Claiming a license activates the device — unless it was deliberately
-  // turned off for another reason (manual/suspended/fingerprint).
-  if (wasExpiredOff || (!device.activated && !device.deactivatedReason)) {
-    device.deactivatedReason = null;
-    device.activated = true;
+
+  // Atomic device bind: only succeeds while licenseId still equals what we
+  // read at entry. A concurrent claim/renew/revoke flips it first → we lose
+  // and roll the claimed license back to 'unused' instead of orphaning it.
+  const bound = await Device.updateOne(
+    { _id: device._id, licenseId: prevLicenseId },
+    {
+      $set: {
+        licenseId: license._id,
+        licenseSource: device.licenseSource,
+        expiresAt,
+        graceEndsAt,
+        graceDays: product.graceDays,
+        activated: device.activated,
+        deactivatedReason: device.deactivatedReason,
+      },
+    }
+  );
+  if (!bound.modifiedCount) {
+    await License.updateOne(
+      { _id: claimed._id, status: 'active', boundDeviceId: device._id },
+      { $set: { status: 'unused', boundDeviceId: null, startsAt: null, expiresAt: null, graceEndsAt: null } }
+    );
+    return { ok: false, error: 'Device license changed concurrently — please retry' };
   }
-  await device.save();
   // Activation may flip false→true — drop any cached inactive marker.
   await invalidateDeviceActive(device.deviceId);
 
@@ -411,6 +437,9 @@ export async function renewDeviceLicense(
     return { ok: false, error: 'Device has no license to renew. Claim a license first.' };
   }
 
+  // licenseId as read from the DB — the atomic device update below is
+  // conditioned on it so concurrent renew/claim/revoke can't both win.
+  const prevLicenseId = device.licenseId ?? null;
   const oldLicense = await License.findById(device.licenseId);
 
   const license = await License.findOne({ licenseKey: key });
@@ -477,25 +506,50 @@ export async function renewDeviceLicense(
   );
   if (!claimed) return { ok: false, error: 'License is no longer available' };
 
-  // Retire the previous license so it stops counting as active.
-  if (oldLicense && (oldLicense.status === 'active' || oldLicense.status === 'expired')) {
-    oldLicense.status = 'expired';
-    await oldLicense.save();
-  }
-
   // Only the expiry sweep's deactivation is reversed by a renewal — an
   // admin/suspended deactivation must stay off until explicitly re-enabled.
   const wasExpiredOff = device.deactivatedReason === 'expired';
+  if (wasExpiredOff || (!device.activated && !device.deactivatedReason)) {
+    device.deactivatedReason = null;
+    device.activated = true;
+  }
   device.licenseId = license._id;
   device.licenseSource = toDeviceLicenseSource(license.licenseSource);
   device.expiresAt = expiresAt;
   device.graceEndsAt = graceEndsAt;
   device.graceDays = product.graceDays;
-  if (wasExpiredOff || (!device.activated && !device.deactivatedReason)) {
-    device.deactivatedReason = null;
-    device.activated = true;
+
+  // Atomic device bind — same guard as claimLicense. On conflict the new
+  // license rolls back to 'unused' and the old license stays untouched.
+  const bound = await Device.updateOne(
+    { _id: device._id, licenseId: prevLicenseId },
+    {
+      $set: {
+        licenseId: license._id,
+        licenseSource: device.licenseSource,
+        expiresAt,
+        graceEndsAt,
+        graceDays: product.graceDays,
+        activated: device.activated,
+        deactivatedReason: device.deactivatedReason,
+      },
+    }
+  );
+  if (!bound.modifiedCount) {
+    await License.updateOne(
+      { _id: claimed._id, status: 'active', boundDeviceId: device._id },
+      { $set: { status: 'unused', boundDeviceId: null, startsAt: null, expiresAt: null, graceEndsAt: null, renewedFromLicenseId: null } }
+    );
+    return { ok: false, error: 'Device license changed concurrently — please retry' };
   }
-  await device.save();
+
+  // Retire the previous license so it stops counting as active — only after
+  // the device bind succeeded, so a lost race never strands the old license.
+  if (oldLicense && (oldLicense.status === 'active' || oldLicense.status === 'expired')) {
+    oldLicense.status = 'expired';
+    await oldLicense.save();
+  }
+
   // Activation may flip false→true — drop any cached inactive marker.
   await invalidateDeviceActive(device.deviceId);
 
@@ -518,7 +572,7 @@ export async function revokeLicense(licenseId: string | object, reason: string):
     const boundDevice = await Device.findById(license.boundDeviceId).select('deviceId').lean();
     await Device.updateOne(
       { _id: license.boundDeviceId },
-      { $set: { activated: false, deactivatedReason: 'suspended', licenseId: null, licenseSource: null } }
+      { $set: { activated: false, deactivatedReason: 'license-revoked', licenseId: null, licenseSource: null } }
     );
     if (boundDevice?.deviceId) await invalidateDeviceActive(boundDevice.deviceId);
   }

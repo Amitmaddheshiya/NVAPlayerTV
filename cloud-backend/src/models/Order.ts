@@ -130,5 +130,19 @@ const OrderSchema = new Schema<IOrder>(
 
 OrderSchema.index({ buyerId: 1, status: 1 });
 OrderSchema.index({ status: 1, createdAt: -1 });
+// One payment reference = one order, enforced by the DB (not just app-level
+// checks) so two concurrent confirms can't both win. Scoped to pending/paid:
+// cancelled/refunded orders keep their ref for accounting but must not block
+// a legitimate re-use of the reference on a new order.
+OrderSchema.index(
+  { paymentRef: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      paymentRef: { $type: 'string' },
+      status: { $in: ['pending', 'paid'] },
+    },
+  }
+);
 
 export default mongoose.model<IOrder>('Order', OrderSchema);

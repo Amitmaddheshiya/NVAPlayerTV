@@ -279,6 +279,7 @@ export const userAPI = {
   changePassword: (currentPassword: string, newPassword: string) =>
     api.post('/users/me/change-password', { currentPassword, newPassword }),
   deleteUser: (id: string) => api.delete(`/users/${id}`),
+  getDeletePreview: (id: string) => api.get(`/users/${id}/delete-preview`),
   suspendUser: (id: string, reason?: string) => api.post(`/users/${id}/suspend`, { reason }),
   unsuspendUser: (id: string) => api.post(`/users/${id}/unsuspend`),
   assignDevices: (id: string, deviceIds: string[]) =>
@@ -349,6 +350,7 @@ export const deviceLicenseAPI = {
 // Global Config
 export const configAPI = {
   getConfig: () => api.get('/config/public'),
+  getAdminConfig: () => api.get('/config'),
   updateConfig: (data: any) => api.put('/config', data),
   cleanupPreview: () => api.get('/config/cleanup/preview'),
   runCleanup: () => api.post('/config/cleanup'),

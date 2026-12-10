@@ -520,9 +520,14 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       const configDoc = await Device.findOne({ deviceId }).select('config').lean();
       if (configDoc?.config) configPayload = rewriteConfigMediaUrlsForDelivery(configDoc.config);
     }
+    // Heartbeat cadence is server-owned: echoing it here lets the APK adopt
+    // interval changes without an app update, and keeps the offline-detection
+    // threshold (derived from the same value) in sync automatically.
+    const hbConfig: any = await (GlobalConfig as any).getConfig();
     res.json({
       success: true,
       configVersion,
+      heartbeatSeconds: Number(hbConfig?.deviceHeartbeatSeconds) || 900,
       emergencyAlert: device.emergencyAlert || null,
       mode: device.mode,
       effectiveMode: resolveEffectiveMode(device.mode),
@@ -1111,10 +1116,15 @@ export const createDevice = async (req: AuthRequest, res: Response): Promise<voi
     // Dealers cannot pick expiry/grace — they always get the mode default.
     const isDealer = req.userRole === 'dealer';
     const plan: any = !isDealer && isExpiryPlan(expiryPlan) ? expiryPlan : 'never';
-    const grace = isDealer ? clampGraceDays(undefined) : clampGraceDays(graceDays);
+    const globalConfig: any = await (GlobalConfig as any).getConfig();
+    const graceBounds = {
+      defaultDays: Number(globalConfig?.defaultGraceDays ?? 3),
+      maxDays: Number(globalConfig?.maxGraceDays ?? 30),
+    };
+    const grace = isDealer ? clampGraceDays(undefined, graceBounds) : clampGraceDays(graceDays, graceBounds);
     let { expiresAt, graceEndsAt } = computeExpiryDates(plan, grace);
     if (!expiresAt) {
-      const modeDays = Number((await (GlobalConfig as any).getConfig())?.modeExpiryDays?.[isDeviceMode(mode) ? mode : 'usb']) || 0;
+      const modeDays = Number(globalConfig?.modeExpiryDays?.[isDeviceMode(mode) ? mode : 'usb']) || 0;
       if (modeDays > 0) {
         ({ expiresAt, graceEndsAt } = computeExpiryFromDays(modeDays, grace));
       }
@@ -1449,6 +1459,11 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       res.status(400).json({ error: 'This device has a license — expiry is managed by the license. Renew it with a license key or change the plan instead.' });
       return;
     }
+    const graceCfg: any = await (GlobalConfig as any).getConfig();
+    const graceBounds = {
+      defaultDays: Number(graceCfg?.defaultGraceDays ?? 3),
+      maxDays: Number(graceCfg?.maxGraceDays ?? 30),
+    };
     if (updates.expiryPlan !== undefined) {
       if (req.userRole !== 'admin') {
         res.status(403).json({ error: 'Only admins can change the expiry plan' });
@@ -1458,7 +1473,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
         res.status(400).json({ error: 'Invalid expiryPlan. Allowed values: 7d, 30d, 3m, 6m, 1y, never' });
         return;
       }
-      const grace = updates.graceDays !== undefined ? clampGraceDays(updates.graceDays) : clampGraceDays(device.graceDays);
+      const grace = updates.graceDays !== undefined ? clampGraceDays(updates.graceDays, graceBounds) : clampGraceDays(device.graceDays, graceBounds);
       const { expiresAt, graceEndsAt } = computeExpiryDates(updates.expiryPlan, grace);
       device.expiryPlan = updates.expiryPlan;
       device.expiresAt = expiresAt;
@@ -1476,7 +1491,7 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
         res.status(403).json({ error: 'Only admins can change grace days' });
         return;
       }
-      const grace = clampGraceDays(updates.graceDays);
+      const grace = clampGraceDays(updates.graceDays, graceBounds);
       device.graceDays = grace;
       expiryChanged = true;
       if (device.expiresAt) {
@@ -1561,6 +1576,25 @@ export const updateDevice = async (req: AuthRequest, res: Response): Promise<voi
       if (planError) {
         res.status(400).json({ error: planError });
         return;
+      }
+    }
+
+    // Per-mode auto-expiry on mode change — same rule as the dedicated mode
+    // endpoint: a non-licensed device with no expiry picks up the new mode's
+    // default. Licensed devices are exempt (license owns expiry; validityDays=0
+    // means lifetime). Without this, changing mode via PUT /devices/:id skipped
+    // modeExpiryDays while POST /devices/:id/mode applied it — inconsistent.
+    if (modeChanged && !device.expiresAt && !device.licenseId) {
+      const modeCfg: any = await (GlobalConfig as any).getConfig();
+      const modeDays = Number(modeCfg?.modeExpiryDays?.[device.mode]) || 0;
+      if (modeDays > 0) {
+        const auto = computeExpiryFromDays(modeDays, clampGraceDays(device.graceDays, {
+          defaultDays: Number(modeCfg?.defaultGraceDays ?? 3),
+          maxDays: Number(modeCfg?.maxGraceDays ?? 30),
+        }));
+        device.expiresAt = auto.expiresAt;
+        device.graceEndsAt = auto.graceEndsAt;
+        expiryChanged = true;
       }
     }
 
@@ -1710,10 +1744,17 @@ export const updateDeviceMode = async (req: AuthRequest, res: Response): Promise
 
     // Per-mode auto-expiry: a device with no manual expiry picks up the new
     // mode's default from GlobalConfig. Existing expiries are never overridden.
-    if (!device.expiresAt) {
-      const modeDays = Number((await (GlobalConfig as any).getConfig())?.modeExpiryDays?.[device.mode]) || 0;
+    // Licensed devices are exempt — their expiry is owned by the license
+    // (validityDays=0 means lifetime and must never be overridden by the
+    // mode default, e.g. FREE-* grant licenses).
+    if (!device.expiresAt && !device.licenseId) {
+      const modeCfg: any = await (GlobalConfig as any).getConfig();
+      const modeDays = Number(modeCfg?.modeExpiryDays?.[device.mode]) || 0;
       if (modeDays > 0) {
-        const auto = computeExpiryFromDays(modeDays, clampGraceDays(device.graceDays));
+        const auto = computeExpiryFromDays(modeDays, clampGraceDays(device.graceDays, {
+          defaultDays: Number(modeCfg?.defaultGraceDays ?? 3),
+          maxDays: Number(modeCfg?.maxGraceDays ?? 30),
+        }));
         device.expiresAt = auto.expiresAt;
         device.graceEndsAt = auto.graceEndsAt;
       }

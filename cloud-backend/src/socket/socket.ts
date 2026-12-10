@@ -29,8 +29,8 @@ export const initializeSocket = (httpServer: HTTPServer): void => {
           if (!verifiedDeviceId) throw new Error('Device is inactive or unauthorized');
           socket.data.identity = { role: 'device', deviceId: verifiedDeviceId };
         } else if ((decoded.role === 'admin' || decoded.role === 'user' || decoded.role === 'sub-user' || decoded.role === 'dealer') && decoded.userId) {
-          const user = await User.findById(decoded.userId).select('role parentId');
-          if (!user || user.role !== decoded.role) throw new Error('User is inactive or unauthorized');
+          const user = await User.findById(decoded.userId).select('role parentId suspended');
+          if (!user || user.role !== decoded.role || user.suspended) throw new Error('User is inactive or unauthorized');
           socket.data.identity = { role: user.role, userId: String(user._id), parentId: user.parentId ? String(user.parentId) : undefined };
         } else {
           throw new Error('Invalid socket identity');
@@ -175,6 +175,17 @@ export const revokeDeviceSockets = (deviceId: string): void => {
   const room = io.in(`device:${deviceId}`);
   room.emit('device:deactivated');
   room.disconnectSockets(true);
+};
+
+/**
+ * Force-disconnect every socket in a user's room. Sub-user sockets also join
+ * their parent's room, so disconnecting the parent covers them. Used on
+ * account suspension so a suspended user stops receiving live pushes
+ * immediately instead of riding out their JWT/socket session.
+ */
+export const disconnectUserSockets = (userId: string): void => {
+  if (!io || !userId) return;
+  io.in(`user:${userId}`).disconnectSockets(true);
 };
 
 export const getSocketInstance = (): SocketIOServer => {

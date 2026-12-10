@@ -5,6 +5,7 @@ import app from './app';
 import { initializeSocket, pushDeviceHeartbeat, revokeDeviceSockets } from './socket/socket';
 import { getRedisClient } from './config/redis';
 import Device from './models/Device';
+import GlobalConfig from './models/GlobalConfig';
 import User from './models/User';
 import Order from './models/Order';
 import License from './models/License';
@@ -105,6 +106,22 @@ void (async () => {
     console.error('[CacheInfo Cleanup] Failed:', error);
   }
 
+  // One-time migration: modeExpiryDays shipped API-only with all-zero
+  // defaults, so an existing GlobalConfig doc keeps stored 0s even after the
+  // schema defaults changed to lan/cloud=365. All-zero means "never
+  // configured" (no UI existed before), so seed the new defaults once.
+  try {
+    const gc: any = await (GlobalConfig as any).getConfig();
+    const med = gc?.modeExpiryDays;
+    if (med && Number(med.lan) === 0 && Number(med.cloud) === 0 && Number(med.usb) === 0 && Number(med.adminOnly) === 0) {
+      gc.modeExpiryDays = { lan: 365, cloud: 365, usb: 0, adminOnly: 0 };
+      await gc.save();
+      console.log('[Config Migration] Seeded modeExpiryDays defaults (lan=365, cloud=365)');
+    }
+  } catch (error) {
+    console.error('[Config Migration] modeExpiryDays seed failed:', error);
+  }
+
   // Reconcile devices that already carry a schedule payload. This also clears
   // stale payloads when their templates were deleted while the server was
   // offline, without holding startup open for every device in the database.
@@ -127,15 +144,19 @@ void (async () => {
 
 // Background job to mark devices offline when heartbeats stop
 // Runs every 60 seconds to check for devices that haven't sent heartbeat recently.
-// APK heartbeat interval is 180s, so the threshold must tolerate at least one
-// missed heartbeat (360s) plus jitter — 8 minutes avoids online/offline flapping.
-const OFFLINE_THRESHOLD_MINUTES = 8;
+// The APK heartbeat interval is server-owned (GlobalConfig.deviceHeartbeatSeconds,
+// echoed on every heartbeat response). The offline threshold tolerates TWO missed
+// heartbeats plus 2 minutes of jitter — e.g. 900s interval → 32min threshold —
+// so a single delayed heartbeat never flaps a device offline.
 const CHECK_INTERVAL_SECONDS = 60;
 
 setInterval(async () => {
   try {
+    const hbConfig: any = await (GlobalConfig as any).getConfig();
+    const heartbeatSeconds = Number(hbConfig?.deviceHeartbeatSeconds) || 900;
+    const offlineThresholdMinutes = Math.ceil((heartbeatSeconds * 2 + 120) / 60);
     const threshold = new Date();
-    threshold.setMinutes(threshold.getMinutes() - OFFLINE_THRESHOLD_MINUTES);
+    threshold.setMinutes(threshold.getMinutes() - offlineThresholdMinutes);
 
     // Find all devices that are marked online but haven't sent heartbeat recently
     const staleDevices = await Device.find({
@@ -148,7 +169,7 @@ setInterval(async () => {
       // NOTE: do NOT cacheDelPattern('devices:*') here — every offline event
       // flushed the entire device-list cache for all users. Status staleness
       // is already bounded by the 60s list-cache TTL (same rule as heartbeat).
-      console.log(`[Offline Detection] Marked ${staleDevices.length} devices as offline (no heartbeat for ${OFFLINE_THRESHOLD_MINUTES}+ minutes)`);
+      console.log(`[Offline Detection] Marked ${staleDevices.length} devices as offline (no heartbeat for ${offlineThresholdMinutes}+ minutes)`);
       for (const device of staleDevices) {
         pushDeviceHeartbeat({ ...device.toObject(), status: 'offline' });
       }
@@ -158,7 +179,7 @@ setInterval(async () => {
   }
 }, CHECK_INTERVAL_SECONDS * 1000);
 
-console.log(`[Offline Detection] Background job running - checking every ${CHECK_INTERVAL_SECONDS}s, marking offline after ${OFFLINE_THRESHOLD_MINUTES}m without heartbeat`);
+console.log(`[Offline Detection] Background job running - checking every ${CHECK_INTERVAL_SECONDS}s; offline threshold derives from GlobalConfig.deviceHeartbeatSeconds (2 missed beats + 2m jitter)`);
 
 // Hourly sweep: auto-deactivate devices whose grace period has ended.
 // expiresAt is the user-facing expiry; graceEndsAt (= expiresAt + graceDays)
@@ -217,9 +238,10 @@ setTimeout(() => {
 }, 90 * 1000);
 console.log('[ExpirySweep] Background job scheduled (hourly + once after boot)');
 
-// Hourly sweep: licenses past graceEndsAt → 'expired' + bound device off.
-// Without this, expired licenses keep counting toward dealer tier/quota.
-const LICENSE_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
+// License sweep: licenses past graceEndsAt → 'expired' + bound device off.
+// 15-minute cadence — expired licenses must stop counting toward dealer
+// tier/quota quickly, and devices shouldn't keep playing long past expiry.
+const LICENSE_SWEEP_INTERVAL_MS = 15 * 60 * 1000;
 const runLicenseSweep = async () => {
   await sweepExpiredLicenses().catch((error) => console.error('[LicenseSweep] Job failed:', error));
   // Purge runs after expiry marking so freshly-expired licenses get their
@@ -232,7 +254,7 @@ setInterval(() => {
 setTimeout(() => {
   runLicenseSweep();
 }, 2 * 60 * 1000);
-console.log('[LicenseSweep] Background job scheduled (hourly + once after boot, incl. expired-license purge)');
+console.log('[LicenseSweep] Background job scheduled (every 15min + once after boot, incl. expired-license purge)');
 
 // Daily purge of archived media past the retention window. Only removes files
 // no device config or schedule template still references (in-use files are

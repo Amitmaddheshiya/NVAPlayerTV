@@ -185,6 +185,8 @@ export const getResolvedBranding = async (req: AuthRequest, res: Response): Prom
       logoText,
       announcementText: config?.announcementText || null,
       announcementType: config?.announcementType || 'info',
+      supportPhone: config?.supportPhone || null,
+      supportEmail: config?.supportEmail || null,
     });
   } catch (error) {
     console.error('Get branding error:', error);
@@ -202,6 +204,8 @@ export const getPublicBranding = async (_req: AuthRequest, res: Response): Promi
       logoText: config?.logoText || null,
       announcementText: config?.announcementText || null,
       announcementType: config?.announcementType || 'info',
+      supportPhone: config?.supportPhone || null,
+      supportEmail: config?.supportEmail || null,
     });
   } catch (error) {
     console.error('Get public branding error:', error);

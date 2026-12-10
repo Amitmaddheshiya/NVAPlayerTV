@@ -5,6 +5,7 @@ import {
   getActivationQr,
   createActivationOrder,
 } from '../controllers/publicActivation.controller';
+import { rateLimit } from '../middleware/rateLimit.middleware';
 
 const router = Router();
 
@@ -13,6 +14,8 @@ const router = Router();
 router.get('/products', getActivationProducts);
 router.get('/device/:id', getActivationDevice);
 router.get('/qr.png', getActivationQr);
-router.post('/', createActivationOrder);
+// Unauthenticated order creation — strict per-IP cap on top of the global
+// limiter so fake-order spam can't flood the admin queue or mint user docs.
+router.post('/', rateLimit(15 * 60 * 1000, 10), createActivationOrder);
 
 export default router;

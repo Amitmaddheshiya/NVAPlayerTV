@@ -6,7 +6,7 @@ import { SkeletonCard } from '../../components/ui/Skeleton';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Alert } from '../../components/ui/Alert';
-import { Save, Package, AlertCircle, Image as ImageIcon, Upload, Trash2, Megaphone, Wrench, Shield } from 'lucide-react';
+import { Save, Package, AlertCircle, Image as ImageIcon, Upload, Trash2, Megaphone, Wrench, Shield, LifeBuoy, Timer } from 'lucide-react';
 import { invalidateBrandingCache } from '../../components/BrandLogo';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
@@ -31,6 +31,12 @@ export const AdminConfig = () => {
     apkRolloutPercent: 100,
     logoUrl: '',
     logoText: '',
+    supportPhone: '',
+    supportEmail: '',
+    defaultGraceDays: 3,
+    maxGraceDays: 30,
+    deviceHeartbeatSeconds: 900,
+    modeExpiryDays: { lan: 365, cloud: 365, usb: 0, adminOnly: 0 },
     maintenanceMode: false,
     maintenanceMessage: '',
     announcementText: '',
@@ -59,7 +65,7 @@ export const AdminConfig = () => {
   const configQuery = useQuery({
     queryKey: ['admin-config'],
     queryFn: async () => {
-      const response = await configAPI.getConfig();
+      const response = await configAPI.getAdminConfig();
       return response.data;
     },
   });
@@ -82,6 +88,8 @@ export const AdminConfig = () => {
       // module cache + react-query cache so every layout picks them up now.
       invalidateBrandingCache();
       queryClient.invalidateQueries({ queryKey: ['branding-announcement'] });
+      queryClient.invalidateQueries({ queryKey: ['branding-support'] });
+      queryClient.invalidateQueries({ queryKey: ['branding-support-public'] });
       setAlertState({
         isOpen: true,
         title: 'Success',
@@ -311,6 +319,124 @@ export const AdminConfig = () => {
                 <p className="text-[10px] text-gray-400 mt-1">Animated text in the sidebar logo — max 12 characters. Overrides "Admin CMS"/"User CMS" everywhere.</p>
               </div>
               <p className="text-[10px] sm:text-xs text-gray-400">PNG, JPG, WEBP, GIF, SVG or ICO — max 2 MB.</p>
+            </CardContent>
+          </Card>
+
+          {/* Support Contact */}
+          <Card className="h-fit">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
+                <LifeBuoy className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
+                Support Contact
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 sm:space-y-3">
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                  Support Phone
+                </label>
+                <Input
+                  value={config.supportPhone || ''}
+                  onChange={(e) => setConfig({ ...config, supportPhone: e.target.value })}
+                  placeholder="e.g. +91 98765 43210"
+                  className="text-xs sm:text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                  Support Email
+                </label>
+                <Input
+                  value={config.supportEmail || ''}
+                  onChange={(e) => setConfig({ ...config, supportEmail: e.target.value })}
+                  placeholder="e.g. support@example.com"
+                  className="text-xs sm:text-sm"
+                />
+              </div>
+              <p className="text-[10px] sm:text-xs text-gray-400">Shown in every CMS sidebar and on the login page as tap-to-call / tap-to-mail links. Leave both empty to hide.</p>
+            </CardContent>
+          </Card>
+
+          {/* Device Timing & Grace */}
+          <Card className="h-fit">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
+                <Timer className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
+                Device Timing &amp; Grace
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 sm:space-y-3">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                    Default Grace (days)
+                  </label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={365}
+                    value={config.defaultGraceDays ?? 3}
+                    onChange={(e) => setConfig({ ...config, defaultGraceDays: Math.min(365, Math.max(0, parseInt(e.target.value) || 0)) })}
+                    placeholder="e.g. 3"
+                    className="text-xs sm:text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                    Max Grace (days)
+                  </label>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={config.maxGraceDays ?? 30}
+                    onChange={(e) => setConfig({ ...config, maxGraceDays: Math.min(365, Math.max(1, parseInt(e.target.value) || 1)) })}
+                    placeholder="e.g. 30"
+                    className="text-xs sm:text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                    Heartbeat (sec)
+                  </label>
+                  <Input
+                    type="number"
+                    min={60}
+                    max={3600}
+                    value={config.deviceHeartbeatSeconds ?? 900}
+                    onChange={(e) => setConfig({ ...config, deviceHeartbeatSeconds: Math.min(3600, Math.max(60, parseInt(e.target.value) || 60)) })}
+                    placeholder="e.g. 900"
+                    className="text-xs sm:text-sm"
+                  />
+                </div>
+              </div>
+              <p className="text-[10px] sm:text-xs text-gray-400">
+                Grace days = extra days a device keeps playing after expiry before auto-deactivation. Heartbeat = how often each TV checks in; the APK adopts this live and the offline threshold auto-adjusts (2 missed beats + 2 min).
+              </p>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                  Auto-Expiry Days per Mode
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(['lan', 'cloud', 'usb', 'adminOnly'] as const).map((m) => (
+                    <div key={m}>
+                      <label className="block text-[10px] sm:text-xs text-gray-500 mb-1 capitalize">{m === 'adminOnly' ? 'Admin Only' : m}</label>
+                      <Input
+                        type="number"
+                        min={0}
+                        value={config.modeExpiryDays?.[m] ?? 0}
+                        onChange={(e) => setConfig({
+                          ...config,
+                          modeExpiryDays: { ...(config.modeExpiryDays || { lan: 0, cloud: 0, usb: 0, adminOnly: 0 }), [m]: Math.max(0, parseInt(e.target.value) || 0) },
+                        })}
+                        placeholder="0 = never"
+                        className="text-xs sm:text-sm"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[10px] text-gray-400 mt-1">Days until a device in that mode auto-expires when no manual expiry is set. 0 = never expires.</p>
+              </div>
             </CardContent>
           </Card>
 

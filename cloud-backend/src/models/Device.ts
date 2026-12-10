@@ -78,7 +78,7 @@ export interface IDevice extends Document {
   expiresAt?: Date | null;
   graceEndsAt?: Date | null;
   graceDays?: number;
-  deactivatedReason?: 'expired' | 'manual' | 'suspended' | 'fingerprint_mismatch' | null;
+  deactivatedReason?: 'expired' | 'manual' | 'suspended' | 'fingerprint_mismatch' | 'license-revoked' | null;
   // License entitlement: which license this device consumes (null = free
   // pool / comp / adminOnly). licenseSource records why it is allowed.
   licenseId?: Types.ObjectId;
@@ -164,7 +164,7 @@ const DeviceSchema = new Schema<IDevice>(
     expiresAt: { type: Date, default: null },
     graceEndsAt: { type: Date, default: null },
     graceDays: { type: Number, default: 3, min: 0, max: 30 },
-    deactivatedReason: { type: String, enum: ['expired', 'manual', 'suspended', 'fingerprint_mismatch', null], default: null },
+    deactivatedReason: { type: String, enum: ['expired', 'manual', 'suspended', 'fingerprint_mismatch', 'license-revoked', null], default: null },
     deviceSecretHash: { type: String, select: false },
     deviceSecretSetAt: { type: Date },
     fingerprintHash: { type: String, select: false },

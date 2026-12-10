@@ -38,6 +38,7 @@ export const AdminDealers = () => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
+  const [deletePreview, setDeletePreview] = useState<any | null>(null);
   const [suspendTarget, setSuspendTarget] = useState<any | null>(null);
   const [activityDealer, setActivityDealer] = useState<any | null>(null);
   const [activityPage, setActivityPage] = useState(1);
@@ -192,6 +193,30 @@ export const AdminDealers = () => {
     }
   };
 
+  // Fetch the delete preview whenever a dealer is targeted for deletion.
+  useEffect(() => {
+    setDeletePreview(null);
+    if (!deleteTarget?._id) return;
+    userAPI.getDeletePreview(deleteTarget._id)
+      .then((r) => setDeletePreview(r.data))
+      .catch(() => setDeletePreview(null));
+  }, [deleteTarget?._id]);
+
+  const deleteMessage = (() => {
+    const name = deleteTarget?.businessName || deleteTarget?.email || '';
+    if (!deletePreview?.isDealer) {
+      return `Delete dealer "${name}"? This removes the dealer account and all customer accounts, unassigns their devices, and deletes their media.`;
+    }
+    const p = deletePreview;
+    const lines = [
+      `Delete dealer "${name}"?`,
+      `• ${p.licenses?.total || 0} live licenses → transfer to admin (${p.licenses?.active || 0} active keep devices running)`,
+      `• ${p.usersTransferred || 0} customers with active devices → move under admin (keep running)`,
+      `• ${p.usersDeleted || 0} other customers + dealer account + media → permanently deleted`,
+    ];
+    return lines.join('\n');
+  })();
+
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
@@ -258,7 +283,6 @@ export const AdminDealers = () => {
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">SUSPENDED</span>
                         )}
                       </div>
-                      <div className="text-[11px] text-gray-400 mt-0.5">{d.tier ? `Tier: ${d.tier}` : ''}</div>
                     </td>
                     <td className="px-5 py-3 text-gray-600">{d.email}{d.phone ? ` · ${d.phone}` : ''}{d.city ? ` · ${d.city}` : ''}</td>
                     <td className="px-5 py-3">
@@ -323,7 +347,6 @@ export const AdminDealers = () => {
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">SUSPENDED</span>
                       )}
                     </div>
-                    {d.tier && <div className="text-[11px] text-gray-400 mt-0.5">Tier: {d.tier}</div>}
                     <div className="text-xs text-gray-600 mt-1 break-words">{d.email}{d.phone ? ` · ${d.phone}` : ''}{d.city ? ` · ${d.city}` : ''}</div>
                   </div>
                   {d.logoUrl && (
@@ -439,11 +462,7 @@ export const AdminDealers = () => {
             {entLoading ? <div className="text-gray-500">Loading...</div> : entData && (
               <>
                 <div className="mb-4 p-3 bg-gray-50 rounded-lg text-sm">
-                  <div className="flex justify-between"><span className="text-gray-600">Tier</span><span className="font-semibold">{entData.tier}</span></div>
                   <div className="flex justify-between"><span className="text-gray-600">Purchased licenses</span><span className="font-semibold">{entData.progress?.licenseCount || 0}</span></div>
-                  {entData.progress?.nextTier && (
-                    <div className="text-xs text-gray-500 mt-1">{entData.progress.nextTier.needed} more → {entData.progress.nextTier.label}</div>
-                  )}
                 </div>
 
                 <div className="overflow-x-auto">
@@ -564,7 +583,7 @@ export const AdminDealers = () => {
       <ConfirmDialog
         open={!!deleteTarget}
         title="Delete Dealer"
-        message={`Delete dealer "${deleteTarget?.businessName || deleteTarget?.email}"? This removes the dealer account and all customer accounts, unassigns their devices, and deletes their media.`}
+        message={deleteMessage}
         confirmLabel="Delete"
         danger
         onConfirm={handleDelete}

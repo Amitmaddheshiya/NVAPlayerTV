@@ -147,7 +147,6 @@ export const DealerSettings = () => {
         <CardContent className="space-y-2 text-sm">
           <div className="flex items-center gap-2"><Mail className="w-4 h-4 text-gray-500" /><span className="text-gray-600">Email:</span><span className="font-medium">{me?.email || '—'}</span></div>
           <div className="flex items-center gap-2"><Shield className="w-4 h-4 text-gray-500" /><span className="text-gray-600">Role:</span><span className="font-medium capitalize">{me?.role || '—'}</span></div>
-          <div className="flex items-center gap-2"><Shield className="w-4 h-4 text-gray-500" /><span className="text-gray-600">Tier:</span><span className="font-medium capitalize">{me?.tier || 'standard'}</span></div>
           <div className="flex items-center gap-2"><Shield className="w-4 h-4 text-gray-500" /><span className="text-gray-600">Member since:</span><span className="font-medium">{me?.createdAt ? new Date(me.createdAt).toLocaleDateString() : '—'}</span></div>
         </CardContent>
       </Card>

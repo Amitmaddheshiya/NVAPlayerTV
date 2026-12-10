@@ -43,7 +43,7 @@ router.post('/:id/device-secret', auth, requirePermission('devices'), generateDe
 router.delete('/:id/device-secret', auth, requirePermission('devices'), revokeDeviceSecret);
 router.post('/:id/fingerprint/reset', auth, requirePermission('devices'), resetDeviceFingerprint);
 router.get('/:id/cloud-config', deviceAuth, getDeviceConfigForDevice);
-router.post('/', auth, createDevice);
+router.post('/', auth, requirePermission('devices'), createDevice);
 router.post('/:id/heartbeat', deviceAuth, heartbeat);
 router.post('/:id/health', deviceAuth, reportDeviceHealth);
 router.post('/:id/sync-status', deviceAuth, reportCloudSyncStatus);
@@ -52,10 +52,10 @@ router.post('/:id/emergency', auth, requirePermission('devices'), triggerEmergen
 router.post('/:id/emergency/clear', auth, requirePermission('devices'), clearEmergency);
 router.post('/:id/retry-cloud-sync', auth, requirePermission('devices'), retryCloudSync);
 router.post('/:id/command', auth, requirePermission('devices'), sendCommand);
-router.get('/:id/license', auth, getDeviceLicenseHandler);
-router.patch('/:id/mode', auth, updateDeviceMode);
-router.post('/:id/license', auth, claimDeviceLicense);
-router.post('/:id/license/renew', auth, renewDeviceLicenseHandler);
+router.get('/:id/license', auth, requirePermission('devices'), getDeviceLicenseHandler);
+router.patch('/:id/mode', auth, requirePermission('devices'), updateDeviceMode);
+router.post('/:id/license', auth, requirePermission('devices'), claimDeviceLicense);
+router.post('/:id/license/renew', auth, requirePermission('devices'), renewDeviceLicenseHandler);
 router.put('/:id', auth, adminOrDealer, updateDevice);
 router.delete('/:id', auth, adminOrDealer, deleteDevice);
 

@@ -129,6 +129,14 @@ const APK_UPDATE_PENDING_MAX_AGE_MS = 1000 * 60 * 60;
 const SPECIAL_PERMISSION_FLOW_KEY = "special_permission_flow_handled_v1";
 const CMS_ONLY_PLAYBACK_KEY = "cms_only_playback_v1";
 const CMS_ONLY_MANUAL_KEY = "cms_only_manual_v1";
+// Remote DOWN-key screen rotation — persisted OUTSIDE config.json because the
+// embedded CMS server config is re-fetched on every boot and would overwrite
+// a locally saved orientation. tvMode (USB/LAN) devices only.
+const SCREEN_ORIENTATION_KEY = "screen_orientation_override_v1";
+const SCREEN_ORIENTATIONS = ["horizontal", "vertical", "reverse-horizontal", "reverse-vertical"] as const;
+type ScreenOrientation = (typeof SCREEN_ORIENTATIONS)[number];
+const isScreenOrientation = (value: any): value is ScreenOrientation =>
+  typeof value === "string" && (SCREEN_ORIENTATIONS as readonly string[]).includes(value);
 const CACHE_GUARD_INTERVAL_MS = 120000;
 const CACHE_MIN_FREE_BYTES = 1024 * 1024 * 1024;
 const SMALL_CACHE_BLOCK_BYTES = 30 * 1024 * 1024;
@@ -503,6 +511,14 @@ export default function App() {
   });
   // Transient only: this is intentionally reset whenever the app reloads.
   const [playerPaused, setPlayerPaused] = useState(false);
+  // Remote DOWN-key rotation override (tvMode only). null = follow config.
+  const [orientationOverride, setOrientationOverride] = useState<ScreenOrientation | null>(null);
+  // Gate for the DOWN-key rotate: true only while the player screen itself is
+  // rendered — every overlay/lock/boot screen keeps it false.
+  const playerScreenActiveRef = useRef(false);
+  playerScreenActiveRef.current = false;
+  const screenOrientationRef = useRef<ScreenOrientation>("horizontal");
+  const lastRemoteRotateAtRef = useRef(0);
   const [apkUpdateState, setApkUpdateState] = useState<{
     status: string;
     message: string;
@@ -625,6 +641,14 @@ export default function App() {
       .then((value) => {
         if (mounted && value === "true") {
           cmsOnlyManualRef.current = true;
+        }
+      })
+      .catch(() => {
+      });
+    AsyncStorage.getItem(SCREEN_ORIENTATION_KEY)
+      .then((value) => {
+        if (mounted && isScreenOrientation(value)) {
+          setOrientationOverride(value);
         }
       })
       .catch(() => {
@@ -1573,6 +1597,31 @@ export default function App() {
         !showAdmin && !showUsbSettings && !showModeSelection
       ) {
         setShowUsbSettings(true);
+        return;
+      }
+      // DOWN key = rotate screen, but ONLY while the player itself is on
+      // screen (no USB settings, admin/CMS panel, mode selection, lock or
+      // boot screens) and only on tvMode (USB/LAN) devices. Cloud mode is
+      // excluded because the server config owns orientation there.
+      if (eventType === "down") {
+        const now = Date.now();
+        if (now - lastRemoteRotateAtRef.current < 400) return;
+        lastRemoteRotateAtRef.current = now;
+        if (appMode !== "tvMode" || !playerScreenActiveRef.current) return;
+        setOrientationOverride((prev) => {
+          const current = prev || screenOrientationRef.current;
+          const idx = SCREEN_ORIENTATIONS.indexOf(current);
+          const next = SCREEN_ORIENTATIONS[(idx + 1) % SCREEN_ORIENTATIONS.length];
+          void AsyncStorage.setItem(SCREEN_ORIENTATION_KEY, next);
+          // Keep the in-memory config in sync so the USB settings panel and
+          // any other config.orientation readers show the rotated value.
+          setConfig((currentConfig: any) =>
+            currentConfig && typeof currentConfig === "object"
+              ? { ...currentConfig, orientation: next }
+              : currentConfig
+          );
+          return next;
+        });
         return;
       }
       if (eventType !== "back" || appMode === "adminOnlyMode") return;
@@ -3923,6 +3972,16 @@ export default function App() {
   // USB-mode devices must not advertise the LAN CMS on screen — the empty
   // section renderer shows a plain badge instead of QR/IP in that case.
   effectiveConfig.__cmsAccessLocked = isUsbModeDevice(deviceModeInfo);
+  // Remote-rotate override wins over config.orientation on tvMode devices.
+  // Persisted in AsyncStorage (not config.json) so the embedded CMS server
+  // config fetched on boot cannot wipe it.
+  const orientedConfig =
+    appMode === "tvMode" && orientationOverride
+      ? { ...effectiveConfig, orientation: orientationOverride }
+      : effectiveConfig;
+  screenOrientationRef.current = isScreenOrientation(orientedConfig?.orientation)
+    ? orientedConfig.orientation
+    : "horizontal";
   const playbackSourceVersion =
     sourceSnapshot.activeSource === "USB"
       ? [
@@ -4012,7 +4071,7 @@ export default function App() {
   };
 
   const { width, height } = Dimensions.get("window");
-  const orientation = effectiveConfig.orientation;
+  const orientation = orientedConfig.orientation;
 
   let rotation = "0deg";
   let containerWidth = width;
@@ -4048,6 +4107,13 @@ export default function App() {
     ]);
     setConfig(configToSave);
     await writeConfig(configToSave);
+    // Keep the remote-rotate override in sync with the panel's orientation so
+    // the two never fight — the panel value becomes the persisted rotation.
+    const savedOrientation = isScreenOrientation(configToSave?.orientation)
+      ? configToSave.orientation
+      : "horizontal";
+    setOrientationOverride(savedOrientation);
+    await AsyncStorage.setItem(SCREEN_ORIENTATION_KEY, savedOrientation);
     setShowUsbSettings(false);
   };
 
@@ -4075,6 +4141,20 @@ export default function App() {
       sourceName: resolvedState?.sourceType === "tvad" ? "Storage" : "USB",
     };
   };
+
+  // DOWN-key rotate is allowed only while the bare player is on screen —
+  // every modal/overlay/lock screen keeps the gate closed.
+  playerScreenActiveRef.current = !(
+    showAdmin ||
+    showUsbSettings ||
+    showModeSelection ||
+    secretInputFocused ||
+    maintenanceInfo.visible ||
+    updatePopup.visible ||
+    apkUpdateState.visible ||
+    documentConversionState.visible ||
+    emergencyAlert.active
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: "#000" }}>
@@ -4106,7 +4186,7 @@ export default function App() {
       >
         <PlayerErrorBoundary onError={(error) => reportRuntimeError(String(error?.message || error), "", "boundary")}>
           <PlayerScreen
-            config={effectiveConfig}
+            config={orientedConfig}
             mediaVersion={mediaVersion}
             sectionMediaVersion={sectionMediaVersion}
             playlistSyncAt={playlistSyncAt}

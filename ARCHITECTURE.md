@@ -59,7 +59,9 @@ Three deployables + two data stores:
 - **Middleware**: `auth` (user JWT), `deviceAuth` (device JWT), `adminOnly`,
   `requirePermission`, `fileAccessAuth` (media file auth), `rateLimit`.
 - **Socket.io**: device rooms (`device:<id>`), `config:update` push on config
-  save, heartbeat events, emergency alerts. **Single-node only** — no Redis
+  save, heartbeat events, emergency alerts. User sockets are rejected for
+  suspended accounts and force-disconnected on suspend
+  (`disconnectUserSockets`). **Single-node only** — no Redis
   adapter yet (see `docs/SOCKET_SCALING.md`).
 - **Storage**: `STORAGE_TYPE=local` (default, `uploads/`) or `s3` (stub).
   Chunked uploads staged under `uploads/temp/chunked/<userId>/`.
