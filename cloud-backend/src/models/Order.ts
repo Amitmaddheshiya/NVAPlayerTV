@@ -65,6 +65,10 @@ export interface IOrder extends Document {
     mobile?: string;
     location?: string;
     mode: string;
+    /** Customer-declared payment reference (UPI txn ID) — informational only,
+     *  stored inside activation so it never hits the order.paymentRef unique
+     *  index. Admin compares it against the real txn ref at confirm time. */
+    paymentRef?: string;
   };
   createdBy: Types.ObjectId;
   createdAt: Date;
@@ -122,6 +126,7 @@ const OrderSchema = new Schema<IOrder>(
       mobile: { type: String, trim: true },
       location: { type: String, trim: true },
       mode: { type: String, trim: true },
+      paymentRef: { type: String, trim: true },
     },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   },

@@ -39,6 +39,8 @@ export interface CreateOrderInput {
     mobile?: string;
     location?: string;
     mode: string;
+    /** Customer-declared payment ref — informational, see Order.activation. */
+    paymentRef?: string;
   };
 }
 
@@ -92,6 +94,7 @@ export async function createOrder(input: CreateOrderInput): Promise<{ order?: IO
               mobile: input.activation.mobile ? String(input.activation.mobile).trim().slice(0, 20) : undefined,
               location: input.activation.location ? String(input.activation.location).trim().slice(0, 160) : undefined,
               mode: String(input.activation.mode).trim(),
+              paymentRef: input.activation.paymentRef ? String(input.activation.paymentRef).trim().slice(0, 120) : undefined,
             }
           : undefined,
         createdBy: input.buyerId,

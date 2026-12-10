@@ -5,6 +5,7 @@ import { Card, CardContent } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { useToast } from '../../components/ui/Toast';
+import { PaymentInfoBox } from '../../components/PaymentInfoBox';
 import { ShoppingCart, Package, Crown, Medal, Award, Sparkles, BadgePercent, Usb, Wifi, Cloud } from 'lucide-react';
 
 const TIER_META: Record<string, { label: string; icon: any; text: string; badge: string }> = {
@@ -355,6 +356,7 @@ export const DealerBuyLicenses = () => {
                 <span className="text-lg font-extrabold text-purple-700">₹{cartTotal.toLocaleString()}</span>
               </div>
             </div>
+            <PaymentInfoBox compact />
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               <Input
                 placeholder="Payment reference (UPI/txn ID, optional)"

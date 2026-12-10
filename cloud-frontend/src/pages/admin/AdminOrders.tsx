@@ -145,6 +145,7 @@ export const AdminOrders = () => {
                       <td className="px-5 py-3 text-gray-600 text-xs">
                         {o.items.map((i: any) => `${i.productSku}×${i.qty}`).join(', ')}
                         {o.paymentRef && <div className="text-[10px] text-gray-400 mt-0.5">Ref: {o.paymentRef}</div>}
+                        {o.activation?.paymentRef && <div className="text-[10px] text-amber-600 mt-0.5">Customer ref: {o.activation.paymentRef}</div>}
                         {o.activation?.deviceId && (
                           <div className="mt-1 text-[10px]">
                             <span className="text-gray-500">Device:</span>{' '}
@@ -219,6 +220,7 @@ export const AdminOrders = () => {
                   <div className="mt-2 text-xs text-gray-600 break-words">
                     {o.items.map((i: any) => `${i.productSku}×${i.qty}`).join(', ')}
                     {o.paymentRef && <div className="text-[10px] text-gray-400 mt-0.5">Ref: {o.paymentRef}</div>}
+                    {o.activation?.paymentRef && <div className="text-[10px] text-amber-600 mt-0.5">Customer ref: {o.activation.paymentRef}</div>}
                     {o.activation?.deviceId && (
                       <div className="mt-1 text-[10px]">
                         <span className="text-gray-500">Device:</span>{' '}
@@ -276,6 +278,13 @@ export const AdminOrders = () => {
                 device <span className="font-mono">{confirmTarget.activation.deviceId}</span>
                 {confirmTarget.activation.mode ? ` · mode ${confirmTarget.activation.mode}` : ''}
                 <br />Confirming will activate this TV automatically with the generated license.
+              </div>
+            )}
+            {confirmTarget.activation?.paymentRef && (
+              <div className="mb-4 rounded-lg bg-amber-50 border border-amber-200 p-3 text-xs text-amber-800">
+                <span className="font-medium">Customer payment ref:</span>{' '}
+                <span className="font-mono">{confirmTarget.activation.paymentRef}</span>
+                <br />Verify this against the actual UPI/bank transaction before confirming.
               </div>
             )}
             <Input label="Transaction Reference (optional)" value={txnRef} onChange={(e) => setTxnRef(e.target.value)} />

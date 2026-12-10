@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { MonitorSmartphone, CheckCircle2, AlertTriangle, Loader2, Tv } from 'lucide-react';
 import { publicActivationAPI } from '../services/api';
+import { PaymentInfoBox } from '../components/PaymentInfoBox';
 
 interface ActivationProduct {
   sku: string;
@@ -46,6 +47,7 @@ export function ActivateDevice() {
     location: '',
     mode: 'usb' as PseudoMode,
     productSku: '',
+    paymentRef: '',
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -144,6 +146,7 @@ export function ActivateDevice() {
         location: form.location.trim(),
         mode: effectiveMode,
         productSku: form.productSku,
+        paymentRef: form.paymentRef.trim() || undefined,
       });
       setOrderNo(res.data?.orderNo || '');
     } catch (err: any) {
@@ -174,6 +177,12 @@ export function ActivateDevice() {
             <Tv className="w-5 h-5 inline mr-2" />
             Keep this screen or the TV on — activation happens within a few minutes of confirmation.
           </div>
+          <div className="mt-4">
+            <PaymentInfoBox compact />
+          </div>
+          <p className="text-[11px] text-gray-400 mt-3">
+            Haven't paid yet? Complete the payment above and share the transaction ID with support.
+          </p>
         </div>
       </div>
     );
@@ -316,6 +325,20 @@ export function ActivateDevice() {
                 <span className="text-xl font-bold text-gray-900">{inr(selectedProduct.price)}</span>
               </div>
             )}
+
+            {/* Payment details — UPI QR + bank info from GlobalConfig */}
+            <PaymentInfoBox />
+
+            {/* Payment reference — optional UPI txn id the customer already paid with */}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Payment Reference (optional)</label>
+              <input
+                className={inputCls()}
+                value={form.paymentRef}
+                onChange={(e) => setForm({ ...form, paymentRef: e.target.value })}
+                placeholder="UPI Transaction ID / payment ref (if already paid)"
+              />
+            </div>
 
             {submitError && (
               <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-700">{submitError}</div>

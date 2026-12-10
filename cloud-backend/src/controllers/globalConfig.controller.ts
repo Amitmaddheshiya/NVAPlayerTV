@@ -43,6 +43,10 @@ export const getPublicConfig = async (req: Request, res: Response): Promise<void
       monthlyUploadOpsLimit: config.monthlyUploadOpsLimit,
       monthlyAssignOpsLimit: config.monthlyAssignOpsLimit,
       deviceHeartbeatSeconds: config.deviceHeartbeatSeconds ?? 900,
+      paymentUpiId: config.paymentUpiId || null,
+      paymentPayeeName: config.paymentPayeeName || null,
+      paymentBankDetails: config.paymentBankDetails || null,
+      paymentInstructions: config.paymentInstructions || null,
     });
   } catch (error) {
     console.error('Get public config error:', error);
@@ -52,7 +56,7 @@ export const getPublicConfig = async (req: Request, res: Response): Promise<void
 
 export const updateConfig = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, apkMinVersion, apkForceUpdate, apkRolloutPercent, logoText, supportPhone, supportEmail, maintenanceMode, maintenanceMessage, announcementText, announcementType, modeExpiryDays, loginMaxAttempts, loginLockoutMinutes, sessionTimeoutHours, sessionIdleMinutes, defaultGraceDays, maxGraceDays, deviceHeartbeatSeconds } = req.body;
+    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, apkMinVersion, apkForceUpdate, apkRolloutPercent, logoText, supportPhone, supportEmail, maintenanceMode, maintenanceMessage, announcementText, announcementType, modeExpiryDays, loginMaxAttempts, loginLockoutMinutes, sessionTimeoutHours, sessionIdleMinutes, defaultGraceDays, maxGraceDays, deviceHeartbeatSeconds, paymentUpiId, paymentPayeeName, paymentBankDetails, paymentInstructions } = req.body;
 
     // Validate numeric quota fields: must be finite, non-negative numbers.
     const numericFields: Record<string, unknown> = {
@@ -184,6 +188,27 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       }
     }
 
+    // Payment details — free text shown on the public activation page and
+    // dealer buy-licenses page. Capped lengths; empty string clears.
+    const paymentLimits: Record<string, number> = {
+      paymentUpiId: 100,
+      paymentPayeeName: 120,
+      paymentBankDetails: 1000,
+      paymentInstructions: 2000,
+    };
+    for (const [field, maxLen] of Object.entries(paymentLimits)) {
+      const value = (req.body as any)[field];
+      if (value === undefined) continue;
+      if (value !== null && typeof value !== 'string') {
+        res.status(400).json({ error: `${field} must be a string` });
+        return;
+      }
+      if (typeof value === 'string' && value.trim().length > maxLen) {
+        res.status(400).json({ error: `${field} must be at most ${maxLen} characters` });
+        return;
+      }
+    }
+
     const config = await (GlobalConfig as any).getConfig();
 
     if (monthlyUploadLimitGB !== undefined) config.monthlyUploadLimitGB = monthlyUploadLimitGB;
@@ -212,6 +237,10 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     if (defaultGraceDays !== undefined) config.defaultGraceDays = Number(defaultGraceDays);
     if (maxGraceDays !== undefined) config.maxGraceDays = Number(maxGraceDays);
     if (deviceHeartbeatSeconds !== undefined) config.deviceHeartbeatSeconds = Number(deviceHeartbeatSeconds);
+    if (paymentUpiId !== undefined) config.paymentUpiId = typeof paymentUpiId === 'string' ? paymentUpiId.trim() : '';
+    if (paymentPayeeName !== undefined) config.paymentPayeeName = typeof paymentPayeeName === 'string' ? paymentPayeeName.trim() : '';
+    if (paymentBankDetails !== undefined) config.paymentBankDetails = typeof paymentBankDetails === 'string' ? paymentBankDetails.trim() : '';
+    if (paymentInstructions !== undefined) config.paymentInstructions = typeof paymentInstructions === 'string' ? paymentInstructions.trim() : '';
     if (modeExpiryDays !== undefined) {
       config.modeExpiryDays = {
         lan: Number(modeExpiryDays.lan) || 0,

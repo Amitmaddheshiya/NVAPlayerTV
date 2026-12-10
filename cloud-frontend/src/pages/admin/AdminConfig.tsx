@@ -6,7 +6,7 @@ import { SkeletonCard } from '../../components/ui/Skeleton';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Alert } from '../../components/ui/Alert';
-import { Save, Package, AlertCircle, Image as ImageIcon, Upload, Trash2, Megaphone, Wrench, Shield, LifeBuoy, Timer } from 'lucide-react';
+import { Save, Package, AlertCircle, Image as ImageIcon, Upload, Trash2, Megaphone, Wrench, Shield, LifeBuoy, Timer, Banknote } from 'lucide-react';
 import { invalidateBrandingCache } from '../../components/BrandLogo';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
@@ -37,6 +37,10 @@ export const AdminConfig = () => {
     maxGraceDays: 30,
     deviceHeartbeatSeconds: 900,
     modeExpiryDays: { lan: 365, cloud: 365, usb: 0, adminOnly: 0 },
+    paymentUpiId: '',
+    paymentPayeeName: '',
+    paymentBankDetails: '',
+    paymentInstructions: '',
     maintenanceMode: false,
     maintenanceMessage: '',
     announcementText: '',
@@ -435,8 +439,63 @@ export const AdminConfig = () => {
                     </div>
                   ))}
                 </div>
-                <p className="text-[10px] text-gray-400 mt-1">Days until a device in that mode auto-expires when no manual expiry is set. 0 = never expires.</p>
+                <p className="text-[10px] text-gray-400 mt-1">Days until a device in that mode auto-expires when no manual expiry is set. 0 = never expires. Licensed devices use their product's validity days instead.</p>
               </div>
+            </CardContent>
+          </Card>
+
+          {/* Payment Instructions */}
+          <Card className="h-fit">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-[10px] sm:text-xs md:text-sm">
+                <Banknote className="w-3 h-3 sm:w-4 sm:h-4 md:w-5 md:h-5" />
+                Payment Instructions
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-2 sm:space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">UPI ID</label>
+                  <Input
+                    value={config.paymentUpiId || ''}
+                    onChange={(e) => setConfig({ ...config, paymentUpiId: e.target.value })}
+                    placeholder="e.g. patel.madhabhai79@kotak"
+                    className="text-xs sm:text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Payee / Business Name</label>
+                  <Input
+                    value={config.paymentPayeeName || ''}
+                    onChange={(e) => setConfig({ ...config, paymentPayeeName: e.target.value })}
+                    placeholder="e.g. 3 VIEW TRADE LLP"
+                    className="text-xs sm:text-sm"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Bank Details</label>
+                <textarea
+                  value={config.paymentBankDetails || ''}
+                  onChange={(e) => setConfig({ ...config, paymentBankDetails: e.target.value })}
+                  placeholder={'Bank Name: ...\nA/c No: ...\nIFSC: ...\nGST No: ...'}
+                  rows={4}
+                  className="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">Payment Instructions</label>
+                <textarea
+                  value={config.paymentInstructions || ''}
+                  onChange={(e) => setConfig({ ...config, paymentInstructions: e.target.value })}
+                  placeholder={'1. Scan QR / pay via UPI or net banking\n2. Copy the transaction ID\n3. Paste it in payment reference and submit'}
+                  rows={5}
+                  className="w-full px-3 py-2 rounded-lg border border-gray-300 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <p className="text-[10px] sm:text-xs text-gray-400">
+                UPI ID + Payee name auto-generate the QR shown on the public activation page and dealer buy-licenses page. Bank details and instructions are free text. Leave UPI ID empty to hide the QR.
+              </p>
             </CardContent>
           </Card>
 

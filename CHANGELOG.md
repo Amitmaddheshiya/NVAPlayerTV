@@ -2,6 +2,35 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-10 (Payment instructions — UPI QR + bank details in GlobalConfig)
+
+- **New GlobalConfig payment fields** — `paymentUpiId`, `paymentPayeeName`,
+  `paymentBankDetails`, `paymentInstructions` (defaults: Kotak UPI
+  `patel.madhabhai79@kotak`, payee `3 VIEW TRADE LLP`, Kotak bank a/c +
+  IFSC + GST). Editable in Admin → Config → Payment Instructions card;
+  length-validated in `PUT /config`, exposed via `GET /config/public`.
+- **Auto-generated UPI QR** — new `PaymentInfoBox` component
+  (`react-qr-code`) builds a `upi://pay?pa=…&pn=…&cu=INR` QR from the
+  configured UPI ID — no image upload needed, always in sync. Renders
+  nothing when no payment info is configured.
+- **Shown where money changes hands** — public self-serve activation
+  page (`ActivateDevice`, before submit) and dealer buy-licenses order
+  card (above the payment-reference input).
+- **Customer payment ref on activation orders** — `ActivateDevice` now
+  has an optional "Payment Reference" field; stored as
+  `Order.activation.paymentRef` (deliberately NOT `order.paymentRef` —
+  that field has a unique index reserved for admin-verified refs).
+  AdminOrders confirm dialog shows it in an amber "verify before
+  confirming" box.
+- **Success-screen payment reminder** — after submitting, the
+  activation page shows the order number plus the payment box again so
+  a customer who hasn't paid yet can still scan the UPI QR.
+- **Payment visibility polish** — DealerOrders shows the payment box
+  again while any order is pending and displays each order's payment
+  ref; AdminOrders list rows show the customer-declared ref (amber)
+  next to the verified one; ActivateDevice shows payment details
+  before the ref input.
+
 ## 2026-12-10 (GlobalConfig — grace days + server-owned heartbeat)
 
 - **Grace days now configurable** — new `defaultGraceDays` (default 3) and

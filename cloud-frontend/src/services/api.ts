@@ -412,6 +412,7 @@ export const publicActivationAPI = {
     location: string;
     mode: string;
     productSku: string;
+    paymentRef?: string;
   }) => api.post('/public/activate', data),
 };
 

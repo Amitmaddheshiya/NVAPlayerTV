@@ -178,7 +178,7 @@ the resulting order.
 | GET | `/products` | Sellable usb/lan products with MRP + `isLifetime` flag (cloud/adminOnly excluded) |
 | GET | `/device/:id` | Device registration status (`exists`, `activated`, `mode`, `name`) |
 | GET | `/qr.png?d=<deviceId>` | QR PNG encoding the `/activate` URL (shown on the TV lock screen) |
-| POST | `/` | Create pending activation order. Body: `deviceId`, `deviceName`, `businessName`, `mobile` (10-digit), `location`, `mode` (`usb`\|`lan`), `productSku`. Finds/creates a `user` account by mobile, stores `Order.activation` metadata. 409 if device already activated or a pending order exists for it. Rate-limited 10 req/15min per IP; pending orders auto-cancel after 72h so they can't block a device forever |
+| POST | `/` | Create pending activation order. Body: `deviceId`, `deviceName`, `businessName`, `mobile` (10-digit), `location`, `mode` (`usb`\|`lan`), `productSku`, `paymentRef` (optional customer-declared UPI txn id → stored as `Order.activation.paymentRef`, informational only). Finds/creates a `user` account by mobile, stores `Order.activation` metadata. 409 if device already activated or a pending order exists for it. Rate-limited 10 req/15min per IP; pending orders auto-cancel after 72h so they can't block a device forever |
 
 ### Audit — `/api/audit-logs`
 | Method | Path | Auth | Description |
@@ -188,9 +188,9 @@ the resulting order.
 ### Global config — `/api/config`
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/public` | public | Basic limits (no auth) |
-| GET | `/` | admin | Full config (incl. security/session + branding + announcement fields) |
-| PUT | `/` | admin | Update config (APK version, quota limits, security/session, maintenance, announcement). Numeric fields validated: finite non-negative (`400` otherwise) |
+| GET | `/public` | public | Basic limits + `deviceHeartbeatSeconds` + payment details (`paymentUpiId`, `paymentPayeeName`, `paymentBankDetails`, `paymentInstructions`) — no auth |
+| GET | `/` | admin | Full config (incl. security/session + branding + announcement + payment fields) |
+| PUT | `/` | admin | Update config (APK version, quota limits, security/session, maintenance, announcement, grace/heartbeat timing, payment details). Numeric fields validated: finite non-negative (`400` otherwise); payment fields are length-capped strings |
 | POST/DELETE | `/logo` | admin | Upload/remove global branding logo (multipart) |
 | GET | `/branding` | user | Resolved branding for caller's role (dealer logo → global fallback) |
 | GET | `/branding/public` | public | Public branding payload |

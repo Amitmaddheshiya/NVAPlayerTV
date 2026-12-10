@@ -50,6 +50,14 @@ export interface IGlobalConfig extends Document {
   /** APK heartbeat interval in seconds — echoed on every heartbeat response so
    *  devices and the offline-detection threshold stay in sync. */
   deviceHeartbeatSeconds: number;
+  /** UPI ID used to auto-generate the payment QR on public/dealer pages. */
+  paymentUpiId?: string;
+  /** Payee name embedded in the UPI QR payload. */
+  paymentPayeeName?: string;
+  /** Free-text bank details (account, IFSC, GST) shown alongside the QR. */
+  paymentBankDetails?: string;
+  /** Free-text payment steps shown to customers/dealers. */
+  paymentInstructions?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -95,6 +103,21 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
     defaultGraceDays: { type: Number, default: 3, min: 0, max: 365 },
     maxGraceDays: { type: Number, default: 30, min: 1, max: 365 },
     deviceHeartbeatSeconds: { type: Number, default: 900, min: 60, max: 3600 },
+    // Payment details shown on the public activation page and the dealer
+    // buy-licenses page. paymentUpiId + paymentPayeeName feed the auto-
+    // generated UPI QR; bankDetails/instructions are free text.
+    paymentUpiId: { type: String, trim: true, default: 'patel.madhabhai79@kotak' },
+    paymentPayeeName: { type: String, trim: true, default: '3 VIEW TRADE LLP' },
+    paymentBankDetails: {
+      type: String,
+      trim: true,
+      default: 'Bank Name: Kotak Mahendra Bank\nBank A/c. No. : 7246181470\nRTGS/IFSC Code : KKBK0000825\nGST No. : 24AADFZ0725E1ZI',
+    },
+    paymentInstructions: {
+      type: String,
+      trim: true,
+      default: '1. Scan the QR with any UPI app (GPay/PhonePe/Paytm) or pay via net banking using the bank details.\n2. Pay the exact order amount.\n3. Copy the UPI Transaction ID / payment reference.\n4. Paste it in the payment reference field and submit.\n5. Your order activates once the admin verifies the payment.',
+    },
   },
   { timestamps: true }
 );

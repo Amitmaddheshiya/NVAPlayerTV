@@ -5,6 +5,7 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { useToast } from '../../components/ui/Toast';
 import { ClipboardList, Key, CheckCircle, XCircle, Clock } from 'lucide-react';
+import { PaymentInfoBox } from '../../components/PaymentInfoBox';
 
 const STATUS_META: Record<string, { label: string; icon: any; color: string }> = {
   pending: { label: 'Pending', icon: Clock, color: 'text-amber-600' },
@@ -36,6 +37,7 @@ export const DealerOrders = () => {
   });
 
   const orders = ordersQuery.data?.orders || [];
+  const hasPendingOrders = orders.some((o: any) => o.status === 'pending');
   const licenses = licensesQuery.data?.licenses || [];
   const statusCounts = licensesQuery.data?.statusCounts || {};
 
@@ -64,6 +66,13 @@ export const DealerOrders = () => {
       </div>
 
       {!showLicenses ? (
+        <div>
+        {/* Pending orders need payment — show UPI QR + bank details again */}
+        {hasPendingOrders && (
+          <div className="mb-4">
+            <PaymentInfoBox compact />
+          </div>
+        )}
         <Card>
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm min-w-[640px]">
@@ -88,6 +97,7 @@ export const DealerOrders = () => {
                       <td className="px-5 py-3 font-mono text-xs">
                         {o.orderNo}
                         {o.isAdminGrant && <span className="ml-2 inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-100 text-violet-700 align-middle">Admin Granted</span>}
+                        {o.paymentRef && <div className="text-[10px] text-gray-400 font-sans mt-0.5">Ref: {o.paymentRef}</div>}
                       </td>
                       <td className="px-5 py-3 text-gray-600">
                         {o.items.map((i: any) => `${i.productSku}×${i.qty}`).join(', ')}
@@ -125,6 +135,7 @@ export const DealerOrders = () => {
                       <div className="font-mono text-xs text-gray-900">
                         {o.orderNo}
                         {o.isAdminGrant && <span className="ml-2 inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-violet-100 text-violet-700 align-middle">Admin Granted</span>}
+                        {o.paymentRef && <div className="text-[10px] text-gray-400 font-sans mt-0.5">Ref: {o.paymentRef}</div>}
                       </div>
                       <div className="text-xs text-gray-600 mt-1 break-words">{o.items.map((i: any) => `${i.productSku}×${i.qty}`).join(', ')}</div>
                       <div className="text-[11px] text-gray-400 mt-0.5">{new Date(o.createdAt).toLocaleDateString()}</div>
@@ -144,6 +155,7 @@ export const DealerOrders = () => {
             })}
           </div>
         </Card>
+        </div>
       ) : (
         <div>
           <div className="flex flex-wrap items-center gap-3 sm:gap-4 mb-4 text-xs sm:text-sm">

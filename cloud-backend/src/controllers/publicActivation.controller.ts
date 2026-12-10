@@ -115,6 +115,9 @@ export const createActivationOrder = async (req: Request, res: Response): Promis
     const location = normText(req.body?.location, 160);
     const mode = normText(req.body?.mode, 20).toLowerCase();
     const productSku = normText(req.body?.productSku, 60).toUpperCase();
+    // Optional customer-declared payment ref (UPI txn id) — stored inside
+    // activation metadata, NOT order.paymentRef (unique index = admin-verified only).
+    const paymentRef = normText(req.body?.paymentRef, 120);
 
     // ---- validation: every field required ----
     if (!deviceId) { res.status(400).json({ error: 'Device ID is required' }); return; }
@@ -192,7 +195,7 @@ export const createActivationOrder = async (req: Request, res: Response): Promis
       buyerId: String((user as any)._id),
       buyerRole: 'user',
       items: [{ sku: productSku, qty: 1 }],
-      activation: { deviceId, deviceName, businessName, mobile, location, mode },
+      activation: { deviceId, deviceName, businessName, mobile, location, mode, paymentRef: paymentRef || undefined },
     });
     if (result.error || !result.order) {
       res.status(400).json({ error: result.error || 'Failed to create order' });
