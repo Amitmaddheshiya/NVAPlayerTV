@@ -188,6 +188,8 @@ DeviceSchema.index({ lastConfiguredBy: 1, lastConfiguredAt: -1 }); // For audit 
 DeviceSchema.index({ 'cacheInfo.configVersion': 1 }); // For cache sync
 DeviceSchema.index({ updatedAt: -1 }); // getDevices sort (admin/unfiltered)
 DeviceSchema.index({ assignedUserId: 1, updatedAt: -1 }); // getDevices sort (per-user)
+DeviceSchema.index({ createdAt: -1 }); // getDevices default sort — latest added first (admin/unfiltered)
+DeviceSchema.index({ assignedUserId: 1, createdAt: -1 }); // getDevices default sort (per-user)
 DeviceSchema.index({ expiresAt: 1 }); // Expiry list sort/filter
 DeviceSchema.index({ graceEndsAt: 1, activated: 1 }); // Auto-deactivate job
 

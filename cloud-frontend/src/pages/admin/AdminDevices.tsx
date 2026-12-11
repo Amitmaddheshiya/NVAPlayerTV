@@ -36,7 +36,7 @@ export const AdminDevices = () => {
   const [bulkBusy, setBulkBusy] = useState(false);
   const { success, error: toastError } = useToast();
   const [currentPage, setCurrentPage] = useUrlNumberParam('page', 1);
-  const { sortBy, sortOrder, toggleSort } = useSortParam('updatedAt', 'desc');
+  const { sortBy, sortOrder, toggleSort } = useSortParam('createdAt', 'desc');
   const devicesPerPage = 12;
 
   const devicesQuery = useQuery({
@@ -630,6 +630,7 @@ export const AdminDevices = () => {
                   <div className="truncate"><span className="text-gray-500">Assigned:</span> {getUserName(device.assignedUserId)}</div>
                   <div><span className="text-gray-500">Version:</span> {device.appVersion || '—'}</div>
                   <div className="truncate"><span className="text-gray-500">Last Seen:</span> {device.lastSeen ? new Date(device.lastSeen).toLocaleString() : '—'}</div>
+                  <div><span className="text-gray-500">Added:</span> {device.createdAt ? new Date(device.createdAt).toLocaleDateString() : '—'}</div>
                   <div><span className="text-gray-500">Expiry:</span> <DeviceExpiryBadge device={device} showDate={false} /></div>
                 </div>
                 <div className="flex items-center justify-between gap-2">
@@ -645,15 +646,16 @@ export const AdminDevices = () => {
             <table className="w-full table-fixed text-[11px]">
               <colgroup>
                 <col className="w-[4%]" />
-                <col className="w-[18%]" />
+                <col className="w-[15%]" />
                 <col className="w-[9%]" />
+                <col className="w-[10%]" />
                 <col className="w-[11%]" />
-                <col className="w-[13%]" />
-                <col className="w-[14%]" />
+                <col className="w-[12%]" />
+                <col className="w-[7%]" />
                 <col className="w-[8%]" />
                 <col className="w-[9%]" />
                 <col className="w-[9%]" />
-                <col className="w-[5%]" />
+                <col className="w-[6%]" />
               </colgroup>
               <thead className="bg-gray-50 border-b">
                 <tr>
@@ -672,6 +674,7 @@ export const AdminDevices = () => {
                   <th className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider">Assigned To</th>
                   <th className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider">Version</th>
                   <SortableTh label="Last Seen" field="lastSeen" sortBy={sortBy} sortOrder={sortOrder} onSort={toggleSort} className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider" />
+                  <SortableTh label="Created" field="createdAt" sortBy={sortBy} sortOrder={sortOrder} onSort={toggleSort} className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider" />
                   <SortableTh label="Expiry" field="expiresAt" sortBy={sortBy} sortOrder={sortOrder} onSort={toggleSort} className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider" />
                   <th className="px-2 py-2 text-left text-[10px] font-medium text-gray-500 uppercase tracking-wider">Actions</th>
                 </tr>
@@ -711,6 +714,9 @@ export const AdminDevices = () => {
                     <td className="px-2 py-2 whitespace-nowrap text-gray-900 truncate" title={device.appVersion || ''}>{device.appVersion || '—'}</td>
                     <td className="px-2 py-2 whitespace-nowrap text-gray-500 truncate" title={device.lastSeen ? new Date(device.lastSeen).toLocaleString() : ''}>
                       {device.lastSeen ? new Date(device.lastSeen).toLocaleString() : '—'}
+                    </td>
+                    <td className="px-2 py-2 whitespace-nowrap text-gray-500 truncate" title={device.createdAt ? new Date(device.createdAt).toLocaleString() : ''}>
+                      {device.createdAt ? new Date(device.createdAt).toLocaleDateString() : '—'}
                     </td>
                     <td className="px-2 py-2 whitespace-nowrap"><DeviceExpiryBadge device={device} /></td>
                     <td className="px-1.5 py-1.5 whitespace-nowrap font-medium">

@@ -499,6 +499,17 @@ public class DeviceIdModule extends ReactContextBaseJavaModule implements Activi
         }
     }
 
+    /**
+     * Lets in-app UI (e.g. USB/Storage settings) fully exit the player for
+     * remote-less users: disables kiosk auto-reopen, cancels reopen alarms
+     * and finishes the task — identical to the embedded CMS "Reopen OFF"
+     * button and long-press BACK.
+     */
+    @ReactMethod
+    public void exitApp() {
+        disableAutoReopenAndCloseApp();
+    }
+
     @ReactMethod
     public void restartApp() {
         try {

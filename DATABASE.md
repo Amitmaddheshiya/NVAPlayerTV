@@ -13,7 +13,7 @@ customers are normal `user` accounts with `parentId` → dealer.
 Key fields: `email`, `password` (bcrypt), `role`, `parentId`,
 `resourceAccess`, `permissions`, `modeLimits` (free per-mode device limits),
 `deviceLimit`/`userLimit` (dealer caps), `logoUrl`/`logoText` (dealer
-branding), `suspended`.
+branding; `logoText` capped at 13 chars server-side), `suspended`.
 Login-security fields: `failedLoginAttempts` (counter), `lockedUntil`
 (timestamp — account frozen until then; cleared on successful login or any
 admin/dealer/parent password reset).
@@ -133,7 +133,9 @@ Quota fields (all admin-tunable via `PUT /api/config`):
   `{silver, gold, platinum}` (defaults 10/25/50; admin-editable via
   `PUT /api/admin/tier-thresholds`). Tier applies to ONE order's total
   quantity only — a dealer's lifetime license count never affects price.
-- Branding: `logoUrl`, `logoText` (global CMS logo + sidebar text)
+- Branding: `logoUrl`, `logoText` (global CMS logo + sidebar text;
+  `logoText` max 13 chars — enforced in `updateConfig` + dealer
+  create/update)
 - Maintenance: `maintenanceMode`, `maintenanceMessage`
 - Announcement: `announcementText`, `announcementType` (info/warning/critical)
 - Security/session: `loginMaxAttempts` (default 5), `loginLockoutMinutes`

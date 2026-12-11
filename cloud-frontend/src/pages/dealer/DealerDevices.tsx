@@ -33,7 +33,7 @@ export const DealerDevices = () => {
   const [licenseDevice, setLicenseDevice] = useState<any>(null);
   const { success, error: toastError } = useToast();
   const [currentPage, setCurrentPage] = useUrlNumberParam('page', 1);
-  const { sortBy, sortOrder, toggleSort } = useSortParam('updatedAt', 'desc');
+  const { sortBy, sortOrder, toggleSort } = useSortParam('createdAt', 'desc');
   const devicesPerPage = 15;
 
   const devicesQuery = useQuery({

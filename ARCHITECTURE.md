@@ -27,7 +27,8 @@ Three deployables + two data stores:
   LAN player + USB/storage + embedded CMS), **lan**, **cloud**,
   **adminOnly**. The APK boots
   straight into the assigned screen; unmanaged/unactivated devices see a
-  Device ID + support lock page. Every activated managed device keeps
+  Device ID + support lock page (`DeviceActivationScreen`) with a bundled
+  standby video background (see below). Every activated managed device keeps
   heartbeat + socket connectivity regardless of mode.
 - Cloud pipeline (`src/services/cloudService.ts`): device registration,
   device-token auth (1h JWT, auto-refresh), heartbeat with
@@ -143,7 +144,12 @@ Three deployables + two data stores:
   → complete (assembled-size + optional whole-file hash verify) → media doc.
 Self-serve QR activation (TV lock screen → CMS → auto-activate)
 
-1. Unactivated TV shows `DeviceActivationScreen` with a QR PNG served by
+1. Unactivated TV shows `DeviceActivationScreen` — a bundled standby video
+   (`standby_video_landscape.mp4` / `standby_video_portrait.mp4` in
+   `android/app/src/main/assets`, picked by screen orientation, muted loop,
+   `asset:///` URI via `NativeVideoPlayer`/ExoPlayer; transparent card +
+   dim overlay, `onError` falls back to the plain dark background) behind a
+   QR PNG served by
    `GET /api/public/activate/qr.png?d=<deviceId>` encoding
    `{FRONTEND_URL}/activate?d=<deviceId>`.
 2. Customer opens the public `/activate` page (cloud-frontend, no auth),

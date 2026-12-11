@@ -191,7 +191,7 @@ the resulting order.
 |---|---|---|---|
 | GET | `/public` | public | Basic limits + `deviceHeartbeatSeconds` + payment details (`paymentUpiId`, `paymentPayeeName`, `paymentBankDetails`, `paymentInstructions`) — no auth |
 | GET | `/` | admin | Full config (incl. security/session + branding + announcement + payment fields) |
-| PUT | `/` | admin | Update config (APK version, quota limits, security/session, maintenance, announcement, grace/heartbeat timing incl. per-mode `modeHeartbeatSeconds`, payment details). Numeric fields validated: finite non-negative (`400` otherwise); payment fields are length-capped strings |
+| PUT | `/` | admin | Update config (APK version, quota limits, security/session, maintenance, announcement, grace/heartbeat timing incl. per-mode `modeHeartbeatSeconds`, payment details, `logoText` ≤13 chars). Numeric fields validated: finite non-negative (`400` otherwise); payment fields are length-capped strings |
 | POST/DELETE | `/logo` | admin | Upload/remove global branding logo (multipart) |
 | GET | `/branding` | user | Resolved branding for caller's role (dealer logo → global fallback) |
 | GET | `/branding/public` | public | Public branding payload |

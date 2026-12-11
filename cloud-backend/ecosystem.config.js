@@ -3,8 +3,13 @@ module.exports = {
     {
       name: 'nvaplayer-signage-backend',
       script: './dist/index.js',
-      instances: 'max', // Use all CPU cores
-      exec_mode: 'cluster',
+      // SINGLE instance only — socket.io rooms, in-memory rate limiting and
+      // caches are per-process. Cluster mode would split device connections
+      // across workers and silently drop ~ (N-1)/N of commands. Scale
+      // horizontally only after @socket.io/redis-adapter + sticky sessions
+      // (see docs/SOCKET_SCALING.md).
+      instances: 1,
+      exec_mode: 'fork',
       autorestart: true,
       watch: false,
       max_memory_restart: '1G',

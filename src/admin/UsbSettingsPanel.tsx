@@ -29,6 +29,8 @@ export default function UsbSettingsPanel({ visible, config, activeSectionCount, 
   const [focusedField, setFocusedField] = useState("");
   const [scanStatus, setScanStatus] = useState("");
   const [scanning, setScanning] = useState(false);
+  // Two-tap arm for the exit button — first press warns, second exits.
+  const [exitArmed, setExitArmed] = useState(false);
   // LAN CMS access info — powers the small QR + IP chip in the header so a
   // remote-less user can open this panel (mouse click / OK) and scan it.
   const [cmsInfo] = useState(() => getCmsAccessInfo());
@@ -62,6 +64,14 @@ export default function UsbSettingsPanel({ visible, config, activeSectionCount, 
   };
   const refreshApp = () => {
     (NativeModules as any)?.DeviceIdModule?.restartApp?.();
+  };
+  const exitApp = () => {
+    if (!exitArmed) {
+      setExitArmed(true);
+      return;
+    }
+    // Same as embedded CMS "Reopen OFF": auto-reopen disabled, app closes.
+    (NativeModules as any)?.DeviceIdModule?.exitApp?.();
   };
   const refreshStorage = async () => {
     if (scanning) return;
@@ -164,6 +174,7 @@ export default function UsbSettingsPanel({ visible, config, activeSectionCount, 
               <View style={styles.field}><Text style={styles.fieldLabel}>Background color</Text><TextInput value={String(draft?.ticker?.bgColor || "#000000")} onChangeText={(bgColor) => setDraft((value: any) => ({ ...value, ticker: { ...(value.ticker || {}), bgColor } }))} {...inputProps("ticker-bg-color")} /></View>
             </View>
             <Pressable style={({ hovered, pressed }: any) => [styles.wifi, (focusedField === "wifi" || hovered || pressed) && styles.focused]} onFocus={() => setFocusedField("wifi")} onBlur={() => setFocusedField("")} onPress={openWifiSettings}><Text style={styles.wifiText}>Connect Wi-Fi</Text><Text style={styles.optionHint}>Auto reopen is disabled before opening Wi-Fi settings</Text></Pressable>
+            <Pressable style={({ hovered, pressed }: any) => [styles.exitApp, exitArmed && styles.exitAppArmed, (focusedField === "exit-app" || hovered || pressed) && styles.focused]} onFocus={() => setFocusedField("exit-app")} onBlur={() => { setFocusedField(""); setExitArmed(false); }} onPress={exitApp}><Text style={styles.exitAppText}>{exitArmed ? "Tap Again to Exit & Close App" : "Exit App (Disable Auto-Reopen)"}</Text><Text style={styles.optionHint}>{exitArmed ? "Player will close — reopen it manually from the launcher. Auto-reopen stays off until re-enabled." : "For users without a remote — closes the player like long-press BACK. Reopen from the app launcher afterwards."}</Text></Pressable>
           </ScrollView>
           <View style={styles.footer}><Pressable style={({ hovered, pressed }: any) => [styles.save, (focusedField === "save" || hovered || pressed) && styles.focused]} onFocus={() => setFocusedField("save")} onBlur={() => setFocusedField("")} onPress={apply}><Text style={styles.saveText}>Apply USB Settings</Text></Pressable></View>
         </View>
@@ -187,6 +198,7 @@ const styles = StyleSheet.create({
   option: { borderRadius: 12, padding: 14, backgroundColor: "#12283a", borderWidth: 2, borderColor: "rgba(126,205,255,0.28)" }, autoLayout: { borderRadius: 12, padding: 14, backgroundColor: "#12283a", borderWidth: 1, borderColor: "rgba(126,205,255,0.28)" }, optionText: { color: "#fff", fontSize: 16, fontWeight: "700" }, optionHint: { marginTop: 4, color: "#8eb7ce", fontSize: 12 },
   input: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, color: "#fff", backgroundColor: "#12283a", borderWidth: 1, borderColor: "rgba(126,205,255,0.28)" },
   wifi: { marginTop: 8, borderRadius: 12, padding: 14, backgroundColor: "#155f9f" }, wifiText: { color: "#fff", fontWeight: "800", fontSize: 16 },
+  exitApp: { marginTop: 8, borderRadius: 12, padding: 14, backgroundColor: "#5f2a24", borderWidth: 1, borderColor: "rgba(255,120,100,0.35)" }, exitAppArmed: { backgroundColor: "#8f2f24", borderColor: "#ff7a5c" }, exitAppText: { color: "#fff", fontWeight: "800", fontSize: 16 },
   storageRefresh: { marginTop: 8, borderRadius: 12, padding: 14, backgroundColor: "#126b87", borderWidth: 1, borderColor: "#4de0d0" },
   sourceToggle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 14, borderRadius: 12, padding: 14, borderWidth: 2 }, sourceToggleOn: { backgroundColor: "#155f9f", borderColor: "#65c9ff" }, sourceToggleOff: { backgroundColor: "#126b87", borderColor: "#4de0d0" }, toggleTrack: { width: 46, height: 25, padding: 3, borderRadius: 999, backgroundColor: "#526b7b", justifyContent: "center" }, toggleTrackOn: { backgroundColor: "#42c97b" }, toggleKnob: { width: 19, height: 19, borderRadius: 999, backgroundColor: "#fff", transform: [{ translateX: 0 }] }, toggleKnobOn: { transform: [{ translateX: 21 }] },
   durationControl: { flexDirection: "row", alignItems: "center", gap: 10 }, durationButton: { width: 56, height: 54, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: "#126b87", borderWidth: 2, borderColor: "#4de0d0" }, durationButtonText: { color: "#fff", fontSize: 28, fontWeight: "800", lineHeight: 32 }, durationValue: { flex: 1, minHeight: 54, justifyContent: "center", paddingHorizontal: 14, borderRadius: 12, backgroundColor: "#12283a", borderWidth: 1, borderColor: "rgba(126,205,255,0.28)" },

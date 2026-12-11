@@ -2,6 +2,70 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-11 (Production readiness: P0 blockers + multer 2.x)
+
+- **`ecosystem.config.js`:** `instances: 'max'`/cluster → **`instances: 1`/fork**.
+  Socket.io rooms, in-memory rate limiting and caches are per-process — cluster
+  mode would have silently dropped ~(N-1)/N of device commands in production.
+- **`nginx.conf`:** upstream reduced to single `127.0.0.1:3000` (was 4 stale
+  servers) and the **`/uploads/` static alias removed** — it bypassed
+  `fileAccessAuth` entirely; media now only flows through `/api/media/file/*`.
+- **`Device` indexes:** added `{ createdAt: -1 }` and
+  `{ assignedUserId: 1, createdAt: -1 }` — the devices list now defaults to
+  latest-added-first and these keep that sort indexed at scale.
+- **`multer` 1.x → 2.5.0** — fixes known 1.x vulnerabilities; usage was
+  standard `diskStorage`/`single()` so no code changes needed.
+
+## 2026-12-11 (Admin/Dealer Devices: latest-added first)
+
+- Devices list default sort changed `updatedAt desc` → **`createdAt desc`**
+  on both Admin → Devices and Dealer → Devices — newly added devices now
+  appear on top.
+- Admin → Devices table gained a sortable **Created** column (desktop) and
+  an **Added** row (mobile cards); column widths rebalanced.
+
+## 2026-12-11 (Self-serve activation: User.assignedDevices sync fix)
+
+- **Bug:** `activateOrderDevice` set `Device.assignedUserId` but never
+  pushed the deviceId into the denormalized `User.assignedDevices` array —
+  Admin → Users showed **0 devices** for QR self-serve customers while
+  Admin → Devices and the customer's own CMS worked fine.
+- **Fix:** after assignment, `User.findByIdAndUpdate(buyerId, { $addToSet:
+  { assignedDevices: deviceId } })` — guarded so a device owned by someone
+  else is never credited to the buyer. `$addToSet` = idempotent.
+- **Backfill:** new `cloud-backend/scripts/backfill-user-assigned-devices.js`
+  rebuilds `User.assignedDevices` for every user from
+  `Device.assignedUserId` (fixes missing + stale entries).
+  Run once on the server: `node scripts/backfill-user-assigned-devices.js`
+  (`--dry-run` first).
+
+## 2026-12-11 (Exit App button in USB/Storage settings)
+
+- `UsbSettingsPanel` (remote-OK / mouse panel) gained an **"Exit App
+  (Disable Auto-Reopen)"** button for remote-less users — two-tap confirm
+  (first tap arms + warns, second tap exits), danger styling.
+- New `DeviceIdModule.exitApp()` ReactMethod wraps the existing static
+  `disableAutoReopenAndCloseApp()` — identical to embedded CMS "Reopen
+  OFF" / long-press BACK: kiosk auto-reopen disabled, reopen alarms
+  cancelled, `finishAndRemoveTask()`. App reopens manually from launcher;
+  boot auto-start unaffected.
+
+## 2026-12-11 (Standby video on activation lock screen)
+
+- `DeviceActivationScreen` now plays a bundled attract video behind the
+  activation card — `standby_video_landscape.mp4` / `_portrait.mp4` in
+  `android/app/src/main/assets`, picked by `useWindowDimensions` orientation.
+  Uses the existing `NativeVideoPlayer` (ExoPlayer, `asset:///` URI),
+  muted + repeat + cover. Card background is fully transparent (was navy
+  `#14202d`) with a 40% dim overlay so the video shows through; `onError`
+  falls back to the plain dark background. Zero network/server cost.
+
+## 2026-12-11 (Brand lockup shifted left)
+
+- `.brand-lockup` in `cloud-frontend/src/index.css` gained
+  `margin-left: -8px` — orb, arrow and text move slightly left together
+  on every CMS screen that uses the component.
+
 ## 2026-12-11 (logoText limit 12 → 13)
 
 - `logoText` max length raised 12 → 13 everywhere: AdminConfig +

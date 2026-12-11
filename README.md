@@ -6,13 +6,17 @@ schedules from a web CMS. Each device is assigned one of four CMS-controlled
 modes — **usb** (default; LAN player + USB/storage + embedded CMS), **lan**,
 **cloud**, **adminOnly** — see
 `docs/MODE_SYSTEM_PLAN.md` + `docs/LICENSE_SYSTEM_PLAN.md`. Unmanaged/
-unactivated devices see a Device ID + support lock page.
+unactivated devices see a Device ID + support lock page with a bundled
+standby video background (orientation-aware landscape/portrait MP4s in
+`android/app/src/main/assets`, muted loop via the native ExoPlayer
+wrapper — no server cost).
 
 Account roles: **admin** (full control), **dealer** (sub-admin: provisions
 devices/customers, buys licenses), **user** (own CMS), **sub-user**
 (scoped access under a user).
 
-Self-serve activation: an unactivated TV shows a QR code on its lock screen;
+Self-serve activation: an unactivated TV shows a QR code on its lock screen
+(over a looping standby video — see above);
 scanning it opens the public `/activate` page where the customer submits
 device + plan details. The resulting order appears in Admin → Orders, and
 confirming it auto-activates the TV (license generated + bound, device
@@ -79,6 +83,9 @@ Is app ko mainly in tareeko se use kiya ja sakta hai:
 6. **Auto-start / auto-reopen mode**
    - App boot ke baad reopen/start ho sakta hai.
    - CMS me Reopen ON/OFF controls available hain.
+   - USB/Storage settings panel (remote OK / mouse) me bhi "Exit App
+     (Disable Auto-Reopen)" button hai — remote-less users ke liye,
+     two-tap confirm ke saath; app launcher se manually reopen hoti hai.
    - Upload/file picker ke time auto-reopen OFF rakhna useful hai, warna Android picker ke upar app wapas aa sakta hai.
 
 ### Permission allow workflow

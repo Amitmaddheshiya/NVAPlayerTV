@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, useWindowDimensions, Image, ScrollView } from "
 import { NativeModules } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { DEFAULT_TEST_CLOUD_API_URL } from "../services/cloudRuntimeConfig";
+import NativeVideoPlayer from "../player/NativeVideoPlayer";
 
 const DEVICE_ACTIVATED_KEY = "@device_activated";
 
@@ -61,6 +62,10 @@ const DEFAULT_COPY: LockCopy = {
 
 export default function DeviceActivationScreen({ reason }: { reason?: string | null }) {
   const [deviceId, setDeviceId] = useState<string>("Loading...");
+  // Standby background video is bundled in the APK (android/app/src/main/
+  // assets) — zero network/server cost. If it ever fails to decode we fall
+  // back to the plain dark background instead of a black screen.
+  const [videoFailed, setVideoFailed] = useState(false);
   const copy = LOCK_COPY[String(reason || "")] || DEFAULT_COPY;
   // Live dimensions — orientation can change at runtime (vertical TV,
   // rotation), so compute per-render instead of once at module load.
@@ -90,7 +95,24 @@ export default function DeviceActivationScreen({ reason }: { reason?: string | n
   }, []);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.containerInner}>
+    <View style={styles.container}>
+      {/* Standby attract video — bundled asset, loops muted forever.
+          Portrait TVs get the portrait cut, landscape TVs the landscape one. */}
+      {!videoFailed && (
+        <NativeVideoPlayer
+          src={isLandscape
+            ? "asset:///standby_video_landscape.mp4"
+            : "asset:///standby_video_portrait.mp4"}
+          style={StyleSheet.absoluteFill}
+          resizeMode="stretch"
+          muted
+          repeat
+          onError={() => setVideoFailed(true)}
+        />
+      )}
+      {/* Dim overlay keeps the activation card readable over any video frame. */}
+      <View style={styles.videoOverlay} pointerEvents="none" />
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.containerInner}>
       <View style={[styles.card, isLandscape && styles.cardLandscape]}>
         {/* Left/top: lock reason + device id + support contact */}
         <View style={[styles.infoSection, isLandscape && styles.infoSectionLandscape]}>
@@ -136,7 +158,8 @@ export default function DeviceActivationScreen({ reason }: { reason?: string | n
           </View>
         )}
       </View>
-    </ScrollView>
+      </ScrollView>
+    </View>
   );
 }
 
@@ -163,6 +186,14 @@ function buildStyles(isLandscape: boolean, isSmallScreen: boolean) {
     flex: 1,
     backgroundColor: "#0b111a",
   },
+  scroll: {
+    flex: 1,
+    backgroundColor: "transparent",
+  },
+  videoOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: "rgba(11, 17, 26, 0.4)",
+  },
   containerInner: {
     flexGrow: 1,
     justifyContent: "center",
@@ -173,7 +204,9 @@ function buildStyles(isLandscape: boolean, isSmallScreen: boolean) {
     width: "100%",
     maxWidth: isLandscape ? 980 : isSmallScreen ? 500 : 680,
     maxHeight: isLandscape ? "92%" : undefined,
-    backgroundColor: "#14202d",
+    // Transparent card — the bundled standby video is the page background,
+    // so the lock info floats over it instead of sitting on a navy slab.
+    backgroundColor: "transparent",
     borderRadius: isSmallScreen ? 16 : 20,
     padding: isLandscape ? 28 : isSmallScreen ? 24 : 36,
     borderWidth: 1,

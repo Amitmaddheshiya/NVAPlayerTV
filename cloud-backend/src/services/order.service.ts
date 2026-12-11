@@ -3,6 +3,7 @@ import Order, { IOrder } from '../models/Order';
 import License from '../models/License';
 import Product from '../models/Product';
 import Device from '../models/Device';
+import User from '../models/User';
 import AuditLog from '../models/AuditLog';
 import { getPriceQuote, refreshDealerTier } from './pricing.service';
 import { generateLicensesForOrder, claimLicense } from './license.service';
@@ -192,6 +193,16 @@ async function activateOrderDevice(order: IOrder): Promise<{ activated: boolean;
         if (act.location) device.location = String(act.location).trim().slice(0, 160);
         await device.save();
       }
+    }
+
+    // Keep the denormalized User.assignedDevices list in sync — the Admin
+    // Users page device count reads it (Device.assignedUserId is the real
+    // ownership field used everywhere else). Only credit the buyer when the
+    // device actually ended up assigned to them — never for a device owned
+    // by someone else (ownedByOther path leaves assignedUserId untouched).
+    const finalOwnerId = device.assignedUserId ? String(device.assignedUserId) : null;
+    if (finalOwnerId && finalOwnerId === String(order.buyerId)) {
+      await User.findByIdAndUpdate(order.buyerId, { $addToSet: { assignedDevices: deviceId } });
     }
 
     if (license.status === 'active' && String(license.boundDeviceId) === String(device._id)) {

@@ -56,3 +56,23 @@ Items intentionally deferred from the dynamic licensing implementation (2026-12-
   payment gateway (section 1) would auto-confirm these too.
 
 **If per-device license binding is ever needed:** Add a "License Key" field in the CMS device edit form (AdminDeviceEdit/DealerDevices) — not in the APK. The APK never sees license keys.
+
+## 4. CMS-Configurable Standby Video (activation lock screen)
+
+**Current (2026-12-11):** `DeviceActivationScreen` plays a video bundled in
+the APK — `standby_video_landscape.mp4` / `standby_video_portrait.mp4` in
+`android/app/src/main/assets`, chosen by orientation, muted loop via
+`NativeVideoPlayer` (`asset:///` URI). Changing the video requires an APK
+rebuild; there is zero server cost and no network dependency.
+
+**Future (only if per-customer videos are ever needed):** Let admins upload
+a standby/attract video per device/customer via CMS.
+
+**What it needs:**
+- Public (unauthenticated) media endpoint — device has no token before activation; e.g. a signed/short-lived URL or a dedicated `/api/public/standby-video` that resolves the device's assigned video
+- CMS upload field (reuse chunked media upload) + a `standbyVideoId`/`standbyVideoUrl` field on Device or GlobalConfig
+- APK: on activation screen, fetch URL → download to cache → play; fall back to the bundled asset on any failure (offline-first)
+- Orientation variants (landscape/portrait) if both are ever required per customer
+
+**Why deferred:** One permanent brand video covers all devices; per-customer
+videos add a public media surface + download/cache complexity for no current demand.

@@ -58,6 +58,8 @@ Post-deploy checklist (see `DEPLOYMENT.md`):
 - [ ] `/health` returns ok
 - [ ] CMS login + dashboard
 - [ ] Device activation → heartbeat → config push (socket + heartbeat paths)
+- [ ] Unactivated TV lock screen: standby video loops behind the card
+      (landscape + portrait assets), QR/device ID readable, card bg transparent
 - [ ] >32MB chunked upload (exercises whole-file hash; corrupt → 400)
 - [ ] Media playback on TV → 206 ranged requests
 - [ ] Emergency alert → device receives + clears
