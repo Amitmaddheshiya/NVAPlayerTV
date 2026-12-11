@@ -178,7 +178,7 @@ export const BrandLogo = ({ fallback, className = '', publicOnly = false, textOn
         >
         <svg
           className="brand-arrow"
-          viewBox="0 0 48 24"
+          viewBox="0 -1.5 48 27"
           fill="none"
           style={{ '--brand-delay': '150ms' } as CSSProperties}
         >

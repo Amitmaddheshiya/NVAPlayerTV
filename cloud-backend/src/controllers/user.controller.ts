@@ -378,7 +378,7 @@ export const createUser = async (req: AuthRequest, res: Response): Promise<void>
       // No manual customer limit — customer slots come from cloud licenses (1 per license).
       userData.userLimit = 0;
       if (logoUrl) userData.logoUrl = String(logoUrl).trim();
-      if (logoText) userData.logoText = String(logoText).trim().slice(0, 12);
+      if (logoText) userData.logoText = String(logoText).trim().slice(0, 13);
       // Per-mode device caps are NOT set here — every free slot must go
       // through the audited grant flow (adminLicense grant/mode-limits →
       // order-backed grant licenses). modeLimits stays zeroed.
@@ -466,7 +466,7 @@ export const updateUser = async (req: AuthRequest, res: Response): Promise<void>
       if (deviceLimit !== undefined) updateData.deviceLimit = Math.max(0, parseInt(deviceLimit, 10) || 0);
       // userLimit intentionally ignored — customer slots are license-derived.
       if (logoUrl !== undefined) updateData.logoUrl = logoUrl ? String(logoUrl).trim() : null;
-      if (logoText !== undefined) updateData.logoText = logoText ? String(logoText).trim().slice(0, 12) : null;
+      if (logoText !== undefined) updateData.logoText = logoText ? String(logoText).trim().slice(0, 13) : null;
       // modeLimits intentionally ignored here — free slots are granted only
       // via the audited license-grant endpoints (order-backed).
     } else {

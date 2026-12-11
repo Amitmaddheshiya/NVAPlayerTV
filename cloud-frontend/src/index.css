@@ -35,6 +35,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0;
+  margin-left: -8px;
   perspective: 600px;
   cursor: default;
   user-select: none;

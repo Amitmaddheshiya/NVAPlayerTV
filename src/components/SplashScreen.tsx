@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 
-// Fixed brand — the splash always shows "NVAPlayer Signage" on every device,
+// Fixed brand — the splash always shows "NVAPlayer" on every device,
 // online or offline, with zero network dependency.
-const BRAND_TEXT = "NVAPlayer Signage";
+const BRAND_TEXT = "NVAPlayer";
 
 const ORB_SIZE = 110;
 const LETTER_DURATION = 750;
@@ -46,7 +46,7 @@ const CHAKRA_HUB = CHAKRA_SIZE * 0.18;
  * TV boot splash — RN port of the CMS BrandLogo lockup with an
  * Indian-flag orb (saffron/white/green + Ashoka Chakra) + dotted arrow
  * leading a live-write brand text.
- * Plays once on mount with the fixed "NVAPlayer Signage" brand — no network,
+ * Plays once on mount with the fixed "NVAPlayer" brand — no network,
  * no branding fetch, identical on every device online or offline.
  */
 export default function SplashScreen() {
@@ -372,9 +372,12 @@ const styles = StyleSheet.create({
   arrowMove: {
     // Absolutely positioned so the arrow NEVER pushes the letters — the
     // text sits flush against the orb and the arrow glides over/behind it.
+    // top/bottom 0 + center keeps the arrow vertically centred on the text.
     position: "absolute",
     left: 0,
-    top: 8,
+    top: 0,
+    bottom: 0,
+    justifyContent: "center",
   },
   arrowGlow: {
     // glow approximated by a soft red halo behind the dots

@@ -2,6 +2,19 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-11 (logoText limit 12 → 13)
+
+- `logoText` max length raised 12 → 13 everywhere: AdminConfig +
+  AdminDealers inputs (`maxLength`), `globalConfig.controller` and
+  `user.controller` (dealer create/update) `slice(0, 13)`.
+
+## 2026-12-11 (Audit Logs page responsive)
+
+- `AdminAuditLogs.tsx` now matches the other admin pages: mobile/tablet
+  (`<lg`) renders a card list (checkbox, expand, actor/action/target/IP)
+  instead of a horizontally-scrolling table; desktop keeps the full table.
+  Pagination row wraps on narrow screens. Filters already flex-wrap.
+
 ## 2026-12-11 (Full rebrand → "NVAPlayer Signage")
 
 - **Product renamed everywhere** — old names `SignagePlayerTV` /
@@ -36,6 +49,14 @@ Important code changes, bug fixes and features. Newest first.
   filenames → `nvaplayer-signage-backup-*`, dev-script default Mongo DB
   names unified → `nvaplayer-signage`. AsyncStorage `@signage_*` keys
   intentionally unchanged (renaming would log out every device).
+- **CMS login page**: BrandLogo fallback + heading now "NVAPlayer" /
+  "NVAPlayer Login" (was "NVAPlayer Signage").
+- **Arrow alignment**: dotted brand arrow now vertically centred on the
+  text — splash uses flex-centering (`top/bottom:0`), CMS BrandLogo
+  viewBox padded (`0 -1.5 48 27`) so dots keep a small gap top/bottom.
+- **APK brand text**: splash screen + device-panel header now show
+  "NVAPlayer" only ("Signage" dropped on those two screens);
+  `app.json` displayName stays "NVAPlayer Signage".
 - **Build fix**: `android/gradle.properties` gained
   `android.useFullClasspathForDexingTransform=true` — workaround for
   intermittent `DexArchiveMergerException` (`mergeExtDex*`) on AGP 8.x.

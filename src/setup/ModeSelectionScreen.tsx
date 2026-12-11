@@ -139,7 +139,7 @@ export default function ModeSelectionScreen({
               <Text style={styles.brandOrbLetter}>N</Text>
             </View>
             <View style={styles.brandTextCol}>
-              <Text style={styles.brandTitle}>NVAPlayer Signage</Text>
+              <Text style={styles.brandTitle}>NVAPlayer</Text>
               <Text style={styles.brandSub}>Device Panel</Text>
             </View>
             <Pressable

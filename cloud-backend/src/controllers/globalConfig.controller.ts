@@ -244,7 +244,7 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
     if (apkMinVersion !== undefined) config.apkMinVersion = typeof apkMinVersion === 'string' ? apkMinVersion.trim() : apkMinVersion;
     if (apkForceUpdate !== undefined) config.apkForceUpdate = apkForceUpdate;
     if (apkRolloutPercent !== undefined) config.apkRolloutPercent = Number(apkRolloutPercent);
-    if (logoText !== undefined) config.logoText = typeof logoText === 'string' ? logoText.trim().slice(0, 12) : logoText;
+    if (logoText !== undefined) config.logoText = typeof logoText === 'string' ? logoText.trim().slice(0, 13) : logoText;
     if (supportPhone !== undefined) config.supportPhone = typeof supportPhone === 'string' ? supportPhone.trim().slice(0, 30) : supportPhone;
     if (supportEmail !== undefined) config.supportEmail = typeof supportEmail === 'string' ? supportEmail.trim().slice(0, 120) : supportEmail;
     if (maintenanceMode !== undefined) config.maintenanceMode = maintenanceMode;

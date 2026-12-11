@@ -318,10 +318,10 @@ export const AdminConfig = () => {
                   value={config.logoText || ''}
                   onChange={(e) => setConfig({ ...config, logoText: e.target.value })}
                   placeholder="e.g. NVAPlayer (blank = per-page text)"
-                  maxLength={12}
+                  maxLength={13}
                   className="text-xs sm:text-sm"
                 />
-                <p className="text-[10px] text-gray-400 mt-1">Animated text in the sidebar logo — max 12 characters. Overrides "Admin CMS"/"User CMS" everywhere.</p>
+                <p className="text-[10px] text-gray-400 mt-1">Animated text in the sidebar logo — max 13 characters. Overrides "Admin CMS"/"User CMS" everywhere.</p>
               </div>
               <p className="text-[10px] sm:text-xs text-gray-400">PNG, JPG, WEBP, GIF, SVG or ICO — max 2 MB.</p>
             </CardContent>

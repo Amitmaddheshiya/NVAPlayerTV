@@ -177,13 +177,62 @@ export const AdminAuditLogs = () => {
       </Card>
 
       <Card>
-        <div className="overflow-x-auto">
-          {isLoading ? (
-            <div className="p-6 text-sm text-gray-500 text-center">Loading...</div>
-          ) : logs.length === 0 ? (
-            <div className="p-6 text-sm text-gray-500 text-center">No audit entries match the filters</div>
-          ) : (
-            <table className="w-full text-xs min-w-[720px]">
+        {isLoading ? (
+          <div className="p-6 text-sm text-gray-500 text-center">Loading...</div>
+        ) : logs.length === 0 ? (
+          <div className="p-6 text-sm text-gray-500 text-center">No audit entries match the filters</div>
+        ) : (
+          <>
+            {/* Mobile / tablet: card list — no horizontal scroll */}
+            <div className="lg:hidden divide-y divide-gray-100">
+              {logs.map((l: any) => {
+                const isOpen = expanded === String(l._id);
+                const hasDetails = l.details && Object.keys(l.details).length > 0;
+                return (
+                  <div key={l._id} className="p-3 space-y-1.5">
+                    <div className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(String(l._id))}
+                        onChange={() => toggleOne(String(l._id))}
+                        className="mt-1 rounded border-gray-300"
+                      />
+                      {hasDetails ? (
+                        <button onClick={() => setExpanded(isOpen ? null : String(l._id))} className="mt-0.5 text-gray-400 hover:text-gray-600">
+                          {isOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                        </button>
+                      ) : (
+                        <span className="w-4" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-gray-800 truncate" title={l.actor?.businessName || l.actor?.email || 'system'}>
+                            {l.actor?.businessName || l.actor?.email || 'system'}
+                          </span>
+                          <span className="text-[10px] text-gray-400 whitespace-nowrap">{new Date(l.timestamp).toLocaleString()}</span>
+                        </div>
+                        <div className="flex items-center gap-2 mt-1">
+                          <span className="px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-mono text-[10px]">{l.action}</span>
+                          <span className="text-[10px] text-gray-500 font-mono truncate">{l.targetType}:{String(l.targetId).slice(-10)}</span>
+                        </div>
+                        <div className="text-[10px] text-gray-400 mt-0.5 truncate">
+                          {l.actor?.role || '—'}{l.ipAddress ? ` • ${l.ipAddress}` : ''}
+                        </div>
+                      </div>
+                    </div>
+                    {isOpen && hasDetails && (
+                      <pre className="text-[10px] text-gray-600 bg-gray-50 border border-gray-200 rounded p-2 overflow-x-auto max-h-48 ml-7">
+                        {JSON.stringify(l.details, null, 2)}
+                      </pre>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop: full table */}
+            <div className="hidden lg:block overflow-x-auto">
+              <table className="w-full text-xs min-w-[720px]">
               <thead className="bg-gray-50 text-gray-500">
                 <tr>
                   <th className="px-3 py-2 font-medium w-8">
@@ -249,11 +298,12 @@ export const AdminAuditLogs = () => {
                   );
                 })}
               </tbody>
-            </table>
-          )}
-        </div>
+              </table>
+            </div>
+          </>
+        )}
         {(data?.totalPages || 1) > 1 && (
-          <div className="flex items-center justify-between p-3 border-t border-gray-100">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-3 border-t border-gray-100">
             <span className="text-xs text-gray-500">{data?.total ?? 0} entries — page {data?.page ?? page} of {data?.totalPages ?? 1}</span>
             <div className="flex gap-2">
               <Button size="sm" variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>

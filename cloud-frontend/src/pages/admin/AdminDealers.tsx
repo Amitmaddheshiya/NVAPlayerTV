@@ -433,9 +433,9 @@ export const AdminDealers = () => {
                 value={form.logoText}
                 onChange={(e) => setForm({ ...form, logoText: e.target.value })}
                 placeholder={form.businessName || 'e.g. Nextview'}
-                maxLength={12}
+                maxLength={13}
               />
-              <p className="text-xs text-gray-400 -mt-2">Animated sidebar text for this dealer's CMS — max 12 characters. Blank = business name, then global text.</p>
+              <p className="text-xs text-gray-400 -mt-2">Animated sidebar text for this dealer's CMS — max 13 characters. Blank = business name, then global text.</p>
             </div>
             {error && <div className="mt-3 p-2 bg-red-50 text-red-700 rounded text-sm">{error}</div>}
             <div className="flex justify-end gap-2 mt-5">
