@@ -43,7 +43,7 @@ parent password resets clear the lock.
 | GET | `/:id/activation` | public | Check activation status |
 | GET | `/:id/cloud-config` | device | Device-facing config fetch |
 | POST | `/` | admin/dealer | Create device. Dealers get expiry automatically from the per-mode `modeExpiryDays` default — client-sent `expiryPlan`/`graceDays` are ignored for dealers |
-| POST | `/:id/heartbeat` | device | Heartbeat → returns configVersion, emergencyAlert, config if stale |
+| POST | `/:id/heartbeat` | device | Heartbeat → returns configVersion, emergencyAlert, config if stale, and the device's per-mode `heartbeatSeconds` (GlobalConfig.modeHeartbeatSeconds) |
 | POST | `/:id/health` | device | Health report |
 | POST | `/:id/sync-status` | device | Config apply status (pending/ready/failed + media counts) |
 | POST | `/:id/config` | user + perm | Save device config (processConfigForStorage → socket push) |
@@ -160,7 +160,7 @@ no expiry/mode/grace changes, no expired-device reactivation.
 | POST | `/orders/:id/confirm` | Confirm payment → auto-generate licenses; QR-activation orders also upsert + activate the target device (`activation` in response). `transactionRef` is unique across pending/paid orders (DB-enforced) — a reused reference is rejected |
 | GET | `/orders/:id/refund-preview` | Per-license refund preview (status, pricePaid, refundAmount after deduction %, 7-day window state) |
 | POST | `/orders/:id/refund` | Partial refund — body `{ licenseIds[], reason? }`; revokes only selected UNUSED purchased licenses (active/comp/grant rejected), amount computed server-side, order → `refunded` when no refundable licenses remain |
-| DELETE | `/orders/:id` | Delete order record |
+| DELETE | `/orders/:id` | Delete order record. `paid` orders are NEVER deletable (financial record — refund first); `refunded` orders CAN be deleted after admin confirmation; blocked while any live license (unused/active/suspended) still references the order |
 | GET | `/dealers/:id/entitlements` | Dealer effective limits |
 | POST | `/dealers/:id/grant` | Grant free mode limit |
 | PATCH | `/dealers/:id/mode-limits` | Set dealer free mode limits |
@@ -183,14 +183,15 @@ the resulting order.
 ### Audit — `/api/audit-logs`
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| GET | `/` | admin | Audit log list (90-day TTL) |
+| GET | `/` | admin | Audit log list (60-day TTL) |
+| DELETE | `/` | admin | Purge audit logs — body: `{ids:[...]}` (max 500), `{action,targetType,from,to}` filters, or `{all:true}`. Every purge self-logs an `audit_purge` entry |
 
 ### Global config — `/api/config`
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | GET | `/public` | public | Basic limits + `deviceHeartbeatSeconds` + payment details (`paymentUpiId`, `paymentPayeeName`, `paymentBankDetails`, `paymentInstructions`) — no auth |
 | GET | `/` | admin | Full config (incl. security/session + branding + announcement + payment fields) |
-| PUT | `/` | admin | Update config (APK version, quota limits, security/session, maintenance, announcement, grace/heartbeat timing, payment details). Numeric fields validated: finite non-negative (`400` otherwise); payment fields are length-capped strings |
+| PUT | `/` | admin | Update config (APK version, quota limits, security/session, maintenance, announcement, grace/heartbeat timing incl. per-mode `modeHeartbeatSeconds`, payment details). Numeric fields validated: finite non-negative (`400` otherwise); payment fields are length-capped strings |
 | POST/DELETE | `/logo` | admin | Upload/remove global branding logo (multipart) |
 | GET | `/branding` | user | Resolved branding for caller's role (dealer logo → global fallback) |
 | GET | `/branding/public` | public | Public branding payload |

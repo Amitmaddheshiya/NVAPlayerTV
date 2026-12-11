@@ -309,7 +309,15 @@ export const AdminOrders = () => {
               <br /><span className="text-xs text-gray-400">Status: {deleteTarget.status}</span>
             </p>
             <p className="text-xs text-red-600 bg-red-50 rounded p-2 mb-4">
-              This permanently deletes the order record. It cannot be undone. Paid orders must be refunded first — the server will reject deletion if any live license still references this order.
+              {deleteTarget.status === 'refunded' ? (
+                <>
+                  This is a <b>refunded</b> order — deleting it permanently removes the order record and its refund/payment history from the database. This cannot be undone. Any licenses still linked to this order must be revoked first.
+                </>
+              ) : (
+                <>
+                  This permanently deletes the order record. It cannot be undone. Paid orders must be refunded first — the server will reject deletion if any live license still references this order.
+                </>
+              )}
             </p>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setDeleteTarget(null)}>Cancel</Button>

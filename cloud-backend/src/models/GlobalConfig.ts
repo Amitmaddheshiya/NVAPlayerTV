@@ -48,8 +48,14 @@ export interface IGlobalConfig extends Document {
   /** Upper bound for any grace-days value (device field, API input). */
   maxGraceDays: number;
   /** APK heartbeat interval in seconds — echoed on every heartbeat response so
-   *  devices and the offline-detection threshold stay in sync. */
+   *  devices and the offline-detection threshold stay in sync. Fallback for
+   *  modes not listed in modeHeartbeatSeconds. */
   deviceHeartbeatSeconds: number;
+  /** Per-mode heartbeat cadence (seconds). Offline/local modes check in rarely;
+   *  cloud mode stays frequent for real-time management. The heartbeat
+   *  response echoes the value for the device's own mode and the offline
+   *  sweep derives each device's threshold from the same map. */
+  modeHeartbeatSeconds: { usb: number; lan: number; cloud: number; adminOnly: number };
   /** UPI ID used to auto-generate the payment QR on public/dealer pages. */
   paymentUpiId?: string;
   /** Payee name embedded in the UPI QR payload. */
@@ -103,6 +109,12 @@ const GlobalConfigSchema = new Schema<IGlobalConfig>(
     defaultGraceDays: { type: Number, default: 3, min: 0, max: 365 },
     maxGraceDays: { type: Number, default: 30, min: 1, max: 365 },
     deviceHeartbeatSeconds: { type: Number, default: 900, min: 60, max: 3600 },
+    modeHeartbeatSeconds: {
+      usb: { type: Number, default: 86400, min: 60, max: 259200 },
+      lan: { type: Number, default: 43200, min: 60, max: 259200 },
+      cloud: { type: Number, default: 900, min: 60, max: 259200 },
+      adminOnly: { type: Number, default: 900, min: 60, max: 259200 },
+    },
     // Payment details shown on the public activation page and the dealer
     // buy-licenses page. paymentUpiId + paymentPayeeName feed the auto-
     // generated UPI QR; bankDetails/instructions are free text.

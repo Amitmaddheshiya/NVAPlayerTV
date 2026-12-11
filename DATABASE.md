@@ -69,12 +69,14 @@ Reusable schedule templates. Key fields: `name`, `targetType`
 priority, config snapshot), `ownerId`.
 
 ### `auditlogs`
-Admin/security audit trail. TTL index on `timestamp` — **90 days**
+Admin/security audit trail. TTL index on `timestamp` — **60 days**
 auto-delete. `action` values: `upload_media`, `delete_media`,
 `configure_device`, `assign_device`, `unassign_device`, `delete_device`,
 `create_user`, `update_user` (role changes log `previousRole`/`newRole`),
 `delete_user`, `create_group`, `update_group`, `delete_group`,
-`device_expired` (auto-expiry sweep; `ipAddress='system'`).
+`device_expired` (auto-expiry sweep; `ipAddress='system'`),
+`audit_purge` (admin manual deletion; `targetType='audit'`). Admin can also
+manually purge via `DELETE /api/audit-logs` (ids / filters / all).
 
 ### `products`
 License catalog (admin-managed). Key fields: `sku` (unique), `name`, `mode`
@@ -89,6 +91,9 @@ Purchased/issued license keys. Key fields: `licenseKey` (unique),
 `boundDeviceId`, `expiresAt`, `graceEndsAt`, `claimedAt`, `revokedAt`.
 Indexes: `{licenseKey:1}` unique, `{ownerId:1,status:1}`,
 `{productSku:1,status:1}`, `{status:1,expiresAt:1}`.
+Retention: `expired` licenses hard-delete 7 days after `graceEndsAt`
+(renewal-chain licenses are kept); `revoked` licenses hard-delete 90 days
+after revocation (`updatedAt`). `suspended`/`unused`/`active` never auto-purge.
 
 ### `orders`
 License purchase orders (manual payment). Key fields: `orderNo` (unique),
@@ -101,6 +106,10 @@ location, mode}`. When present, `confirmOrder` upserts the Device and claims
 the generated license onto it automatically.
 Indexes: `{orderNo:1}` unique, `{buyerId:1,createdAt:-1}`,
 `{status:1,createdAt:-1}`.
+Retention: `pending` orders auto-cancel after 7 days; `cancelled` orders
+hard-delete after 90 days when no live license references them. `paid` and
+`refunded` orders are financial records — never auto-deleted (refunded can
+be removed manually by admin).
 
 ### `globalconfigs`
 Singleton app config: upload limits, APK version/url, feature flags.
@@ -115,6 +124,11 @@ Quota fields (all admin-tunable via `PUT /api/config`):
   (default 30; in-use files are never purged)
 - `modeExpiryDays` — per-mode auto-expiry days on device create/mode change
   (lan/cloud/usb/adminOnly; 0 = no auto-expiry)
+- `modeHeartbeatSeconds` — per-mode heartbeat cadence in seconds
+  (usb 86400 / lan 43200 / cloud 900 / adminOnly 900 defaults; 60s–72h).
+  Echoed per-device on heartbeat responses; the offline sweep derives each
+  device's stale threshold from the same map. `deviceHeartbeatSeconds`
+  remains as the fallback for unknown modes.
 - `tierThresholds` — per-order quantity thresholds for bulk-buy discounts
   `{silver, gold, platinum}` (defaults 10/25/50; admin-editable via
   `PUT /api/admin/tier-thresholds`). Tier applies to ONE order's total
@@ -135,7 +149,7 @@ Quota fields (all admin-tunable via `PUT /api/config`):
 | `devices` | `{assignedUserId: 1, updatedAt: -1}` | non-admin device lists |
 | `devices` | `{expiresAt: 1}` | expiry list sort/filter |
 | `devices` | `{graceEndsAt: 1, activated: 1}` | hourly expiry sweep job |
-| `auditlogs` | `{timestamp: 1}` TTL 90d | retention |
+| `auditlogs` | `{timestamp: 1}` TTL 60d | retention |
 
 Verify after deploy:
 

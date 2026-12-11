@@ -385,8 +385,11 @@ export const refundOrderLicenses = async (req: AuthRequest, res: Response): Prom
 /**
  * DELETE /admin/orders/:id — permanently remove an order record.
  * Safety rules (deep-checked, not just status):
- *  - 'paid' and 'refunded' orders are NEVER deleted — they are financial
- *    records (money moved in both directions).
+ *  - 'paid' orders are NEVER deleted — money was received and never returned;
+ *    the record is the only proof of that payment.
+ *  - 'refunded' orders MAY be deleted by admin — the refund already settled
+ *    the money back, so the record is cleanup, not a live financial trail.
+ *    The live-license check below still applies.
  *  - Any order still referenced by a live license (unused/active/suspended)
  *    is blocked regardless of status — deleting it would orphan keys that a
  *    dealer could still claim.
@@ -399,11 +402,10 @@ export const deleteOrderPayment = async (req: AuthRequest, res: Response): Promi
       res.status(404).json({ error: 'Order not found' });
       return;
     }
-    if (order.status === 'paid' || order.status === 'refunded') {
-      // Paid AND refunded orders are financial records — money moved in both
-      // directions. Only pending/cancelled orders (no money involved) may be
-      // hard-deleted.
-      res.status(400).json({ error: `${order.status === 'paid' ? 'Paid' : 'Refunded'} orders cannot be deleted — they are financial records.` });
+    if (order.status === 'paid') {
+      // Paid orders are financial records — money came in and was never
+      // returned. Refund it first; only then can the record be removed.
+      res.status(400).json({ error: 'Paid orders cannot be deleted — they are financial records. Refund the order first.' });
       return;
     }
     const liveLicenses = await License.countDocuments({

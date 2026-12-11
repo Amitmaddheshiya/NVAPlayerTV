@@ -688,3 +688,53 @@ export async function purgeExpiredLicenses(): Promise<number> {
   }
   return deleted;
 }
+
+/** Days a 'revoked' license stays in the DB before hard deletion. Revoked
+ *  keys are dead (refund/revoke flows already settled money + audit), so they
+ *  only need a review window — not permanent retention like orders. */
+export const REVOKED_LICENSE_RETENTION_DAYS = 90;
+
+/**
+ * Hard-delete licenses that have been 'revoked' for longer than the retention
+ * window. Only status='revoked' qualifies — 'suspended' licenses can be
+ * reinstated and 'unused'/'active'/'expired' have their own lifecycle.
+ * updatedAt is the revocation moment (status writes always touch it).
+ * A summary AuditLog entry records every purge run, same as the expired purge.
+ */
+export async function purgeRevokedLicenses(): Promise<number> {
+  const cutoff = new Date(Date.now() - REVOKED_LICENSE_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const candidates = await License.find({
+    status: 'revoked',
+    updatedAt: { $lt: cutoff },
+  }).select('_id ownerId').lean();
+  if (!candidates.length) return 0;
+
+  const purgeIds = candidates.map((l: any) => l._id);
+  const result = await License.deleteMany({ _id: { $in: purgeIds }, status: 'revoked' });
+  const deleted = result.deletedCount || 0;
+  if (deleted > 0) {
+    const byOwner = new Map<string, number>();
+    for (const l of candidates) {
+      const key = String((l as any).ownerId || '');
+      if (mongoose.Types.ObjectId.isValid(key)) byOwner.set(key, (byOwner.get(key) || 0) + 1);
+    }
+    for (const [ownerId, count] of byOwner) {
+      await AuditLog.create({
+        userId: new mongoose.Types.ObjectId(ownerId),
+        action: 'license_delete',
+        targetType: 'license',
+        targetId: 'revoked-purge',
+        details: {
+          purgedCount: count,
+          reason: 'revoked-retention',
+          retentionDays: REVOKED_LICENSE_RETENTION_DAYS,
+          cutoff: cutoff.toISOString(),
+        },
+        ipAddress: 'system',
+        userAgent: 'license-purge',
+      }).catch((err) => console.error('[LicensePurge] Audit log failed:', err));
+    }
+    console.log(`[LicensePurge] Deleted ${deleted} revoked license(s) older than ${REVOKED_LICENSE_RETENTION_DAYS} days`);
+  }
+  return deleted;
+}

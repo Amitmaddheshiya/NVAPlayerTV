@@ -56,7 +56,7 @@ export const getPublicConfig = async (req: Request, res: Response): Promise<void
 
 export const updateConfig = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, apkMinVersion, apkForceUpdate, apkRolloutPercent, logoText, supportPhone, supportEmail, maintenanceMode, maintenanceMessage, announcementText, announcementType, modeExpiryDays, loginMaxAttempts, loginLockoutMinutes, sessionTimeoutHours, sessionIdleMinutes, defaultGraceDays, maxGraceDays, deviceHeartbeatSeconds, paymentUpiId, paymentPayeeName, paymentBankDetails, paymentInstructions } = req.body;
+    const { monthlyUploadLimitGB, singleUploadLimitMB, storageLimitGB, monthlyUploadOpsLimit, monthlyAssignOpsLimit, maxDevicesPerUser, archivedMediaRetentionDays, apkVersion, apkUrl, apkMinVersion, apkForceUpdate, apkRolloutPercent, logoText, supportPhone, supportEmail, maintenanceMode, maintenanceMessage, announcementText, announcementType, modeExpiryDays, modeHeartbeatSeconds, loginMaxAttempts, loginLockoutMinutes, sessionTimeoutHours, sessionIdleMinutes, defaultGraceDays, maxGraceDays, deviceHeartbeatSeconds, paymentUpiId, paymentPayeeName, paymentBankDetails, paymentInstructions } = req.body;
 
     // Validate numeric quota fields: must be finite, non-negative numbers.
     const numericFields: Record<string, unknown> = {
@@ -188,6 +188,27 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
       }
     }
 
+    // Per-mode heartbeat cadence: object of integers in seconds (60s–72h).
+    // Partial updates merge per-mode — sending only {usb: 43200} keeps the
+    // other modes' stored values.
+    if (modeHeartbeatSeconds !== undefined) {
+      if (!modeHeartbeatSeconds || typeof modeHeartbeatSeconds !== 'object' || Array.isArray(modeHeartbeatSeconds)) {
+        res.status(400).json({ error: 'modeHeartbeatSeconds must be an object' });
+        return;
+      }
+      for (const [mode, seconds] of Object.entries(modeHeartbeatSeconds)) {
+        if (!['usb', 'lan', 'cloud', 'adminOnly'].includes(mode)) {
+          res.status(400).json({ error: `modeHeartbeatSeconds.${mode} is not a valid mode` });
+          return;
+        }
+        const num = Number(seconds);
+        if (!Number.isInteger(num) || num < 60 || num > 259200) {
+          res.status(400).json({ error: `modeHeartbeatSeconds.${mode} must be an integer between 60 and 259200 seconds` });
+          return;
+        }
+      }
+    }
+
     // Payment details — free text shown on the public activation page and
     // dealer buy-licenses page. Capped lengths; empty string clears.
     const paymentLimits: Record<string, number> = {
@@ -247,6 +268,15 @@ export const updateConfig = async (req: AuthRequest, res: Response): Promise<voi
         cloud: Number(modeExpiryDays.cloud) || 0,
         usb: Number(modeExpiryDays.usb) || 0,
         adminOnly: Number(modeExpiryDays.adminOnly) || 0,
+      };
+    }
+    if (modeHeartbeatSeconds !== undefined) {
+      const current: any = config.modeHeartbeatSeconds || {};
+      config.modeHeartbeatSeconds = {
+        usb: modeHeartbeatSeconds.usb !== undefined ? Number(modeHeartbeatSeconds.usb) : Number(current.usb) || 86400,
+        lan: modeHeartbeatSeconds.lan !== undefined ? Number(modeHeartbeatSeconds.lan) : Number(current.lan) || 43200,
+        cloud: modeHeartbeatSeconds.cloud !== undefined ? Number(modeHeartbeatSeconds.cloud) : Number(current.cloud) || 900,
+        adminOnly: modeHeartbeatSeconds.adminOnly !== undefined ? Number(modeHeartbeatSeconds.adminOnly) : Number(current.adminOnly) || 900,
       };
     }
 

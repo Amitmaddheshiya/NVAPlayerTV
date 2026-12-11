@@ -12,7 +12,7 @@ import License from './models/License';
 import Media from './models/Media';
 import AuditLog from './models/AuditLog';
 import { syncDeviceSchedule } from './services/schedule.service';
-import { sweepExpiredLicenses, purgeExpiredLicenses } from './services/license.service';
+import { sweepExpiredLicenses, purgeExpiredLicenses, purgeRevokedLicenses } from './services/license.service';
 import { ensureTestAdmin } from './config/testAdmin';
 import { purgeArchivedMedia } from './controllers/media.controller';
 import { reconcileStorageUsage } from './services/storageReconcile.service';
@@ -74,6 +74,24 @@ void (async () => {
     }
   } catch (error) {
     console.error('[Index Cleanup] Failed:', error);
+  }
+
+  // One-time migration: audit log retention changed 90d → 60d. TTL index
+  // specs can't be altered in place — drop the old index and let
+  // createIndexes rebuild it with the new expireAfterSeconds. Only runs
+  // when the stored spec actually differs, so it is a no-op after the
+  // first successful rebuild.
+  try {
+    const AUDIT_TTL_SECONDS = 60 * 24 * 60 * 60;
+    const indexes = await AuditLog.collection.indexes();
+    const ttlIndex = indexes.find((i: any) => i.key && i.key.timestamp === 1 && i.expireAfterSeconds !== undefined);
+    if (ttlIndex && ttlIndex.expireAfterSeconds !== AUDIT_TTL_SECONDS) {
+      await AuditLog.collection.dropIndex('timestamp_1');
+      await AuditLog.createIndexes();
+      console.log(`[Index Cleanup] Rebuilt auditlogs TTL index (${AUDIT_TTL_SECONDS / 86400}-day retention)`);
+    }
+  } catch (error) {
+    console.error('[Index Cleanup] auditlogs TTL rebuild failed:', error);
   }
 
   // One-time migration: drop the legacy top-level config.mediaUrls duplicate
@@ -144,32 +162,50 @@ void (async () => {
 
 // Background job to mark devices offline when heartbeats stop
 // Runs every 60 seconds to check for devices that haven't sent heartbeat recently.
-// The APK heartbeat interval is server-owned (GlobalConfig.deviceHeartbeatSeconds,
-// echoed on every heartbeat response). The offline threshold tolerates TWO missed
-// heartbeats plus 2 minutes of jitter — e.g. 900s interval → 32min threshold —
-// so a single delayed heartbeat never flaps a device offline.
+// The APK heartbeat interval is server-owned and MODE-AWARE
+// (GlobalConfig.modeHeartbeatSeconds, echoed on every heartbeat response).
+// The offline threshold tolerates TWO missed heartbeats plus 2 minutes of
+// jitter — e.g. cloud 900s → 32min, lan 12h → ~24h, usb 24h → ~48h — so a
+// single delayed heartbeat never flaps a device offline.
 const CHECK_INTERVAL_SECONDS = 60;
+const DEVICE_MODES = ['usb', 'lan', 'cloud', 'adminOnly'] as const;
 
 setInterval(async () => {
   try {
     const hbConfig: any = await (GlobalConfig as any).getConfig();
-    const heartbeatSeconds = Number(hbConfig?.deviceHeartbeatSeconds) || 900;
-    const offlineThresholdMinutes = Math.ceil((heartbeatSeconds * 2 + 120) / 60);
-    const threshold = new Date();
-    threshold.setMinutes(threshold.getMinutes() - offlineThresholdMinutes);
+    const modeHb: any = hbConfig?.modeHeartbeatSeconds || {};
+    const fallbackSeconds = Number(hbConfig?.deviceHeartbeatSeconds) || 900;
+    const intervalFor = (mode: string) => Number(modeHb?.[mode]) || fallbackSeconds;
+    // Per-mode stale clauses: a device is stale only when its OWN mode's
+    // interval has been missed twice (+2min jitter). Devices with a missing
+    // or unknown mode fall back to the cloud cadence.
+    const staleBefore = (seconds: number) => new Date(Date.now() - (seconds * 2 + 120) * 1000);
+    const orClauses: any[] = DEVICE_MODES.map((mode) => ({
+      mode,
+      lastSeen: { $lt: staleBefore(intervalFor(mode)) },
+    }));
+    orClauses.push({
+      mode: { $nin: [...DEVICE_MODES] },
+      lastSeen: { $lt: staleBefore(fallbackSeconds) },
+    });
 
     // Find all devices that are marked online but haven't sent heartbeat recently
     const staleDevices = await Device.find({
         status: 'online',
-        lastSeen: { $lt: threshold }
-      }).select('deviceId name assignedUserId status lastSeen appVersion storage');
+        $or: orClauses,
+      }).select('deviceId name assignedUserId status lastSeen appVersion storage mode');
 
     if (staleDevices.length > 0) {
       await Device.updateMany({ _id: { $in: staleDevices.map((device) => device._id) } }, { status: 'offline' });
       // NOTE: do NOT cacheDelPattern('devices:*') here — every offline event
       // flushed the entire device-list cache for all users. Status staleness
       // is already bounded by the 60s list-cache TTL (same rule as heartbeat).
-      console.log(`[Offline Detection] Marked ${staleDevices.length} devices as offline (no heartbeat for ${offlineThresholdMinutes}+ minutes)`);
+      const byMode = staleDevices.reduce((acc: Record<string, number>, d: any) => {
+        const m = String(d.mode || 'unknown');
+        acc[m] = (acc[m] || 0) + 1;
+        return acc;
+      }, {});
+      console.log(`[Offline Detection] Marked ${staleDevices.length} devices as offline (per-mode thresholds; ${JSON.stringify(byMode)})`);
       for (const device of staleDevices) {
         pushDeviceHeartbeat({ ...device.toObject(), status: 'offline' });
       }
@@ -179,7 +215,7 @@ setInterval(async () => {
   }
 }, CHECK_INTERVAL_SECONDS * 1000);
 
-console.log(`[Offline Detection] Background job running - checking every ${CHECK_INTERVAL_SECONDS}s; offline threshold derives from GlobalConfig.deviceHeartbeatSeconds (2 missed beats + 2m jitter)`);
+console.log(`[Offline Detection] Background job running - checking every ${CHECK_INTERVAL_SECONDS}s; offline threshold derives per-mode from GlobalConfig.modeHeartbeatSeconds (2 missed beats + 2m jitter)`);
 
 // Hourly sweep: auto-deactivate devices whose grace period has ended.
 // expiresAt is the user-facing expiry; graceEndsAt (= expiresAt + graceDays)
@@ -247,6 +283,10 @@ const runLicenseSweep = async () => {
   // Purge runs after expiry marking so freshly-expired licenses get their
   // full 7-day retention before deletion.
   await purgeExpiredLicenses().catch((error) => console.error('[LicensePurge] Job failed:', error));
+  // Revoked licenses (refunds/revocations) get a 90-day review window, then
+  // hard-delete — they are dead keys, not financial records (the Order keeps
+  // the money trail).
+  await purgeRevokedLicenses().catch((error) => console.error('[LicensePurge] Revoked purge failed:', error));
 };
 setInterval(() => {
   runLicenseSweep();
@@ -254,7 +294,62 @@ setInterval(() => {
 setTimeout(() => {
   runLicenseSweep();
 }, 2 * 60 * 1000);
-console.log('[LicenseSweep] Background job scheduled (every 15min + once after boot, incl. expired-license purge)');
+console.log('[LicenseSweep] Background job scheduled (every 15min + once after boot, incl. expired+revoked license purge)');
+
+// Order retention (hourly):
+//  - pending orders older than 7 days → 'cancelled' (buyer never completed
+//    payment; matches the 72h activation-order TTL spirit but longer so a
+//    dealer paying by bank transfer on day 3-7 is not cut off).
+//  - cancelled orders older than 90 days → hard-deleted, but ONLY when no
+//    live license still references them (defensive — pending orders never
+//    have licenses since keys are minted on confirm, but the check keeps the
+//    invariant explicit). Paid/refunded orders are NEVER touched here —
+//    they are financial records.
+const ORDER_PENDING_TTL_DAYS = 7;
+const ORDER_CANCELLED_RETENTION_DAYS = 90;
+const runOrderRetention = async () => {
+  try {
+    const now = Date.now();
+    const pendingCutoff = new Date(now - ORDER_PENDING_TTL_DAYS * 24 * 60 * 60 * 1000);
+    const cancelledCutoff = new Date(now - ORDER_CANCELLED_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+
+    const pendingResult = await Order.updateMany(
+      { status: 'pending', createdAt: { $lt: pendingCutoff } },
+      { $set: { status: 'cancelled' } }
+    );
+    if (pendingResult.modifiedCount) {
+      console.log(`[OrderRetention] Auto-cancelled ${pendingResult.modifiedCount} stale pending order(s)`);
+    }
+
+    const staleCancelled = await Order.find({ status: 'cancelled', updatedAt: { $lt: cancelledCutoff } })
+      .select('_id orderNo').lean();
+    if (staleCancelled.length) {
+      const ids = staleCancelled.map((o: any) => o._id);
+      const withLiveLicenses = await License.distinct('orderId', {
+        orderId: { $in: ids },
+        status: { $in: ['unused', 'active', 'suspended'] },
+      });
+      const blocked = new Set(withLiveLicenses.map(String));
+      const deletable = ids.filter((id: any) => !blocked.has(String(id)));
+      if (deletable.length) {
+        const del = await Order.deleteMany({ _id: { $in: deletable }, status: 'cancelled' });
+        console.log(`[OrderRetention] Deleted ${del.deletedCount} cancelled order(s) older than ${ORDER_CANCELLED_RETENTION_DAYS} days`);
+      }
+      if (blocked.size) {
+        console.log(`[OrderRetention] Kept ${blocked.size} cancelled order(s) — live licenses still reference them`);
+      }
+    }
+  } catch (error) {
+    console.error('[OrderRetention] Job failed:', error);
+  }
+};
+setInterval(() => {
+  runOrderRetention().catch((error) => console.error('[OrderRetention] Job failed:', error));
+}, EXPIRY_SWEEP_INTERVAL_MS);
+setTimeout(() => {
+  runOrderRetention().catch((error) => console.error('[OrderRetention] Boot run failed:', error));
+}, 3 * 60 * 1000);
+console.log('[OrderRetention] Background job scheduled (hourly + once after boot)');
 
 // Daily purge of archived media past the retention window. Only removes files
 // no device config or schedule template still references (in-use files are

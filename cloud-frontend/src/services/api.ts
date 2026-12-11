@@ -296,6 +296,8 @@ export const userAPI = {
 export const auditAPI = {
   getAuditLogs: (params?: { userId?: string; dealerId?: string; action?: string; targetType?: string; from?: string; to?: string; page?: number; limit?: number }) =>
     api.get('/audit-logs', { params }),
+  deleteAuditLogs: (data: { ids?: string[]; all?: boolean; action?: string; targetType?: string; from?: string; to?: string }) =>
+    api.delete('/audit-logs', { data }),
 };
 
 // ── Licensing: dealer-facing ─────────────────────────────────────────

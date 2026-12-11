@@ -56,8 +56,10 @@
 - `deleteMedia` blocked when file referenced by device configs, schedule
   profiles/templates, legacy `mediaUrls`.
 - `Media.assignedDevices` kept complete (backfill + sync hooks).
-- AuditLog TTL 90 days.
-- Config history capped at 20/device (rollback without unbounded growth).
+- AuditLog TTL 60 days (auto-deleted; admin can also purge manually via
+  `DELETE /api/audit-logs`).
+- Config history capped at 2 entries/device+group (rollback without
+  unbounded growth).
 
 ## Transport & edge
 

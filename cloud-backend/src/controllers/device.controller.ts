@@ -520,14 +520,19 @@ export const heartbeat = async (req: Request, res: Response): Promise<void> => {
       const configDoc = await Device.findOne({ deviceId }).select('config').lean();
       if (configDoc?.config) configPayload = rewriteConfigMediaUrlsForDelivery(configDoc.config);
     }
-    // Heartbeat cadence is server-owned: echoing it here lets the APK adopt
-    // interval changes without an app update, and keeps the offline-detection
-    // threshold (derived from the same value) in sync automatically.
+    // Heartbeat cadence is server-owned and MODE-AWARE: usb/lan devices check
+    // in rarely (offline/local modes), cloud devices stay frequent. Echoing it
+    // here lets the APK adopt interval changes without an app update, and the
+    // offline sweep derives each device's threshold from the same map.
     const hbConfig: any = await (GlobalConfig as any).getConfig();
+    const modeHb: any = hbConfig?.modeHeartbeatSeconds || {};
+    const heartbeatSeconds = Number(modeHb?.[device.mode])
+      || Number(hbConfig?.deviceHeartbeatSeconds)
+      || 900;
     res.json({
       success: true,
       configVersion,
-      heartbeatSeconds: Number(hbConfig?.deviceHeartbeatSeconds) || 900,
+      heartbeatSeconds,
       emergencyAlert: device.emergencyAlert || null,
       mode: device.mode,
       effectiveMode: resolveEffectiveMode(device.mode),

@@ -2,6 +2,68 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-11 (Admin audit log manual deletion)
+
+- **`DELETE /api/audit-logs`** (admin-only) — three purge modes:
+  `{ids:[...]}` (max 500 per call), `{action,targetType,from,to}` filter
+  match, or `{all:true}`. Empty filter bodies are rejected so a malformed
+  request can't silently wipe the collection.
+- **Self-auditing** — every purge writes an `audit_purge` entry
+  (`targetType='audit'`, `targetId='bulk'`) recording the admin, mode,
+  deleted count and filter, so accountability survives the cleanup.
+- **Audit Logs page** — row checkboxes + select-all, "Delete selected",
+  "Delete filtered" (uses the active filters — e.g. old month) and a red
+  "Clear all" button; all actions confirm first.
+- `AuditLog` enums extended with `audit_purge` action and `audit`
+  targetType.
+
+## 2026-12-11 (Mode-wise heartbeat, data retention jobs, admin Audit Logs page)
+
+- **Per-mode heartbeat cadence** — new `GlobalConfig.modeHeartbeatSeconds`
+  `{usb: 86400, lan: 43200, cloud: 900, adminOnly: 900}` (60s–72h, editable
+  in Admin → Config). The heartbeat response now echoes the interval for
+  the device's own mode; the APK adopts it live (clamp widened to 72h).
+  USB/LAN devices — which play offline — check in 48–96× less often than
+  cloud. Offline detection sweep now derives each
+  device's stale threshold from its mode (2 missed beats + 2min jitter),
+  so long-cadence devices are not falsely flagged offline. Legacy
+  `deviceHeartbeatSeconds` remains the fallback for unknown modes.
+- **Revoked license purge** — `purgeRevokedLicenses()` hard-deletes
+  `revoked` licenses 90 days after revocation (runs in the 15-min license
+  sweep). Expired-license purge (7d) unchanged; renewal chains, suspended,
+  unused and active licenses are never touched. Per-owner `license_delete`
+  audit summaries preserved.
+- **Order retention job (hourly)** — `pending` orders auto-cancel after 7
+  days (bank-transfer buyers get a week, not 72h); `cancelled` orders
+  hard-delete after 90 days only when no live license references them.
+  `paid`/`refunded` orders are never auto-deleted — refunded remain
+  manually deletable by admin.
+- **Audit log retention 90d → 60d** — TTL index spec updated; boot
+  migration rebuilds `timestamp_1` only when the stored
+  `expireAfterSeconds` differs (no-op afterwards).
+- **Admin → Audit Logs page** (`/admin/audit-logs`) — full audit trail
+  viewer: action/target-type/date filters, expandable details JSON, IP,
+  actor role, pagination. Defaults to the last 60 days. Sidebar entry
+  added; dealer activity modal unchanged.
+- **Schedule template cap** — verified already enforced
+  (`MAX_TEMPLATES_PER_TARGET = 20` per device/group target); no change
+  needed.
+
+## 2026-12-11 (Admin orders — refunded orders now deletable)
+
+- **Refunded orders can be deleted** — `DELETE /api/admin/orders/:id`
+  previously rejected both `paid` and `refunded` orders as financial
+  records. Now only `paid` orders are hard-blocked (money received, never
+  returned — refund first); `refunded` orders delete cleanly since the
+  refund already settled the money.
+- **Safety checks unchanged** — deletion is still refused while any live
+  license (`unused`/`active`/`suspended`) references the order, and every
+  delete writes a `delete_order` audit log entry.
+- **CMS confirm dialog** — `AdminOrders` delete modal now shows
+  status-specific consequences: refunded orders warn that the order +
+  refund/payment history is permanently removed; pending/cancelled keep
+  the existing warning.
+
 ## 2026-12-10 (Payment instructions — UPI QR + bank details in GlobalConfig)
 
 - **New GlobalConfig payment fields** — `paymentUpiId`, `paymentPayeeName`,

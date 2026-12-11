@@ -10,7 +10,7 @@ Mongoose `autoIndex` creates these on startup. Verify after deploy:
 ```js
 db.groups.getIndexes()        // expect multikey on `devices`
 db.devices.getIndexes()       // expect {updatedAt:-1} and {assignedUserId:1,updatedAt:-1}
-db.auditlogs.getIndexes()     // expect TTL index on `timestamp` (expireAfterSeconds ~7776000 = 90d)
+db.auditlogs.getIndexes()     // expect TTL index on `timestamp` (expireAfterSeconds ~5184000 = 60d)
 ```
 
 If `autoIndex` is disabled in prod (`autoIndex: false`), create manually:
@@ -19,7 +19,7 @@ If `autoIndex` is disabled in prod (`autoIndex: false`), create manually:
 db.groups.createIndex({ devices: 1 })
 db.devices.createIndex({ updatedAt: -1 })
 db.devices.createIndex({ assignedUserId: 1, updatedAt: -1 })
-db.auditlogs.createIndex({ timestamp: 1 }, { expireAfterSeconds: 7776000 })
+db.auditlogs.createIndex({ timestamp: 1 }, { expireAfterSeconds: 5184000 })
 ```
 
 ## Data backfill (already executed on dev DB — run on production)

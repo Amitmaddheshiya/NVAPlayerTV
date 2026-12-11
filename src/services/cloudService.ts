@@ -40,10 +40,10 @@ interface HeartbeatData {
 class CloudService {
   private config: CloudConfig | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
-  // Server-owned cadence — the heartbeat response echoes
-  // GlobalConfig.deviceHeartbeatSeconds and we adopt it live, so admins can
-  // retune the interval (and the backend offline threshold derives from the
-  // same value) without an APK update. 900s = backend default.
+  // Server-owned cadence — the heartbeat response echoes the per-mode value
+  // from GlobalConfig.modeHeartbeatSeconds and we adopt it live, so admins
+  // can retune intervals (and the backend offline threshold derives from the
+  // same map) without an APK update. 900s = cloud-mode default.
   private heartbeatMs = 900000;
   private socket: any = null;
   private expiryInfo: { expiresAt: string | null; graceEndsAt: string | null; serverTime: string } | null = null;
@@ -366,11 +366,13 @@ class CloudService {
     }
   }
 
-  /** Adopt the server-pushed heartbeat interval (seconds). Clamped to the
-   *  backend's allowed range; invalid/missing values keep the current one. */
+  /** Adopt the server-pushed heartbeat interval (seconds). Mode-aware on the
+   *  backend: usb/lan devices get long cadences (up to 72h), cloud stays
+   *  frequent. Clamped to the backend's allowed range; invalid/missing
+   *  values keep the current one. */
   private applyServerHeartbeatInterval(seconds: unknown): void {
     const sec = Number(seconds);
-    if (!Number.isFinite(sec) || sec < 60 || sec > 3600) return;
+    if (!Number.isFinite(sec) || sec < 60 || sec > 259200) return;
     const ms = Math.round(sec) * 1000;
     if (ms === this.heartbeatMs) return;
     this.heartbeatMs = ms;

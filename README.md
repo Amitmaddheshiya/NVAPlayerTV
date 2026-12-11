@@ -35,7 +35,7 @@ upserted). See `API.md` → "Public self-serve activation".
 - `DEPLOYMENT.md` — production build, server deploy, env config
 - `CHANGELOG.md` — important code changes, fixes, features
 - `TESTING.md` — test suites, regression, build verification
-- `docs/` — production readiness program (master plan, progress tracker, AWS guide, runbooks, load-test report)
+- `docs/` — production readiness program (master plan, progress tracker, AWS guide, runbooks, ops docs)
 
 ---
 

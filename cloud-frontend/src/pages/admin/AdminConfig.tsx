@@ -36,6 +36,7 @@ export const AdminConfig = () => {
     defaultGraceDays: 3,
     maxGraceDays: 30,
     deviceHeartbeatSeconds: 900,
+    modeHeartbeatSeconds: { usb: 86400, lan: 43200, cloud: 900, adminOnly: 900 },
     modeExpiryDays: { lan: 365, cloud: 365, usb: 0, adminOnly: 0 },
     paymentUpiId: '',
     paymentPayeeName: '',
@@ -440,6 +441,37 @@ export const AdminConfig = () => {
                   ))}
                 </div>
                 <p className="text-[10px] text-gray-400 mt-1">Days until a device in that mode auto-expires when no manual expiry is set. 0 = never expires. Licensed devices use their product's validity days instead.</p>
+              </div>
+              <div>
+                <label className="block text-xs sm:text-sm font-medium text-gray-700 mb-2">
+                  Heartbeat per Mode (seconds)
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(['usb', 'lan', 'cloud', 'adminOnly'] as const).map((m) => (
+                    <div key={m}>
+                      <label className="block text-[10px] sm:text-xs text-gray-500 mb-1 capitalize">{m === 'adminOnly' ? 'Admin Only' : m}</label>
+                      <Input
+                        type="number"
+                        min={60}
+                        max={259200}
+                        value={config.modeHeartbeatSeconds?.[m] ?? (m === 'usb' ? 86400 : m === 'lan' ? 43200 : 900)}
+                        onChange={(e) => setConfig({
+                          ...config,
+                          modeHeartbeatSeconds: {
+                            usb: 86400, lan: 43200, cloud: 900, adminOnly: 900,
+                            ...(config.modeHeartbeatSeconds || {}),
+                            [m]: Math.min(259200, Math.max(60, parseInt(e.target.value) || 60)),
+                          },
+                        })}
+                        placeholder={m === 'usb' ? '86400' : m === 'lan' ? '43200' : '900'}
+                        className="text-xs sm:text-sm"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[10px] text-gray-400 mt-1">
+                  How often each TV checks in, by mode. USB/LAN play offline so they check in rarely; Cloud stays frequent for real-time control. Offline status flips after 2 missed beats (+2 min). The APK adopts the new cadence on its next heartbeat — no app update needed.
+                </p>
               </div>
             </CardContent>
           </Card>

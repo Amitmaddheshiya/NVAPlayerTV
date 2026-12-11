@@ -163,8 +163,9 @@ After it:
 
 1. **Reserved pricing** — EC2 1yr No-Upfront RI or Compute Savings Plan:
    40-60% off vs On-Demand. Apply once load test confirms steady state.
-2. **Right-size** — with bytes off EC2, re-run `LOAD_TEST_REPORT.md` baseline;
-   likely drop `t3.large` → `t3.medium`/`t3.small`.
+2. **Right-size** — with bytes off EC2, re-run the load-test harness
+   (`cd cloud-backend && npm run load-test`, see `TESTING.md`) for a fresh
+   baseline; likely drop `t3.large` → `t3.medium`/`t3.small`.
 3. **Graviton** — `t4g`/`m7g` instances ~20% cheaper than x86 equivalents.
 4. **EBS gp3** — ~20% cheaper than gp2 at same performance.
 5. **MongoDB Atlas** — right-size tier after index audit; keep PITR, drop to
@@ -182,7 +183,8 @@ After it:
    see `SOCKET_SCALING.md`.
 2. ASG: min 2, desired 2–4, health check `/health`, rolling deploys.
 3. PM2 cluster or ECS desired count > 1.
-4. Re-run load test; record in `LOAD_TEST_REPORT.md`.
+4. Re-run load test (`npm run load-test`, see `TESTING.md`) and record
+   results in `CHANGELOG.md` or a new dated report.
 
 ## IAM / security
 

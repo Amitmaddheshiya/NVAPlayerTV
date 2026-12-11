@@ -14,6 +14,7 @@ import { AdminProducts } from './pages/admin/AdminProducts';
 import { AdminOrders } from './pages/admin/AdminOrders';
 import { AdminOrderRefund } from './pages/admin/AdminOrderRefund';
 import { AdminLicenses } from './pages/admin/AdminLicenses';
+import { AdminAuditLogs } from './pages/admin/AdminAuditLogs';
 import { AdminStorage } from './pages/admin/AdminStorage';
 import { UserLayout } from './components/UserLayout';
 import { UserDashboard } from './pages/user/UserDashboard';
@@ -200,6 +201,10 @@ function App() {
         <Route
           path="/admin/storage"
           element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminStorage /></AdminLayout></ProtectedRoute>}
+        />
+        <Route
+          path="/admin/audit-logs"
+          element={<ProtectedRoute requiredRole="admin"><AdminLayout><AdminAuditLogs /></AdminLayout></ProtectedRoute>}
         />
         
         {/* User-area Routes — same pages under /user, /duser, /sub-user, /dsub-user */}

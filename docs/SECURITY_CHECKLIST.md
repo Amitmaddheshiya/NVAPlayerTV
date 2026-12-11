@@ -56,7 +56,7 @@ Status as of fixes-first track completion. Verify each item at deploy time.
 
 - [x] Media delete blocked when referenced (device config, schedule profiles/templates, legacy URLs)
 - [x] `assignedDevices` kept complete via backfill + sync hooks
-- [x] AuditLog TTL 90 days
+- [x] AuditLog TTL 60 days (auto-delete; admin manual purge via `DELETE /api/audit-logs`)
 - [ ] MongoDB Atlas encryption at rest + IP allowlist
 - [ ] Backups/PITR enabled (see DR doc)
 - [ ] No secrets in repo — verify `git log` / `.env` not committed

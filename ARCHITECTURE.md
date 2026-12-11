@@ -30,10 +30,13 @@ Three deployables + two data stores:
   Device ID + support lock page. Every activated managed device keeps
   heartbeat + socket connectivity regardless of mode.
 - Cloud pipeline (`src/services/cloudService.ts`): device registration,
-  device-token auth (1h JWT, auto-refresh), heartbeat every **180s** with
+  device-token auth (1h JWT, auto-refresh), heartbeat with
   `configVersion` (status sync only — config/emergency/commands arrive via
   socket instantly), config fetch, emergency alerts, playback-error reports,
-  APK update checks.
+  APK update checks. Heartbeat cadence is **mode-aware**
+  (`GlobalConfig.modeHeartbeatSeconds`: usb 24h / lan 12h / cloud+adminOnly
+  15min defaults) — echoed per-device on every heartbeat response and
+  adopted live by the APK.
 - Config apply pipeline (`src/app/App.tsx` `config:update` handler): stages
   incoming config into a **new cache generation**, prefetches media
   (`mediaService.prefetchMediaItems`), verifies size/hash
@@ -75,11 +78,15 @@ Three deployables + two data stores:
   breaks TV sync or CMS preview without a re-save. Media↔config matching is
   PATH-based (`getConfiguredMediaPaths`), never URL-based.
 - **Background jobs**: upload-session cleanup, index `autoIndex` on boot,
-  offline-device detection (60s check, **8 min** no-heartbeat threshold —
-  tolerates one missed 180s heartbeat), archived-media purge (daily), storage
-  reconciliation (`storageUsed` vs `Media.size` sum, monthly), expiry sweep
-  (hourly + once after boot — deactivates devices past `graceEndsAt`,
-  revokes sockets, writes `device_expired` audit log).
+  offline-device detection (60s check, **per-mode** no-heartbeat threshold —
+  2 missed beats + 2min jitter derived from `modeHeartbeatSeconds`),
+  archived-media purge (daily), storage reconciliation (`storageUsed` vs
+  `Media.size` sum, monthly), expiry sweep (hourly + once after boot —
+  deactivates devices past `graceEndsAt`, revokes sockets, writes
+  `device_expired` audit log), license sweep+purge (15min — expired licenses
+  hard-delete after 7d, revoked after 90d), order retention (hourly —
+  pending→cancelled after 7d, cancelled→delete after 90d when no live
+  license references them; paid/refunded never auto-deleted).
 - **Device expiry**: `expiryPlan`/`expiresAt`/`graceEndsAt`/`graceDays` on
   Device; dates computed server-side only. Heartbeat + activation responses
   carry `serverTime` + expiry fields so the TV badge never trusts the device
