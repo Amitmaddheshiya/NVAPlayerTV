@@ -1,4 +1,4 @@
-# NVA SignagePlayerTV
+# NVAPlayer Signage
 
 Android TV signage player + cloud CMS + cloud backend. TVs play scheduled
 image/video/web/YouTube content; admins manage devices, media, groups and
@@ -186,7 +186,7 @@ Important: har TV apna embedded CMS aur local media storage host karta hai. Brow
 - `src/services/`
   - Config load, media sync/cache, source policy, USB state, embedded CMS bridge, permissions, server discovery.
 
-- `android/app/src/main/java/com/signageplayertv/`
+- `android/app/src/main/java/com/nvaplayer/signage/`
   - `MainActivity.kt`: TV remote key events, auto-reopen controls.
   - `DeviceIdModule.java`: React Native native module; device info, permissions, auto-reopen, file picker/upload bridge.
   - `EmbeddedCmsServer.java`: TV ke andar HTTP CMS/API server.
@@ -244,7 +244,7 @@ Important: har TV apna embedded CMS aur local media storage host karta hai. Brow
 
 - **TV remote Back/OK/arrow behavior change karna ho**
   - JS side: `src/app/App.tsx`, `android/app/src/main/assets/cms/app.js`
-  - Native side: `android/app/src/main/java/com/signageplayertv/MainActivity.kt`
+  - Native side: `android/app/src/main/java/com/nvaplayer/signage/MainActivity.kt`
 
 - **TV-side CMS UI, scroll, S1/S2/S3, upload buttons change karna ho**
   - `android/app/src/main/assets/cms/index.html`
@@ -265,8 +265,8 @@ Important: har TV apna embedded CMS aur local media storage host karta hai. Brow
 - **USB behavior change karna ho**
   - `src/services/usbManagerModule.ts`
   - `src/services/usbPlaybackCacheService.ts`
-  - `android/app/src/main/java/com/signageplayertv/UsbManagerModule.java`
-  - `android/app/src/main/java/com/signageplayertv/UsbWakeReceiver.java`
+  - `android/app/src/main/java/com/nvaplayer/signage/UsbManagerModule.java`
+  - `android/app/src/main/java/com/nvaplayer/signage/UsbWakeReceiver.java`
 
 - **Auto-start / auto-reopen behavior change karna ho**
   - `MainActivity.kt`
@@ -322,7 +322,7 @@ Important: har TV apna embedded CMS aur local media storage host karta hai. Brow
      .\gradlew.bat clean
      .\gradlew.bat assembleRelease --console plain
      ```
-     Output: `android/app/build/outputs/apk/release/app-release.apk`
+     Output: `android/app/build/outputs/apk/release/NVAPlayer-Signage.apk`
 
 7. **Before final APK**
    - Fresh install test karein.

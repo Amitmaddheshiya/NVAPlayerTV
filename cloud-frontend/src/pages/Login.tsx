@@ -52,9 +52,9 @@ export const Login = () => {
       <Card className="w-full max-w-md mx-4">
         <CardHeader className="text-center border-blue-950 text-white rounded-t-lg bg-[#0a1a3f]">
           <div className="flex justify-center mb-3">
-            <BrandLogo fallback="Signage CMS" textOnly />
+            <BrandLogo fallback="NVAPlayer Signage" textOnly />
           </div>
-          <CardTitle className="text-white">Signage CMS Login</CardTitle>
+          <CardTitle className="text-white">NVAPlayer Signage Login</CardTitle>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4">

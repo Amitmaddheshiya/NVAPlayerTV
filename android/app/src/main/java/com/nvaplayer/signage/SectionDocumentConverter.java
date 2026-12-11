@@ -1,4 +1,4 @@
-package com.signageplayertv;
+package com.nvaplayer.signage;
 
 import android.graphics.Bitmap;
 import android.graphics.pdf.PdfRenderer;

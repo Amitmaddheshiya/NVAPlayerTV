@@ -4,7 +4,7 @@ require('dotenv').config();
 async function clearMedia() {
   try {
     console.log('Connecting to MongoDB...');
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/nvaplayer');
+    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/nvaplayer-signage');
     console.log('Connected to MongoDB');
 
     // Get the media collection directly

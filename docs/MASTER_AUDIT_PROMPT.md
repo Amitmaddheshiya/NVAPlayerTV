@@ -1,4 +1,4 @@
-# MASTER AUDIT & TESTING PROMPT — NVA Player TV (Signage CMS Platform)
+# MASTER AUDIT & TESTING PROMPT — NVAPlayer Signage (Signage CMS Platform)
 
 > **How to use:** In a future session, tell Cascade: *"Read `docs/MASTER_AUDIT_PROMPT.md` and run the audit."* Cascade will read this file and execute the full audit described below.
 

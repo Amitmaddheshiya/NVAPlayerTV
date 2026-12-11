@@ -725,7 +725,7 @@
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `signage-backup-${Date.now()}.json`;
+    a.download = `nvaplayer-signage-backup-${Date.now()}.json`;
     a.click();
     URL.revokeObjectURL(url);
     byId("enterpriseBackupMeta").textContent = `Exported ${new Date(data.exportedAt).toLocaleString()}`;

@@ -9,11 +9,17 @@ npm install
 cd android
 .\gradlew.bat clean
 .\gradlew.bat assembleRelease --console plain
-# output: android/app/build/outputs/apk/release/NVA-SignagePlayerTV.apk
+# output: android/app/build/outputs/apk/release/NVAPlayer-Signage.apk
 ```
 
 Bump `versionCode`/`versionName` in `android/app/build.gradle` every release.
 Install: `adb install -r <apk>`.
+
+> **Rebrand note (2026-12-11):** `applicationId` changed
+> `com.signageplayertv` → `com.nvaplayer.signage`. On any TV that still has
+> the OLD apk installed, **uninstall it first** — both builds share the same
+> signing key, so they would register as the same device ID and fight each
+> other. Fresh installs are unaffected.
 
 ### Cloud backend
 
@@ -24,6 +30,11 @@ npm run build        # tsc → dist/
 npm start            # node dist/index.js
 # or: pm2 start ecosystem.config.js --instances 1   # SINGLE instance until socket adapter
 ```
+
+**Production deploy (PM2):** use `bash scripts/deploy.sh` — it builds first,
+then deletes BOTH legacy (`nvaplayer-backend`) and current
+(`nvaplayer-signage-backend`) PM2 names before starting, so a rename can
+never leave a stale process holding port 3000.
 
 ### Cloud CMS
 
@@ -49,6 +60,9 @@ Full list in `docs/ENVIRONMENT_VARIABLES.md`. Critical:
 - CMS: `VITE_API_URL`, `VITE_SOCKET_URL`, `VITE_SERVER_URL` in `.env.local`
 
 ## Nginx (production fixes required)
+
+Site file: copy `nginx.conf` to `/etc/nginx/sites-available/nvaplayer-signage`
+and symlink into `sites-enabled/` (log files are `nvaplayer-signage_*.log`).
 
 From `nginx.conf`:
 

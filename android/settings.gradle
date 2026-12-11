@@ -4,7 +4,7 @@ plugins { id("com.facebook.react.settings") }
 
 extensions.configure(com.facebook.react.ReactSettingsExtension){ ex -> ex.autolinkLibrariesFromCommand() }
 
-rootProject.name = 'SignagePlayerTV'
+rootProject.name = 'NVAPlayerSignage'
 
 include ':app'
 

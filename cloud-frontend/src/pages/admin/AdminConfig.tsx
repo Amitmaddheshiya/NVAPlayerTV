@@ -317,7 +317,7 @@ export const AdminConfig = () => {
                 <Input
                   value={config.logoText || ''}
                   onChange={(e) => setConfig({ ...config, logoText: e.target.value })}
-                  placeholder="e.g. NVA Player (blank = per-page text)"
+                  placeholder="e.g. NVAPlayer (blank = per-page text)"
                   maxLength={12}
                   className="text-xs sm:text-sm"
                 />

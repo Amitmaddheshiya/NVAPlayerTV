@@ -1,4 +1,4 @@
-package com.signageplayertv;
+package com.nvaplayer.signage;
 
 import android.content.Context;
 import android.net.nsd.NsdManager;

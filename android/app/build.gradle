@@ -85,9 +85,9 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace "com.signageplayertv"
+    namespace "com.nvaplayer.signage"
     defaultConfig {
-        applicationId "com.signageplayertv"
+        applicationId "com.nvaplayer.signage"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
@@ -118,7 +118,7 @@ preBuild.dependsOn("syncCmsLogoFromServerPublic")
 android.applicationVariants.all { variant ->
     if (variant.buildType.name == "release") {
         variant.outputs.all { output ->
-            outputFileName = "NVA-SignagePlayerTV.apk"
+            outputFileName = "NVAPlayer-Signage.apk"
         }
     }
 }

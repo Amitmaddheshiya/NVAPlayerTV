@@ -25,14 +25,24 @@ if (process.env.ENABLE_PC_CMS !== "1") {
 }
 
 // Runtime writable base path (user-local in pkg mode to avoid permission issues)
-const runtimeBasePath = process.pkg
-  ? path.join(
-      process.env.LOCALAPPDATA ||
-        process.env.APPDATA ||
-        path.dirname(process.execPath),
-      "NVA SignagePlayerTV"
-    )
-  : __dirname;
+const runtimeBasePath = (() => {
+  if (!process.pkg) return __dirname;
+  const base =
+    process.env.LOCALAPPDATA ||
+    process.env.APPDATA ||
+    path.dirname(process.execPath);
+  const nextDir = path.join(base, "NVAPlayer Signage");
+  const legacyDir = path.join(base, "NVA SignagePlayerTV");
+  try {
+    // One-time migration: existing installs keep their data under the new name.
+    if (!fs.existsSync(nextDir) && fs.existsSync(legacyDir)) {
+      fs.renameSync(legacyDir, nextDir);
+    }
+  } catch (_) {
+    // Worst case a fresh dir is created below — never block startup.
+  }
+  return nextDir;
+})();
 
 // Asset base path (__dirname points to snapshot when packed by pkg)
 const assetBasePath = __dirname;
@@ -195,7 +205,7 @@ app.get("/lock", (req, res) => {
   <body>
     <div class="wrap">
       <div class="card">
-        <div class="brand"><span class="dot"></span><strong>Signage CMS</strong></div>
+        <div class="brand"><span class="dot"></span><strong>NVAPlayer Signage</strong></div>
         <h1>Access Locked</h1>
         <p>Enter the CMS password to continue.</p>
         <form method="POST" action="/lock">

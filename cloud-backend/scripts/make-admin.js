@@ -5,7 +5,7 @@ require('dotenv').config({ path: '.env' });
 
 const makeAdmin = async (email) => {
   try {
-    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/signage-cms');
+    await mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/nvaplayer-signage');
     console.log('Connected to MongoDB');
 
     const user = await User.findOne({ email });

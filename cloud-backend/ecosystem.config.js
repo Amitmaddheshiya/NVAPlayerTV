@@ -1,7 +1,7 @@
 module.exports = {
   apps: [
     {
-      name: 'nvaplayer-backend',
+      name: 'nvaplayer-signage-backend',
       script: './dist/index.js',
       instances: 'max', // Use all CPU cores
       exec_mode: 'cluster',

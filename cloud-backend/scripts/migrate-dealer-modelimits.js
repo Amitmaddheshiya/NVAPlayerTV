@@ -27,7 +27,7 @@ require('dotenv').config();
 const MODES = ['lan', 'cloud', 'multi', 'usb', 'adminOnly'];
 
 async function migrate() {
-  const uri = process.env.MONGODB_URI || 'mongodb://localhost:27017/signage-cloud';
+  const uri = process.env.MONGODB_URI || 'mongodb://localhost:27017/nvaplayer-signage';
   const client = new MongoClient(uri);
   await client.connect();
   console.log('Connected to MongoDB');

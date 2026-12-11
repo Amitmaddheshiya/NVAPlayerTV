@@ -5,7 +5,7 @@
 ### Application rollback (bad deploy)
 
 1. **Backend**: PM2 keeps previous build? No — redeploy previous artifact:
-   `git checkout <previous-tag> && cd cloud-backend && npm ci && npm run build && pm2 restart nvaplayer-backend`.
+   `git checkout <previous-tag> && cd cloud-backend && npm ci && npm run build && pm2 restart nvaplayer-signage-backend`.
    DB changes are additive (indexes/TTL) — old code runs fine against them.
 2. **CMS**: rebuild previous commit and redeploy `dist/` to nginx root.
 3. **APK**: devices keep last working version; push rollback via APK update

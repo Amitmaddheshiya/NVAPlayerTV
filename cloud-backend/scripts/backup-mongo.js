@@ -52,7 +52,7 @@ async function main() {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mongo-backup-'));
   const dumpDir = path.join(workDir, 'dump');
-  const archiveName = `nva-db-${stamp}.gz`;
+  const archiveName = `nvaplayer-signage-db-${stamp}.gz`;
   const archivePath = path.join(workDir, archiveName);
 
   try {

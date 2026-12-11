@@ -83,7 +83,7 @@ const SYSTEM_GRANT_SKUS = ['FREE-USB', 'FREE-LAN', 'FREE-CLOUD'];
 
 async function seed() {
   const force = process.argv.includes('--force');
-  const uri = process.env.MONGODB_URI || 'mongodb://localhost:27017/signage-cloud';
+  const uri = process.env.MONGODB_URI || 'mongodb://localhost:27017/nvaplayer-signage';
   const client = new MongoClient(uri);
   await client.connect();
   console.log('Connected to MongoDB');

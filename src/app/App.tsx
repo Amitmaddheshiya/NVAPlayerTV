@@ -3756,7 +3756,7 @@ export default function App() {
   }, []);
 
   // Brand splash — first ~5s of every cold start shows the CMS-style brand
-  // lockup. Fixed "NVA Player" text — no network, identical on every device.
+  // lockup. Fixed "NVAPlayer Signage" text — no network, identical on every device.
   const [splashDone, setSplashDone] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setSplashDone(true), 5000);

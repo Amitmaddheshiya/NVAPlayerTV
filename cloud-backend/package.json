@@ -1,7 +1,7 @@
 {
   "name": "signage-cloud-backend",
   "version": "1.0.0",
-  "description": "Cloud backend for Signage CMS",
+  "description": "Cloud backend for NVAPlayer Signage CMS",
   "main": "dist/index.js",
   "scripts": {
     "dev": "ts-node src/index.ts",

@@ -1,4 +1,4 @@
-package com.signageplayertv;
+package com.nvaplayer.signage;
 
 import com.facebook.react.ReactPackage;
 import com.facebook.react.bridge.NativeModule;
@@ -20,7 +20,7 @@ public class DeviceIdPackage implements ReactPackage {
         modules.add(usbModule);
         
         // Set USB module reference in EmbeddedCmsServer for refresh functionality
-        com.signageplayertv.EmbeddedCmsServer.setUsbManagerModule(usbModule);
+        com.nvaplayer.signage.EmbeddedCmsServer.setUsbManagerModule(usbModule);
         
         return modules;
     }

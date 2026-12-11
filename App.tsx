@@ -155,7 +155,7 @@ function App() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.text}>Signage Player Running 🚀</Text>
+      <Text style={styles.text}>NVAPlayer Signage Running 🚀</Text>
       
       {/* Widgets positioned absolutely over the main content */}
       <View style={{ position: 'absolute', top: 20, left: 20, width: 200, height: 100 }}>

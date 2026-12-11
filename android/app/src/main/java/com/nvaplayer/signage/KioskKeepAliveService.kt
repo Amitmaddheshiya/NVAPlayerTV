@@ -1,4 +1,4 @@
-package com.signageplayertv
+package com.nvaplayer.signage
 
 import android.app.AlarmManager
 import android.app.Notification
@@ -17,7 +17,7 @@ import android.os.Looper
 class KioskKeepAliveService : Service() {
 
   companion object {
-    const val ACTION_REOPEN_ALARM = "com.signageplayertv.action.REOPEN_ALARM"
+    const val ACTION_REOPEN_ALARM = "com.nvaplayer.signage.action.REOPEN_ALARM"
     private const val CHANNEL_ID = "signage_keepalive_channel"
     private const val CHANNEL_NAME = "Signage Keep Alive"
     private const val NOTIF_ID = 4401
@@ -89,7 +89,7 @@ class KioskKeepAliveService : Service() {
     val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       Notification.Builder(this, CHANNEL_ID)
         .setSmallIcon(android.R.drawable.ic_media_play)
-        .setContentTitle("Signage Player Running")
+        .setContentTitle("NVAPlayer Signage")
         .setContentText("Auto-reopen is active")
         .setOngoing(true)
         .setCategory(Notification.CATEGORY_SERVICE)
@@ -98,7 +98,7 @@ class KioskKeepAliveService : Service() {
       @Suppress("DEPRECATION")
       Notification.Builder(this)
         .setSmallIcon(android.R.drawable.ic_media_play)
-        .setContentTitle("Signage Player Running")
+        .setContentTitle("NVAPlayer Signage")
         .setContentText("Auto-reopen is active")
         .setOngoing(true)
         .build()

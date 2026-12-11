@@ -1,4 +1,4 @@
-package com.signageplayertv;
+package com.nvaplayer.signage;
 
 import android.provider.Settings;
 import android.content.Context;
@@ -533,7 +533,7 @@ public class DeviceIdModule extends ReactContextBaseJavaModule implements Activi
             Context appContext = reactContext.getApplicationContext();
             String safeUrl = apkUrl == null ? "" : apkUrl.trim();
             if (safeUrl.isEmpty()) return;
-            String fileName = "NVA-SignagePlayerTV-update.apk";
+            String fileName = "NVAPlayer-Signage-update.apk";
             File apkFile = new File(appContext.getCacheDir(), fileName);
             sendApkUpdateEvent("downloading", "Downloading APK update...", 0, 0, 0, "");
 
@@ -714,7 +714,7 @@ public class DeviceIdModule extends ReactContextBaseJavaModule implements Activi
             } catch (Exception ignored) {
             }
             try {
-                File uploadedApk = new File(context.getFilesDir(), "NVA-SignagePlayerTV-update.apk");
+                File uploadedApk = new File(context.getFilesDir(), "NVAPlayer-Signage-update.apk");
                 deleteRecursively(uploadedApk);
             } catch (Exception ignored) {
             }

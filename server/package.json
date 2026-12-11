@@ -1,5 +1,5 @@
 {
-  "name": "signage-local-server",
+  "name": "nvaplayer-signage-server",
   "version": "1.0.0",
   "main": "index.js",
   "bin": "index.js",

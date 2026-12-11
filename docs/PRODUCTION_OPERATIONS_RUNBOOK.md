@@ -74,7 +74,7 @@ Post-deploy smoke test:
 2. Ensure `.env` has `MONGODB_URI`, `S3_BUCKET_NAME`, `AWS_REGION`, `AWS_*`.
 3. Daily cron (03:00):
    `0 3 * * * cd /path/to/cloud-backend && /usr/bin/node scripts/backup-mongo.js >> /var/log/mongo-backup.log 2>&1`
-4. Archives land at `s3://<bucket>/db-backups/nva-db-<timestamp>.tar.gz`;
+4. Archives land at `s3://<bucket>/db-backups/nvaplayer-signage-db-<timestamp>.tar.gz`;
    objects older than `BACKUP_RETENTION_DAYS` (default 14) are auto-deleted.
 5. Restore: download archive → `tar -xzf` → `mongorestore --uri=$MONGODB_URI --gzip <dir>`.
    Test a restore quarterly.
@@ -104,7 +104,7 @@ Post-deploy smoke test:
 
 ## Contacts / escalation
 
-- Backend logs: `pm2 logs nvaplayer-backend`
-- Nginx logs: `/var/log/nginx/nvaplayer_*.log`
+- Backend logs: `pm2 logs nvaplayer-signage-backend`
+- Nginx logs: `/var/log/nginx/nvaplayer-signage_*.log`
 - Atlas metrics: Atlas console → cluster → metrics
 - Escalate: on-call rotation [TO BE DEFINED before go-live]

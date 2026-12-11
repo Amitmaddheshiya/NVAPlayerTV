@@ -40,7 +40,7 @@ import {
 } from "./slideRendererUtils";
 
 const LARGE_VIDEO_STREAM_THRESHOLD_BYTES = 300 * 1024 * 1024;
-const CLOUD_EMBED_APP_ORIGIN = "https://com.signageplayertv";
+const CLOUD_EMBED_APP_ORIGIN = "https://com.nvaplayer.signage";
 let cloudPlaybackPinSequence = 0;
 const HOLD_LARGE_VIDEO_UNTIL_CACHED = false;
 const VIDEO_PROGRESS_SAVE_INTERVAL_MS = 1000;

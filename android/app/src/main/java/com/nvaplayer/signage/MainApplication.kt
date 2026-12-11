@@ -1,4 +1,4 @@
-package com.signageplayertv
+package com.nvaplayer.signage
 
 import android.app.Application
 import com.facebook.react.PackageList

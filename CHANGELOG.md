@@ -2,6 +2,58 @@
 
 Important code changes, bug fixes and features. Newest first.
 
+## 2026-12-11 (Full rebrand → "NVAPlayer Signage")
+
+- **Product renamed everywhere** — old names `SignagePlayerTV` /
+  `NVA Player TV` replaced by new brand **NVAPlayer Signage**
+  (pre-production, so `applicationId` change is safe).
+- **Android**: `applicationId`/`namespace` → `com.nvaplayer.signage`,
+  native package `com.signageplayertv` → `com.nvaplayer.signage`
+  (16 files moved), manifest package attr, `app_name` → "NVAPlayer
+  Signage", Gradle root project → `NVAPlayerSignage`, RN root component
+  → `NVAPlayerSignage`, release APK → `NVAPlayer-Signage.apk`, APK
+  self-update download name → `NVAPlayer-Signage-update.apk`.
+- **RN app**: `app.json` name `NVAPlayerSignage` / displayName
+  "NVAPlayer Signage", `package.json` → `nvaplayer-signage`, splash +
+  mode-panel brand text → "NVAPlayer Signage", cloud embed origin →
+  `https://com.nvaplayer.signage`.
+- **Cloud CMS**: tab title → "NVAPlayer Signage CMS", login fallback +
+  heading rebranded.
+- **LAN/PC CMS (`server/`)**: exe → `NVAPlayer-Signage.exe`, installer
+  `NVAPlayer-Signage-Setup.exe`, Inno script names/URLs/firewall rules,
+  CMS page title/heading, runtime data dir → "NVAPlayer Signage",
+  package → `nvaplayer-signage-server`.
+- **Infra**: PM2 app → `nvaplayer-signage-backend`, nginx site/logs →
+  `nvaplayer-signage`, dev DB default → `nvaplayer-signage`, S3 backup
+  archives → `nvaplayer-signage-db-*`.
+- **iOS**: project/target/scheme/source dir renamed to
+  `NVAPlayerSignage` (Podfile target updated).
+- **Docs**: README, DEPLOYMENT, RUNBOOK, ROLLBACK, MASTER_AUDIT_PROMPT,
+  installer README updated to new names.
+- **Second pass (user-visible strings)**: keep-alive notification title →
+  "NVAPlayer Signage", embedded CMS login heading → "NVAPlayer Signage
+  Login", deprecated root `App.tsx` placeholder, CMS backup export
+  filenames → `nvaplayer-signage-backup-*`, dev-script default Mongo DB
+  names unified → `nvaplayer-signage`. AsyncStorage `@signage_*` keys
+  intentionally unchanged (renaming would log out every device).
+- **Build fix**: `android/gradle.properties` gained
+  `android.useFullClasspathForDexingTransform=true` — workaround for
+  intermittent `DexArchiveMergerException` (`mergeExtDex*`) on AGP 8.x.
+  Verified: `assembleDebug` BUILD SUCCESSFUL after clean rebuild.
+- **Deploy hardening**: new `cloud-backend/scripts/deploy.sh` — builds,
+  then deletes BOTH legacy (`nvaplayer-backend`) and current PM2 names
+  before start (no port-3000 conflict after rename). `server/index.js`
+  auto-migrates the PC-CMS data dir `NVA SignagePlayerTV` →
+  `NVAPlayer Signage` on first launch (existing installs keep data).
+  DEPLOYMENT.md documents the deploy script, nginx site name and the
+  uninstall-old-APK warning. S3 backup retention is prefix-based
+  (`db-backups/`), so legacy `nva-db-*` archives are still purged — no
+  change needed there.
+- **Unchanged on purpose**: device identity (ANDROID_ID + hardware
+  fingerprint — same signing key keeps IDs stable), license keys
+  (`NV-XXXX`), API paths, MongoDB collections, deprecated Vercel URLs in
+  `licenseService.ts` (historical).
+
 ## 2026-12-11 (Admin audit log manual deletion)
 
 - **`DELETE /api/audit-logs`** (admin-only) — three purge modes:

@@ -1,4 +1,4 @@
-package com.signageplayertv;
+package com.nvaplayer.signage;
 
 import android.content.Context;
 import android.content.Intent;
@@ -42,7 +42,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class EmbeddedCmsServer extends NanoHTTPD {
     private static final String CONFIG_FILE_NAME = "config.json";
     private static final String MEDIA_ROOT_DIR = "cms-media";
-    private static final String APP_UPDATE_FILE_NAME = "NVA-SignagePlayerTV-update.apk";
+    private static final String APP_UPDATE_FILE_NAME = "NVAPlayer-Signage-update.apk";
     private static final String KIOSK_PREFS_NAME = "kiosk_prefs";
     private static final String KEY_AUTO_REOPEN_ENABLED = "auto_reopen_enabled";
     private static final String KEY_AUTO_REOPEN_MANUAL_OFF = "auto_reopen_manual_off";
